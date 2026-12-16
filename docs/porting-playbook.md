@@ -134,6 +134,26 @@ Use `skills/triage/SKILL.md` for the full triage procedure. The MCP tools
 `env`, `inspect`, `classify`, `report`, `extract` and `parity` expose the same
 operations.
 
+### Registry search input
+
+`horizon-port search <query> [--root <dir>] [--index <index.json>]` and the MCP
+`search` tool read the built-in API map, local mod roots and an optional offline
+registry index. The index is schema 1 of the Horizon registry `index.json`
+[HORIZON-REGISTRY-INDEX]:
+
+- `schema` is read. A missing schema is treated as 1. A newer schema is refused
+  with an "update Horizon" note instead of being misread.
+- `projects[]` fields are type-checked. A project needs a valid unique
+  `[a-z0-9_]{1,64}` id, a `license` and a `source`. Malformed projects, versions
+  and revoked entries are skipped and counted, never guessed at.
+- `revoked[]` entries match by project id (every version) or by file `sha256`
+  (that version). Fully revoked projects are labelled with the reason and
+  counted separately from available projects.
+- `versions[]` is newest first, so the latest-version summary uses the first
+  readable version.
+- Output is sorted and deterministic. It carries no `generated` timestamp and no
+  absolute path.
+
 ## 4. Extract content
 
 ```sh

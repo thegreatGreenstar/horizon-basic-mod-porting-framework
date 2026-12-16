@@ -201,7 +201,9 @@ the count fields.
   submit `mods/<id>.toml` through a pull request. The index schema version 1
   contains `projects[]` with `id`, `kind`, `license`, `source` and `versions[]`
   fields. Each version carries `api`, `side`, `capabilities`, `game` and a
-  `file` object with `name`, `url`, `size`, `sha256` and `signature`
+  `file` object with `name`, `url`, `size`, `sha256` and `signature`. A top-level
+  `revoked[]` list takes down one file by `sha256`, or every version of an `id`
+  without it, with a `reason` and `date`. Versions are newest first
   [HORIZON-REGISTRY-INDEX][HORIZON-MODS].
 - Published ports need a licence that permits derivative distribution or
   written permission. Record `ported_from`. No-derivatives and non-commercial

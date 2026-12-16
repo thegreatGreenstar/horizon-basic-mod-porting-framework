@@ -2352,6 +2352,215 @@ function searchScore(query, tokens, fields, id) {
   return score;
 }
 
+// Registry index schema 1 [HORIZON-REGISTRY-INDEX]. The registry's CI is the
+// authority on the full schema; search type-checks the fields it reads, skips
+// entries it cannot interpret deterministically and never estimates the rest.
+const REGISTRY_INDEX_SCHEMA = 1;
+const REGISTRY_PROJECT_ID = /^[a-z0-9_]{1,64}$/;
+
+function readRegistryVersion(raw, stats) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    stats.skippedVersions += 1;
+    return null;
+  }
+  for (const key of ['version', 'published', 'changelog', 'api', 'side', 'game']) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'string') {
+      stats.skippedVersions += 1;
+      return null;
+    }
+  }
+  if (raw.capabilities !== undefined
+    && (!Array.isArray(raw.capabilities) || raw.capabilities.some((value) => typeof value !== 'string'))) {
+    stats.skippedVersions += 1;
+    return null;
+  }
+  if (raw.file !== undefined) {
+    if (!raw.file || typeof raw.file !== 'object' || Array.isArray(raw.file)) {
+      stats.skippedVersions += 1;
+      return null;
+    }
+    for (const key of ['name', 'url', 'sha256', 'signature']) {
+      if (raw.file[key] !== undefined && typeof raw.file[key] !== 'string') {
+        stats.skippedVersions += 1;
+        return null;
+      }
+    }
+    if (raw.file.size !== undefined && (!Number.isInteger(raw.file.size) || raw.file.size < 0)) {
+      stats.skippedVersions += 1;
+      return null;
+    }
+  }
+  return { ...raw, capabilities: raw.capabilities ?? [] };
+}
+
+function readRegistryProject(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (typeof raw.id !== 'string' || !REGISTRY_PROJECT_ID.test(raw.id)) return null;
+  // license and source are required strings in schema 1.
+  if (typeof raw.license !== 'string' || !raw.license.trim()) return null;
+  if (typeof raw.source !== 'string' || !raw.source.trim()) return null;
+  for (const key of ['kind', 'name', 'summary', 'description', 'icon', 'key', 'companion_of', 'updated']) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'string') return null;
+  }
+  for (const key of ['authors', 'owners', 'categories', 'tags', 'screenshots']) {
+    if (raw[key] !== undefined
+      && (!Array.isArray(raw[key]) || raw[key].some((value) => typeof value !== 'string'))) return null;
+  }
+  for (const key of ['downloads', 'stars']) {
+    if (raw[key] !== undefined && (!Number.isInteger(raw[key]) || raw[key] < 0)) return null;
+  }
+  if (raw.versions !== undefined && !Array.isArray(raw.versions)) return null;
+  return raw;
+}
+
+function readRegistryRevocations(rawRevoked, stats) {
+  const byId = new Map();
+  let entries = 0;
+  if (rawRevoked === undefined) return { byId, entries };
+  if (!Array.isArray(rawRevoked)) {
+    stats.skippedRevoked += 1;
+    return { byId, entries };
+  }
+  for (const raw of rawRevoked) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+      || typeof raw.id !== 'string' || !raw.id) {
+      stats.skippedRevoked += 1;
+      continue;
+    }
+    if ((raw.sha256 !== undefined && typeof raw.sha256 !== 'string')
+      || (raw.reason !== undefined && typeof raw.reason !== 'string')
+      || (raw.date !== undefined && typeof raw.date !== 'string')) {
+      stats.skippedRevoked += 1;
+      continue;
+    }
+    const reason = typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim() : 'revoked';
+    const record = byId.get(raw.id) ?? { all: null, hashes: new Map() };
+    if (typeof raw.sha256 === 'string' && raw.sha256) {
+      const hash = raw.sha256.toLowerCase();
+      if (!record.hashes.has(hash)) record.hashes.set(hash, reason);
+    } else if (!record.all) {
+      record.all = reason;
+    }
+    byId.set(raw.id, record);
+    entries += 1;
+  }
+  return { byId, entries };
+}
+
+function readRegistryIndex(payload, label = null) {
+  const stats = {
+    schema: null,
+    error: null,
+    projects: [],
+    revocations: new Map(),
+    revokedEntries: 0,
+    skippedProjects: 0,
+    skippedVersions: 0,
+    skippedRevoked: 0,
+  };
+  let rawProjects = [];
+  let rawRevoked;
+  if (Array.isArray(payload)) {
+    rawProjects = payload;
+  } else if (payload && typeof payload === 'object') {
+    const schema = payload.schema === undefined ? REGISTRY_INDEX_SCHEMA : payload.schema;
+    if (!Number.isInteger(schema) || schema < 1) {
+      stats.error = `invalid registry index schema ${JSON.stringify(payload.schema)}`;
+      return stats;
+    }
+    if (schema > REGISTRY_INDEX_SCHEMA) {
+      stats.error = `unsupported registry index schema ${schema}: update Horizon`;
+      return stats;
+    }
+    stats.schema = schema;
+    if (payload.projects !== undefined && !Array.isArray(payload.projects)) {
+      stats.error = 'registry index projects is not an array';
+      return stats;
+    }
+    rawProjects = payload.projects ?? [];
+    rawRevoked = payload.revoked;
+  } else {
+    stats.error = label
+      ? `registry index ${label} is missing or not valid JSON`
+      : 'registry index is not an object';
+    return stats;
+  }
+
+  const revocations = readRegistryRevocations(rawRevoked, stats);
+  stats.revocations = revocations.byId;
+  stats.revokedEntries = revocations.entries;
+
+  const candidates = [];
+  for (const raw of rawProjects) {
+    const project = readRegistryProject(raw);
+    if (!project) {
+      stats.skippedProjects += 1;
+      continue;
+    }
+    candidates.push(project);
+  }
+  // Schema 1 rule: an id listed twice leaves out every project with that id.
+  const idCounts = new Map();
+  for (const project of candidates) idCounts.set(project.id, (idCounts.get(project.id) ?? 0) + 1);
+  for (const project of candidates) {
+    if (idCounts.get(project.id) > 1) {
+      stats.skippedProjects += 1;
+      continue;
+    }
+    const versions = [];
+    for (const rawVersion of project.versions ?? []) {
+      const version = readRegistryVersion(rawVersion, stats);
+      if (version) versions.push(version);
+    }
+    if (!versions.length) {
+      stats.skippedProjects += 1;
+      continue;
+    }
+    stats.projects.push({ project, versions });
+  }
+  return stats;
+}
+
+function registryRevocationState(record, versions) {
+  const state = { all: false, versions: 0, reason: null };
+  if (!record) return state;
+  const reasons = new Set();
+  let revoked = 0;
+  for (const version of versions) {
+    const hash = typeof version.file?.sha256 === 'string' ? version.file.sha256.toLowerCase() : null;
+    if (record.all) {
+      revoked += 1;
+      reasons.add(record.all);
+    } else if (hash && record.hashes.has(hash)) {
+      revoked += 1;
+      reasons.add(record.hashes.get(hash));
+    }
+  }
+  state.versions = revoked;
+  state.all = versions.length > 0 && revoked === versions.length;
+  state.reason = [...reasons].sort(comparePaths).join('; ') || null;
+  return state;
+}
+
+function registryProjectFields(project, versions) {
+  const fields = [
+    project.id,
+    project.kind,
+    project.name,
+    project.summary,
+    project.description,
+    project.license,
+    project.source,
+  ];
+  for (const key of ['authors', 'owners', 'categories', 'tags']) {
+    if (Array.isArray(project[key])) fields.push(...project[key]);
+  }
+  for (const version of versions) {
+    fields.push(version.version, version.api, version.side, version.game, ...version.capabilities);
+  }
+  return fields;
+}
+
 export function searchRegistry(query, { roots = [], index = null } = {}) {
   const rawQuery = String(query ?? '').trim();
   const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -2392,34 +2601,58 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
     }
   }
 
+  let indexInfo = null;
+  let registrySkipped = 0;
   if (index) {
     const payload = typeof index === 'string' ? readJson(index) : index;
-    const projects = Array.isArray(payload) ? payload : payload?.projects;
-    if (Array.isArray(projects)) {
-      for (const project of projects) {
-        if (!project || typeof project !== 'object') continue;
-        const versions = Array.isArray(project.versions) ? project.versions : [];
-        const fields = [
-          project.id,
-          project.kind,
-          project.license,
-          project.source,
-          ...versions.flatMap((v) => [v.api, v.side, v.game, ...(v.capabilities ?? [])]),
-        ];
-        const score = searchScore(rawQuery.toLowerCase(), tokens, fields, project.id);
-        if (score === null) continue;
-        const latest = versions[0] ?? {};
-        results.push({
-          kind: 'registry-project',
-          score,
-          id: project.id ?? 'unknown',
-          summary: `${project.kind ?? 'mod'} license=${project.license ?? 'unknown'} versions=${versions.length} latestGame=${latest.game ?? 'unknown'} source=${project.source ?? 'unknown'}`,
-          status: null,
-          category: project.kind ?? 'mod',
-          blocking: false,
-          source: typeof index === 'string' ? `registry index ${path.basename(index)}` : 'registry index',
-        });
-      }
+    const registry = readRegistryIndex(payload, typeof index === 'string' ? path.basename(index) : null);
+    indexInfo = {
+      schema: registry.schema,
+      error: registry.error,
+      projects: registry.projects.length,
+      versions: registry.projects.reduce((count, entry) => count + entry.versions.length, 0),
+      revoked: registry.revokedEntries,
+      skippedProjects: registry.skippedProjects,
+      skippedVersions: registry.skippedVersions,
+      skippedRevoked: registry.skippedRevoked,
+    };
+    registrySkipped = registry.skippedProjects + registry.skippedVersions + registry.skippedRevoked;
+    for (const { project, versions } of registry.projects) {
+      const revocation = registryRevocationState(registry.revocations.get(project.id), versions);
+      const fields = registryProjectFields(project, versions);
+      const score = searchScore(rawQuery.toLowerCase(), tokens, fields, project.id);
+      if (score === null) continue;
+      const latest = versions[0] ?? {};
+      const summaryParts = [
+        project.kind ?? 'mod',
+        `license=${project.license}`,
+        `versions=${versions.length}`,
+        `latest=${latest.version ?? 'unknown'}`,
+        `latestGame=${latest.game ?? 'unknown'}`,
+        `source=${project.source}`,
+      ];
+      if (revocation.all) summaryParts.push(`revoked=${revocation.reason ?? 'revoked'}`);
+      else if (revocation.versions) summaryParts.push(`revokedVersions=${revocation.versions}`);
+      results.push({
+        kind: 'registry-project',
+        score,
+        id: project.id,
+        summary: summaryParts.join(' '),
+        status: revocation.all ? 'revoked' : null,
+        category: project.kind ?? 'mod',
+        blocking: false,
+        source: typeof index === 'string' ? `registry index ${path.basename(index)}` : 'registry index',
+        revoked: revocation.all,
+        revokedVersions: revocation.versions,
+        revokedReason: revocation.reason,
+        latest: {
+          version: latest.version ?? null,
+          game: latest.game ?? null,
+          api: latest.api ?? null,
+          side: latest.side ?? null,
+          published: latest.published ?? null,
+        },
+      });
     }
   }
 
@@ -2427,17 +2660,20 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
     if (b.score !== a.score) return b.score - a.score;
     const kindRank = { api: 0, mod: 1, 'registry-project': 2 };
     if ((kindRank[a.kind] ?? 9) !== (kindRank[b.kind] ?? 9)) return (kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9);
-    return String(a.id).localeCompare(String(b.id));
+    return comparePaths(String(a.id), String(b.id));
   });
 
   return {
     query: rawQuery,
     results: results.map(({ score, ...rest }) => rest),
+    index: indexInfo,
     summary: {
       total: results.length,
       api: results.filter((r) => r.kind === 'api').length,
       mod: results.filter((r) => r.kind === 'mod').length,
-      registryProject: results.filter((r) => r.kind === 'registry-project').length,
+      registryProject: results.filter((r) => r.kind === 'registry-project' && !r.revoked).length,
+      registryRevoked: results.filter((r) => r.kind === 'registry-project' && r.revoked).length,
+      registrySkipped,
     },
   };
 }
@@ -2445,9 +2681,10 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
 export function searchRegistryToText(result) {
   const lines = [
     `# Registry Search: ${result.query || '(all)'}`,
-    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} registryProject=${result.summary.registryProject}`,
-    '',
+    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
   ];
+  if (result.index?.error) lines.push(`Index: ${result.index.error}`);
+  lines.push('');
   if (!result.results.length) {
     lines.push('No matches.');
   } else {
