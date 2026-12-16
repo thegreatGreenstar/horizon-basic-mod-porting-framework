@@ -222,10 +222,13 @@ Read for task 2.2.1 [HORIZON-HOOKS-DIR][HORIZON-NEOFORGE]:
   fallable, rail, container loot and model baking. Its verdicts are Covered,
   Partial, Missing and n/a. `docs/design/mod-api/neoforge-data.md` covers data
   files and holder sets.
-- The page cites Horizon commit `061a06c7b` for its verdicts while the hooks
-  were read at `54699dc`. `hooks/base.rs`, cited by the page, is absent from
-  the `54699dc` snapshot, so `base` entries stay unverified. The gap is
-  recorded rather than guessed.
+- The page cites Horizon commit `061a06c7b6abf807d010e3c71b93fce79dfb2b2b`
+  (2026-11-08) for its verdicts while the hooks were read at `54699dc`
+  (2026-12-16), 22,966 commits later. At the page's commit the catalog lived
+  under `crates/horizon-mod-api/src/hooks`, so `hooks/base.rs` exists there and
+  not in the `54699dc` snapshot under `crates/horizon-mod-vocab/src/hooks`.
+  Verdicts from the page can therefore be older than the hook data, but the
+  `base` entries are not a data error.
 - Counts move with every Horizon commit. These numbers describe the pinned
   snapshot only, so quote the commit whenever the table is used.
 
