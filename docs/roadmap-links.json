@@ -39,7 +39,9 @@
       "parentKey": "sector-1",
       "children": [
         4,
-        5
+        5,
+        69,
+        70
       ]
     },
     "task-1-1-1": {
@@ -444,9 +446,13 @@
       "number": 47,
       "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/47",
       "title": "Task 7.1.2: Resolve open research gaps and add reference link checks",
-      "kind": "leaf",
+      "kind": "subsector",
       "parentKey": "sub-7-1",
-      "children": []
+      "children": [
+        71,
+        72,
+        73
+      ]
     },
     "sub-7-2": {
       "number": 48,
@@ -520,25 +526,8 @@
       "kind": "subsector",
       "parentKey": "sector-8",
       "children": [
-        56,
-        57
+        74
       ]
-    },
-    "task-8-2-1": {
-      "number": 56,
-      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/56",
-      "title": "Task 8.2.1: Test CI workflow configuration and Node matrix",
-      "kind": "leaf",
-      "parentKey": "sub-8-2",
-      "children": []
-    },
-    "task-8-2-2": {
-      "number": 57,
-      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/57",
-      "title": "Task 8.2.2: Add dependency guard, release checklist and bin metadata checks",
-      "kind": "leaf",
-      "parentKey": "sub-8-2",
-      "children": []
     },
     "sector-9": {
       "number": 58,
@@ -548,7 +537,8 @@
       "parentKey": "roadmap",
       "children": [
         59,
-        62
+        62,
+        79
       ]
     },
     "sub-9-1": {
@@ -594,17 +584,23 @@
       "number": 63,
       "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/63",
       "title": "Task 9.2.1: Select and brief three open-source pilot mods across tiers",
-      "kind": "leaf",
+      "kind": "subsector",
       "parentKey": "sub-9-2",
-      "children": []
+      "children": [
+        75,
+        76
+      ]
     },
     "task-9-2-2": {
       "number": 64,
       "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/64",
       "title": "Task 9.2.2: Complete a content-only pilot port with parity evidence",
-      "kind": "leaf",
+      "kind": "subsector",
       "parentKey": "sub-9-2",
-      "children": []
+      "children": [
+        77,
+        78
+      ]
     },
     "task-9-2-3": {
       "number": 65,
@@ -612,6 +608,113 @@
       "title": "Task 9.2.3: Document black-box workflow for closed-source and unlicensed mods",
       "kind": "leaf",
       "parentKey": "sub-9-2",
+      "children": []
+    },
+    "task-1-1-3": {
+      "number": 69,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/69",
+      "title": "Task 1.1.3: Report every manifest in multi-loader jars",
+      "kind": "leaf",
+      "parentKey": "sub-1-1",
+      "children": []
+    },
+    "task-1-1-4": {
+      "number": 70,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/70",
+      "title": "Task 1.1.4: Inspect nested jars and bundled dependencies",
+      "kind": "leaf",
+      "parentKey": "sub-1-1",
+      "children": []
+    },
+    "task-7-1-2-1": {
+      "number": 71,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/71",
+      "title": "Task 7.1.2.1: Verify NeoForge counterparts and Part trait methods at pinned commits",
+      "kind": "leaf",
+      "parentKey": "task-7-1-2",
+      "children": []
+    },
+    "task-7-1-2-2": {
+      "number": 72,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/72",
+      "title": "Task 7.1.2.2: Verify native-mixin fields, Horizon licence files and notices",
+      "kind": "leaf",
+      "parentKey": "task-7-1-2",
+      "children": []
+    },
+    "task-7-1-2-3": {
+      "number": 73,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/73",
+      "title": "Task 7.1.2.3: Verify Windows and macOS paths and launcher JSON placement",
+      "kind": "leaf",
+      "parentKey": "task-7-1-2",
+      "children": []
+    },
+    "task-8-2-1": {
+      "number": 74,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/74",
+      "title": "Task 8.2.1: Guard CI, dependencies, bins and release steps with tests",
+      "kind": "leaf",
+      "parentKey": "sub-8-2",
+      "children": []
+    },
+    "task-9-2-1-1": {
+      "number": 75,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/75",
+      "title": "Task 9.2.1.1: Select three pilot mods across tiers and record licence decisions",
+      "kind": "leaf",
+      "parentKey": "task-9-2-1",
+      "children": []
+    },
+    "task-9-2-1-2": {
+      "number": 76,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/76",
+      "title": "Task 9.2.1.2: Triage the three pilots, write their briefs and file toolkit bugs",
+      "kind": "leaf",
+      "parentKey": "task-9-2-1",
+      "children": []
+    },
+    "task-9-2-2-1": {
+      "number": 77,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/77",
+      "title": "Task 9.2.2.1: Build and validate the content-only pilot .hmod package",
+      "kind": "leaf",
+      "parentKey": "task-9-2-2",
+      "children": []
+    },
+    "task-9-2-2-2": {
+      "number": 78,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/78",
+      "title": "Task 9.2.2.2: Exercise the pilot in Horizon and prove parity for every plan row",
+      "kind": "leaf",
+      "parentKey": "task-9-2-2",
+      "children": []
+    },
+    "sub-9-3": {
+      "number": 79,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/79",
+      "title": "Subsector 9.3: Horizon mod kind conversion",
+      "kind": "subsector",
+      "parentKey": "sector-9",
+      "children": [
+        80,
+        81
+      ]
+    },
+    "task-9-3-1": {
+      "number": 80,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/80",
+      "title": "Task 9.3.1: Probe wasm-to-native feasibility and write the conversion brief",
+      "kind": "leaf",
+      "parentKey": "sub-9-3",
+      "children": []
+    },
+    "task-9-3-2": {
+      "number": 81,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/81",
+      "title": "Task 9.3.2: Probe native-to-wasm feasibility and write the conversion brief",
+      "kind": "leaf",
+      "parentKey": "sub-9-3",
       "children": []
     }
   }

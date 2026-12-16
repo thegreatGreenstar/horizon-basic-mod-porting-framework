@@ -104,6 +104,47 @@
                 "proof": "`node test/run-tests.mjs` passes with new loader fixtures. Each manifest type produces the expected metadata and relative manifest path, and malformed input returns nulls instead of crashing.",
                 "sourceChecks": "Checked against [QUILT-DOCS], [FORGE-DOCS], [NEOFORGE-DOCS] and [HORIZON-MANIFEST]. The plan treats [HORIZON-CONTENT] side and capabilities as content manifest fields rather than assuming Forge conventions.",
                 "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-1-1-3",
+                "title": "Task 1.1.3: Report every manifest in multi-loader jars",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Merge Fabric, Quilt, Forge and NeoForge manifests found in one jar instead of returning only the first, with hybrid and conflicting-id fixtures.",
+                "references": [
+                  "[FABRIC-DOCS] [QUILT-DOCS] [FORGE-DOCS] [NEOFORGE-DOCS] manifest shapes.",
+                  "[MC-MODDING-MCP] targets Fabric, NeoForge and Architectury. Pattern reference only."
+                ],
+                "research": "`readModMetadata()` probes `horizon-mod.toml`, `fabric.mod.json`, `quilt.mod.json` and the Forge/NeoForge TOML in order and stops at the first match. A jar that ships `fabric.mod.json` and `META-INF/mods.toml` (Architectury or a hand-rolled hybrid) is reported as Fabric only, so the Forge dependencies and mixins are lost. [MC-MODDING-MCP] targets Fabric, NeoForge and Architectury, so the hybrid shape is a real upstream case.",
+                "onDeviceData": "None needed. Use synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a `manifests` array to the metadata result with `loader`, `path`, `id` and `version` for every recognized manifest, keeping the existing primary fields for compatibility.\n2. Choose the primary deterministically (Horizon, Fabric, Quilt, NeoForge, Forge, legacy) and record id or version conflicts instead of dropping the other side.\n3. Merge dependencies and mixin configs from every manifest, deduplicated and sorted.\n4. Add hybrid and conflicting-id fixtures under `test/fixtures/loaders/`.\n5. Add tests for merged dependencies, primary selection, conflict reporting and relative paths.\n6. Update `docs/upstream.md` and `docs/horizon.md`.",
+                "proof": "`node test/run-tests.mjs` passes. A hybrid fixture reports both loaders and the union of their dependencies. A conflicting-id fixture reports the conflict and keeps both manifests. A single-loader fixture keeps its current output.",
+                "sourceChecks": "Checked against the four loader docs and [MC-MODDING-MCP]. Merging stays inspection-only: Java loader metadata is never treated as Horizon content, and `horizon-mod.toml` remains the only package format Horizon loads.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-1-1-4",
+                "title": "Task 1.1.4: Inspect nested jars and bundled dependencies",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Open jar-in-jar entries (Fabric `META-INF/jars`, Forge jarjar) for metadata and class scanning with bounded depth and size limits.",
+                "references": [
+                  "[FABRIC-DOCS] jar-in-jar packaging.",
+                  "[FORGE-DOCS] jarjar packaging.",
+                  "[HORIZON-MANIFEST] archive path rules for `.hmod`."
+                ],
+                "research": "`materialize()` extracts the outer archive and `walkFiles()` treats nested `.jar` files as ordinary files. Bundled libraries and Fabric API modules under `META-INF/jars/` are never opened, so their metadata and classes are missing from inspection. The archive hardening from Task 1.1.1 covers the outer archive only.",
+                "onDeviceData": "None needed. Build nested fixtures in temp with the existing `makeZip` test helper.",
+                "plan": "1. Discover nested archives after `materialize` with a depth limit of 2 and the existing entry and size limits.\n2. Record each nested jar with its relative path and metadata in the inspection result.\n3. Feed nested classes into `scanClasses` with the parent jar recorded as origin.\n4. Add synthetic nested-jar tests for valid nesting, depth limit, size limit and cleanup after failure.\n5. Update `docs/testing.md` and `docs/porting-playbook.md`.",
+                "proof": "`node test/run-tests.mjs` passes. A nested fixture reports its inner manifest and class, a jar nested too deep is skipped with a recorded reason, an oversized nested entry is rejected, and no temp directory remains.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] path rules and the loader docs. Every nested archive is validated like the outer one and its content stays data, never executed.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
               }
             ],
             "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
@@ -1531,6 +1572,72 @@
               }
             ],
             "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-9-3",
+            "title": "Subsector 9.3: Horizon mod kind conversion",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:core"
+            ],
+            "summary": "Convert Horizon mods between wasm and native forms in both directions when source and API allow, with parity evidence.",
+            "references": [
+              "[HORIZON-MANIFEST] `[native]` and `[wasm]` tables, trust and sandbox rules.",
+              "[HORIZON-COMMANDS] `cargo horizon-mod build`, `check` and `wasm-std`.",
+              "[HORIZON-HOOKS] Hooks API available to both forms.",
+              "[HORIZON-CONTENT] content assets and data carried by either form."
+            ],
+            "research": "A `.hmod` can be content-only, native (`Cargo.toml` and `src/`) or wasm (`mod.wasm`). Native mods run unsandboxed and need explicit trust, while wasm mods run sandboxed and have no native tables [HORIZON-MANIFEST][HORIZON-LAUNCHER]. `readModMetadata()` reads the manifest but does not interpret either table, and nothing in the toolkit converts between the forms today.",
+            "onDeviceData": "A Horizon installation with prepared versions is needed for real builds. Pass paths through options or environment variables. Synthetic manifests cover the reader tests.",
+            "plan": "Track both directions as child tasks. Each direction starts with an inventory and feasibility leaf that writes the concrete conversion brief, so later leaves are sized from evidence instead of guesswork. Keep every leaf one session.",
+            "proof": "Both directions close with a converted sample `.hmod` that passes `cargo horizon-mod check` and parity rows with PASS evidence for every plan row.",
+            "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. Conversion must respect native trust and wasm sandbox limits instead of silently enabling native code, and it must never claim a converted mod works without parity evidence.",
+            "gaps": "The exact `[native]` and `[wasm]` field sets are *(unverified)* until the native-route pages are read fully.",
+            "children": [
+              {
+                "key": "task-9-3-1",
+                "title": "Task 9.3.1: Probe wasm-to-native feasibility and write the conversion brief",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Inventory a wasm `.hmod`, classify what blocks a native rebuild, and write the sized conversion plan.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[wasm]` table and native trust rules.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build [--wasm]`, `check`, `wasm-std`.",
+                  "[HORIZON-HOOKS] Hooks and host capabilities."
+                ],
+                "research": "A wasm mod ships `mod.wasm` plus a `[wasm]` manifest table, runs sandboxed and has no native tables. A native rebuild needs Rust source, the local SDK path, exact Horizon commit pins and explicit trust [HORIZON-MANIFEST][HORIZON-COMMANDS]. When only the wasm artifact exists, its imports, exports, memory and data sections are the observable behaviour, and a clean-room port may be the only lawful route.",
+                "onDeviceData": "A Horizon installation with a prepared version and the launcher Rust toolchain. Pass paths through options or environment variables.",
+                "plan": "1. Read the manifest and record `[wasm]`, content paths and capabilities.\n2. Inspect `mod.wasm` sections, imports, exports and memory limits without executing it.\n3. Decide whether source is available, whether the mod is content-only, and which host features have no native equivalent.\n4. Write the ordered conversion plan with leaves sized for one session each, including a parity leaf.\n5. Add the findings to `docs/research-notes.md` and file the child issues.",
+                "proof": "A written brief exists with the evidence from one wasm fixture, a feasibility classification (convertible, needs source, or blocked), and child issues that each fit one session. `node test/run-tests.mjs` passes for any reader change.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. The probe reads the wasm artifact as data, never executes it, and does not enable native trust.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-3-2",
+                "title": "Task 9.3.2: Probe native-to-wasm feasibility and write the conversion brief",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Inventory a native `.hmod` for wasm compatibility, name blockers such as native mixins, and write the sized conversion plan.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[native]` table and wasm sandbox rules.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build --wasm`, `wasm-std`, `check`.",
+                  "[HORIZON-NATIVE-MIXINS] native mixin kinds that wasm cannot use."
+                ],
+                "research": "A native mod ships `Cargo.toml` and `src/`, runs unsandboxed and may use `[[native.mixin]]`, threads, filesystem or network access. Wasm runs sandboxed with no native tables and needs a `[wasm]` table with `sha512`, `toolchain`, `linked` and `built_with` [HORIZON-MANIFEST][HORIZON-NATIVE-MIXINS]. The `horizon-mod-api` surface and `wasm-std` decide what compiles unchanged.",
+                "onDeviceData": "A Horizon installation with a prepared version and the launcher Rust toolchain. Pass paths through options or environment variables.",
+                "plan": "1. Read the manifest and record `[native]` fields, commit pins and mixin entries.\n2. Inventory crate dependencies, API usage, threads, filesystem, network and native mixin kinds.\n3. Classify each as wasm-safe, needs a Horizon hook rewrite, or a hard blocker.\n4. Write the ordered conversion plan with leaves sized for one session each, including a parity leaf.\n5. Add the findings to `docs/research-notes.md` and file the child issues.",
+                "proof": "A written brief exists with the evidence from one native fixture, a blocker list, and child issues that each fit one session. `node test/run-tests.mjs` passes for any reader change.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-NATIVE-MIXINS]. The probe must not assume that a native mod can drop its mixins, and it must not weaken the sandbox boundary in either direction.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ]
           }
         ],
         "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
