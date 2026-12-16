@@ -45,7 +45,12 @@ node test/run-tests.mjs
 Archive tests in `test/core.test.mjs` build synthetic zips in temp directories.
 They cover valid extraction, `..` and absolute-path entries, symlink entries,
 entry-count and size limits, a missing `unzip` binary and temp-directory
-cleanup after each failure. None of them use a real mod JAR.
+cleanup after each failure. Nested archive tests build jar-in-jar fixtures in
+temp directories for Fabric `META-INF/jars` and Forge `META-INF/jarjar` paths.
+They check the inner manifest and class counts with the nested jar recorded as
+the class origin, skipping jars deeper than the depth limit with a recorded
+reason, entry and size limits on nested archives, and temp-directory cleanup
+after failure. None of them use a real mod JAR.
 
 Extraction tests also cover a `src/main/resources` source tree, binary byte and
 digest preservation, overlapping output refusal, `--force` replacement,

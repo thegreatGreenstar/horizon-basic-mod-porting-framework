@@ -75,6 +75,16 @@ function crc32(buffer) {
 
 // Minimal stored-entry zip writer, so malicious entries can be built without
 // checking real archives into the repository.
+function patchZipDeclaredSize(buffer, uncompressedSize) {
+  const copy = Buffer.from(buffer);
+  for (let i = 0; i <= copy.length - 4; i += 1) {
+    if (copy.readUInt32LE(i) !== 0x02014b50) continue;
+    copy.writeUInt32LE(uncompressedSize, i + 24);
+    return copy;
+  }
+  throw new Error('zip central directory not found');
+}
+
 function makeZip(file, entries) {
   const locals = [];
   const centrals = [];
@@ -320,6 +330,122 @@ test('materialize reports a missing unzip binary and cleans up', (t) => {
   fs.mkdirSync(emptyBin);
   withPath(t, emptyBin);
   assert.throws(() => materialize(JAR), /unzip is required/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('inspectMod opens nested jars, records metadata and scans classes by origin', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const deepJar = makeZip(path.join(dir, 'deep.jar'), [
+    { name: 'META-INF/mods.toml', data: '[[mods]]\nmodId = "deepembedded"\nversion = "1.0.0"\n' },
+    { name: 'com/example/deep/Deep.class', data: 'deep' },
+  ]);
+  const innerJar = makeZip(path.join(dir, 'bundledlib.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('bundledlib', 'Bundled Lib') },
+    { name: 'com/example/lib/Lib.class', data: 'lib' },
+    { name: 'META-INF/jarjar/deep.jar', data: fs.readFileSync(deepJar) },
+  ]);
+  const outerJar = makeZip(path.join(dir, 'outer.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('outermod', 'Outer Mod') },
+    { name: 'com/example/outer/Outer.class', data: 'outer' },
+    { name: 'META-INF/jars/bundledlib.jar', data: fs.readFileSync(innerJar) },
+  ]);
+
+  const first = inspectMod(outerJar);
+  const second = inspectMod(outerJar);
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.deepEqual(fs.readdirSync(scratch), []);
+  assert.equal(first.metadata.id, 'outermod');
+  assert.equal(first.classes.total, 3);
+  assert.deepEqual(first.classes.origins.map((entry) => entry.origin), [
+    'META-INF/jars/bundledlib.jar',
+    'META-INF/jars/bundledlib.jar!/META-INF/jarjar/deep.jar',
+  ]);
+  assert.equal(first.classes.origins[0].total, 1);
+  assert.deepEqual(first.classes.origins[0].byPackage, { 'com.example.lib': 1 });
+
+  assert.equal(first.nestedJars.length, 2);
+  const bundled = first.nestedJars.find((entry) => entry.path === 'META-INF/jars/bundledlib.jar');
+  assert.equal(bundled.depth, 1);
+  assert.equal(bundled.skipped, false);
+  assert.equal(bundled.metadata.loader, 'fabric');
+  assert.equal(bundled.metadata.id, 'bundledlib');
+  assert.equal(bundled.metadata.manifestPath, 'fabric.mod.json');
+  assert.equal(bundled.classes.total, 1);
+  assert.deepEqual(bundled.classes.byPackage, { 'com.example.lib': 1 });
+
+  const deep = first.nestedJars.find((entry) => entry.path === 'META-INF/jars/bundledlib.jar!/META-INF/jarjar/deep.jar');
+  assert.equal(deep.depth, 2);
+  assert.equal(deep.skipped, false);
+  assert.equal(deep.metadata.loader, 'forge');
+  assert.equal(deep.metadata.id, 'deepembedded');
+  assert.equal(deep.metadata.manifestPath, 'META-INF/mods.toml');
+  assert.equal(deep.classes.total, 1);
+  assert.deepEqual(deep.classes.byPackage, { 'com.example.deep': 1 });
+  assert.ok(!JSON.stringify(first).includes(path.join(os.tmpdir(), 'horizon-port-')));
+});
+
+test('inspectMod skips nested jars beyond depth two with a recorded reason', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const level3 = makeZip(path.join(dir, 'level3.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('toodeep', 'Too Deep') },
+    { name: 'com/example/deep/TooDeep.class', data: 'deep' },
+  ]);
+  const level2 = makeZip(path.join(dir, 'level2.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('leveltwo', 'Level Two') },
+    { name: 'META-INF/jars/level3.jar', data: fs.readFileSync(level3) },
+  ]);
+  const level1 = makeZip(path.join(dir, 'level1.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('levelone', 'Level One') },
+    { name: 'META-INF/jars/level2.jar', data: fs.readFileSync(level2) },
+  ]);
+  const outer = makeZip(path.join(dir, 'outer.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('outerdepth', 'Outer Depth') },
+    { name: 'com/example/outer/Outer.class', data: 'outer' },
+    { name: 'META-INF/jars/level1.jar', data: fs.readFileSync(level1) },
+  ]);
+
+  const result = inspectMod(outer);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+  assert.equal(result.classes.total, 1);
+  assert.equal(result.nestedJars.length, 3);
+  const skipped = result.nestedJars.filter((entry) => entry.skipped);
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].depth, 3);
+  assert.equal(
+    skipped[0].path,
+    'META-INF/jars/level1.jar!/META-INF/jars/level2.jar!/META-INF/jars/level3.jar',
+  );
+  assert.match(skipped[0].reason, /depth 3 exceeds the maximum depth of 2/);
+  assert.equal(skipped[0].metadata, null);
+  assert.equal(skipped[0].classes, null);
+  const inspected = result.nestedJars.filter((entry) => !entry.skipped);
+  assert.deepEqual(inspected.map((entry) => entry.depth), [1, 2]);
+  assert.deepEqual(inspected.map((entry) => entry.metadata.id), ['levelone', 'leveltwo']);
+});
+
+test('inspectMod enforces entry and size limits on nested jars and cleans up', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+
+  const crowded = makeZip(path.join(dir, 'crowded.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('crowded', 'Crowded') },
+    { name: 'a.class', data: 'a' },
+    { name: 'b.class', data: 'b' },
+  ]);
+  const outerCrowded = makeZip(path.join(dir, 'outer-crowded.jar'), [
+    { name: 'META-INF/jars/crowded.jar', data: fs.readFileSync(crowded) },
+  ]);
+  assert.throws(() => inspectMod(outerCrowded, { maxEntries: 2 }), /entry limit/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+
+  const oversizedFile = makeZip(path.join(dir, 'oversized.jar'), [{ name: 'big.bin', data: 'x' }]);
+  const oversized = patchZipDeclaredSize(fs.readFileSync(oversizedFile), 4096);
+  const outerOversized = makeZip(path.join(dir, 'outer-oversized.jar'), [
+    { name: 'META-INF/jars/oversized.jar', data: oversized },
+  ]);
+  assert.throws(() => inspectMod(outerOversized, { maxEntryBytes: 512 }), /per-entry limit/);
   assert.deepEqual(fs.readdirSync(scratch), []);
 });
 

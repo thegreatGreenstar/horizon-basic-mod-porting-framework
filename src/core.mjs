@@ -18,6 +18,11 @@ export const ARCHIVE_LIMITS = Object.freeze({
   maxTotalBytes: 1024 * 1024 * 1024,
 });
 
+// Nested jars are jar-in-jar packages such as Fabric META-INF/jars and Forge
+// jarjar entries. The outer archive is depth 0, so two levels of nesting are
+// opened and anything deeper is recorded as skipped.
+export const NESTED_ARCHIVE_MAX_DEPTH = 2;
+
 const ZIP_EOCD_SIGNATURE = 0x06054b50;
 const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
 const ZIP_UNIX_HOSTS = new Set([3, 19]); // Unix and OS X
@@ -239,20 +244,8 @@ export function relative(root, p) {
   return toPosix(path.relative(root, p)) || '.';
 }
 
-// A jar/zip/hmod is checked, then unpacked into a temp dir; a plain directory
-// is used as is. `limitOverrides` replaces individual ARCHIVE_LIMITS values.
-export function materialize(input, limitOverrides = {}) {
-  const abs = path.resolve(String(input));
-  if (!fs.existsSync(abs)) throw new Error(`Not found: ${abs}`);
-  const stat = fs.statSync(abs);
-  if (stat.isDirectory()) {
-    return { root: abs, archive: null, sourceType: 'directory', cleanup() {} };
-  }
+function extractArchiveToTemp(abs, limits) {
   const ext = path.extname(abs).toLowerCase();
-  if (!ARCHIVE_EXT.has(ext)) {
-    throw new Error(`Expected a directory or one of ${[...ARCHIVE_EXT].join(', ')}: ${abs}`);
-  }
-  const limits = resolveArchiveLimits(limitOverrides);
   validateArchiveEntries(readArchiveEntries(abs), abs, limits);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-'));
   try {
@@ -268,6 +261,24 @@ export function materialize(input, limitOverrides = {}) {
     fs.rmSync(tmp, { recursive: true, force: true });
     throw error;
   }
+  return tmp;
+}
+
+// A jar/zip/hmod is checked, then unpacked into a temp dir; a plain directory
+// is used as is. `limitOverrides` replaces individual ARCHIVE_LIMITS values.
+export function materialize(input, limitOverrides = {}) {
+  const abs = path.resolve(String(input));
+  if (!fs.existsSync(abs)) throw new Error(`Not found: ${abs}`);
+  const stat = fs.statSync(abs);
+  if (stat.isDirectory()) {
+    return { root: abs, archive: null, sourceType: 'directory', cleanup() {} };
+  }
+  const ext = path.extname(abs).toLowerCase();
+  if (!ARCHIVE_EXT.has(ext)) {
+    throw new Error(`Expected a directory or one of ${[...ARCHIVE_EXT].join(', ')}: ${abs}`);
+  }
+  const limits = resolveArchiveLimits(limitOverrides);
+  const tmp = extractArchiveToTemp(abs, limits);
   return {
     root: tmp,
     archive: abs,
@@ -793,19 +804,29 @@ export function scanContent(resRoot) {
   return { assets, data, files };
 }
 
-export function scanClasses(root, sourceType) {
+export function scanClasses(root, sourceType, nestedRoots = []) {
   const byPackage = {};
+  const origins = [];
   let total = 0;
-  const want = sourceType === 'archive' ? /\.class$/ : /\.(java|kt)$/;
-  walkFiles(root, (file) => {
-    if (!want.test(file)) return;
-    total += 1;
-    const rel = relative(root, file);
-    const parts = rel.split('/');
-    const pkg = parts.slice(0, Math.max(0, parts.length - 1)).join('.') || '(root)';
-    byPackage[pkg] = (byPackage[pkg] ?? 0) + 1;
-  });
-  return { total, byPackage };
+  const scan = (base, origin, want) => {
+    const originByPackage = {};
+    let originTotal = 0;
+    walkFiles(base, (file) => {
+      if (!want.test(file)) return;
+      originTotal += 1;
+      total += 1;
+      const rel = relative(base, file);
+      const parts = rel.split('/');
+      const pkg = parts.slice(0, Math.max(0, parts.length - 1)).join('.') || '(root)';
+      byPackage[pkg] = (byPackage[pkg] ?? 0) + 1;
+      if (origin) originByPackage[pkg] = (originByPackage[pkg] ?? 0) + 1;
+    });
+    if (origin) origins.push({ origin, total: originTotal, byPackage: Object.fromEntries(sortedObjectEntries(originByPackage)) });
+  };
+  scan(root, null, sourceType === 'archive' ? /\.class$/ : /\.(java|kt)$/);
+  for (const nested of nestedRoots) scan(nested.root, nested.origin, /\.class$/);
+  origins.sort((a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0));
+  return { total, byPackage: Object.fromEntries(sortedObjectEntries(byPackage)), origins };
 }
 
 const EVENT_PATTERNS = [
@@ -878,15 +899,66 @@ export function scanSource(root) {
   };
 }
 
+function listNestedJarFiles(root) {
+  const found = [];
+  walkFiles(root, (file) => {
+    if (path.extname(file).toLowerCase() !== '.jar') return;
+    found.push(relative(root, file));
+  });
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function collectNestedJars(root, limits, cleanups) {
+  const records = [];
+  const origins = [];
+  const visit = (baseRoot, prefix, depth) => {
+    for (const rel of listNestedJarFiles(baseRoot)) {
+      const label = prefix ? `${prefix}!/${rel}` : rel;
+      const jarDepth = depth + 1;
+      if (jarDepth > NESTED_ARCHIVE_MAX_DEPTH) {
+        records.push({
+          path: label,
+          depth: jarDepth,
+          skipped: true,
+          reason: `Nested jar depth ${jarDepth} exceeds the maximum depth of ${NESTED_ARCHIVE_MAX_DEPTH}`,
+          metadata: null,
+          classes: null,
+        });
+        continue;
+      }
+      const tmp = extractArchiveToTemp(path.join(baseRoot, rel), limits);
+      cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+      const nestedResRoot = resourceRoot(tmp);
+      const metadata = readModMetadata(nestedResRoot);
+      if (metadata.manifestPath) metadata.manifestPath = relative(nestedResRoot, metadata.manifestPath);
+      records.push({ path: label, depth: jarDepth, skipped: false, metadata, classes: null });
+      origins.push({ origin: label, root: tmp });
+      visit(tmp, label, jarDepth);
+    }
+  };
+  visit(root, null, 0);
+  records.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { records, origins };
+}
+
 export function inspectMod(input, limitOverrides = {}) {
   const mat = materialize(input, limitOverrides);
+  const nestedCleanups = [];
   try {
     const resRoot = resourceRoot(mat.root);
     const metadata = readModMetadata(resRoot);
     if (metadata.manifestPath) metadata.manifestPath = relative(resRoot, metadata.manifestPath);
     const mixins = readMixinConfigs(resRoot, metadata);
     const content = scanContent(resRoot);
-    const classes = scanClasses(mat.root, mat.sourceType);
+    const nested = collectNestedJars(mat.root, resolveArchiveLimits(limitOverrides), nestedCleanups);
+    const classes = scanClasses(mat.root, mat.sourceType, nested.origins);
+    const classOrigins = new Map((classes.origins ?? []).map((entry) => [entry.origin, {
+      total: entry.total,
+      byPackage: entry.byPackage,
+    }]));
+    const nestedJars = nested.records.map((record) => (record.skipped
+      ? record
+      : { ...record, classes: classOrigins.get(record.path) ?? { total: 0, byPackage: {} } }));
     const source = scanSource(mat.root);
     return {
       input: path.resolve(String(input)),
@@ -896,9 +968,11 @@ export function inspectMod(input, limitOverrides = {}) {
       mixins,
       content,
       classes,
+      nestedJars,
       source,
     };
   } finally {
+    for (const cleanup of nestedCleanups.reverse()) cleanup();
     mat.cleanup();
   }
 }
