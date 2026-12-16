@@ -118,7 +118,9 @@ collide case-insensitively are refused. Extraction uses `path.join` and
 `os.tmpdir()`, so it follows the host separator and temporary directory rules.
 On Linux the environment probe reads `XDG_DATA_HOME` for the Horizon home when
 it holds an absolute path, as the XDG base directory spec requires
-[XDG-BASEDIR].
+[XDG-BASEDIR]. On Windows it uses `LOCALAPPDATA`, the local non-roaming
+application data folder [MS-KNOWN-FOLDERS], and on macOS it uses
+`~/Library/Application Support` [APPLE-FILE-SYSTEM].
 
 Extraction is inventory and carry-over, not conversion. Data paths and schemas
 must be migrated to Horizon API 0.2 layouts such as `data/<id>/horizon/` and

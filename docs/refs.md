@@ -45,6 +45,8 @@ licence file and must be checked before reusing anything.
 ## Filesystem and platform references
 
 * **[XDG-BASEDIR]** freedesktop.org, "XDG Base Directory Specification", accessed 2026-12-16. Licence: specification, not verified. It defines `XDG_DATA_HOME` and says a relative value is invalid and must be ignored. URL: https://specifications.freedesktop.org/basedir-spec/latest/
+* **[MS-KNOWN-FOLDERS]** Microsoft, "Known Folders", accessed 2026-12-16. Licence: docs site, not verified. It defines `FOLDERID_LocalAppData` (`%LOCALAPPDATA%`) for local, non-roaming user data. URL: https://learn.microsoft.com/en-us/windows/win32/shell/known-folders
+* **[APPLE-FILE-SYSTEM]** Apple, "File System Programming Guide: File System Overview", accessed 2026-12-16. Licence: docs site, not verified. It places per-user application data in `~/Library/Application Support`. URL: https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html
 
 ## Agent setup and methodology references
 

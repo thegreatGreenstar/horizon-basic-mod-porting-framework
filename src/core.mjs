@@ -2423,6 +2423,27 @@ function probeJsonCommand(binary, args, env, timeout) {
   }
 }
 
+// Pick the per-user data directory for the Horizon home. Linux follows the
+// XDG base directory spec, where an empty or relative XDG_DATA_HOME is ignored.
+// Windows uses the local, non-roaming application data folder from the Known
+// Folders API. macOS uses Application Support, the per-user location for app
+// data files. Other platforms keep the documented $HOME/.local/share default.
+export function resolveDataHome(env = process.env, home = env.HOME || env.USERPROFILE || os.homedir(), platform = process.platform) {
+  if (platform === 'linux') {
+    const xdg = env.XDG_DATA_HOME && path.posix.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : null;
+    return xdg || path.posix.join(home, '.local', 'share');
+  }
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA;
+    if (localAppData && path.win32.isAbsolute(localAppData)) return localAppData;
+    return path.win32.join(home, 'AppData', 'Local');
+  }
+  if (platform === 'darwin') {
+    return path.posix.join(home, 'Library', 'Application Support');
+  }
+  return path.posix.join(home, '.local', 'share');
+}
+
 function directoryState(dir, exists) {
   let entries = null;
   if (exists) {
@@ -2526,14 +2547,7 @@ export function probeHorizonEnv(options = {}) {
     }
   }
 
-  // Linux follows the XDG base directory spec for the data home; an empty or
-  // relative XDG_DATA_HOME is ignored, as the spec requires. Other platforms
-  // keep the documented $HOME/.local/share default until their paths are
-  // verified.
-  const xdgDataHome = env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : null;
-  const dataHome = process.platform === 'linux'
-    ? (xdgDataHome || path.join(home, '.local', 'share'))
-    : path.join(home, '.local', 'share');
+  const dataHome = resolveDataHome(env, home);
   const horizonHomePath = env.HORIZON_HOME || path.join(dataHome, 'horizon');
   const horizonHomeSource = env.HORIZON_HOME ? 'HORIZON_HOME' : 'default';
   const gameDirPath = options.gameDir || env.HORIZON_GAME_DIR || horizonHomePath;
