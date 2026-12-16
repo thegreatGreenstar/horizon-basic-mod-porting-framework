@@ -63,6 +63,12 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   `agent-config`. The launcher MCP note says each tool runs its command with
   `--json`; exact global flag placement and the `mods search --json` payload
   shape are *(unverified)* [HORIZON-LAUNCHER].
+- `probeHorizonEnv()` queries `versions --installed --json`, `instance
+  list --json` and `mods list --json` only when version probes are enabled. It
+  accepts a list or common wrapper keys, sorts the results, and reduces machine
+  paths to a label relative to a known root or to a bare file name. The
+  `instance list --json` and `mods list --json` payload shapes are
+  *(unverified)* [HORIZON-LAUNCHER].
 - Registry index schema 1 is documented in [HORIZON-REGISTRY-INDEX]. The
   registry repository `horizon-rust/horizon-mods` is MIT and accepts
   `mods/<id>.toml` pull requests [HORIZON-MODS]. Mod pages are browsable at

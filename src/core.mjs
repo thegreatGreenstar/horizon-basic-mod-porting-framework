@@ -2833,11 +2833,11 @@ function httpsJson(urlString, { headers = {}, timeout = ONLINE_TIMEOUT } = {}) {
 // reports an explicit error instead of guessing.
 const LAUNCHER_SEARCH_TIMEOUT = 10000;
 
-function launcherEntries(payload) {
+function launcherList(payload, wrapperKeys = ['mods', 'results', 'entries', 'items']) {
   const lists = [];
   const collect = (value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-    for (const key of ['mods', 'results', 'entries', 'items']) {
+    for (const key of wrapperKeys) {
       if (Array.isArray(value[key])) {
         lists.push(value[key]);
         return;
@@ -2851,7 +2851,13 @@ function launcherEntries(payload) {
     collect(payload.payload);
   }
   if (!lists.length) return null;
-  return lists[0].filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry));
+  return lists[0];
+}
+
+function launcherEntries(payload) {
+  const list = launcherList(payload);
+  if (!list) return null;
+  return list.filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry));
 }
 
 function launcherSearch(query, { launcherPath = null, env = process.env, timeout = LAUNCHER_SEARCH_TIMEOUT } = {}) {
@@ -3438,12 +3444,18 @@ function probeJsonCommand(binary, args, env, timeout) {
       }
     }
     const errText = (res.stderr ?? '').trim().split(/\r?\n/).find(Boolean) ?? null;
+    if (res.error?.code === 'ETIMEDOUT') {
+      return { status: null, json: null, error: `timed out after ${timeout} ms` };
+    }
+    if (res.error) {
+      return { status: null, json: null, error: `failed (${res.error.code ?? 'spawn error'})` };
+    }
     return {
       status: res.status,
       json,
-      error: res.status === 0 && json !== null
-        ? null
-        : (errText ?? (res.status === null ? 'probe timed out or failed' : `exit status ${res.status}`)),
+      error: res.status !== 0
+        ? (errText ?? `exit status ${res.status}`)
+        : (json === null ? 'returned invalid JSON' : null),
     };
   } catch (err) {
     return { status: null, json: null, error: err.message };
@@ -3483,6 +3495,120 @@ function directoryState(dir, exists) {
     path: dir,
     exists: Boolean(exists),
     entryCount: entries ? entries.length : 0,
+  };
+}
+
+// Launcher probes are read-only and opt-in. The launcher docs do not pin the
+// JSON payloads, so each parser is tolerant and reports an explicit error
+// instead of guessing. Machine paths are reduced to a label relative to a known
+// root or to a bare file name, never echoed as an absolute path.
+function launcherProbeRoots({ home, dataHome, horizonHome, gameDir }) {
+  return [
+    [gameDir, '<game>'],
+    [horizonHome, '<horizon>'],
+    [dataHome, '<data>'],
+    [home, '<home>'],
+  ].filter(([root]) => typeof root === 'string' && root.length > 1);
+}
+
+function redactMachineText(value, roots) {
+  if (typeof value !== 'string' || !value) return value ?? null;
+  let out = value;
+  const ordered = [...roots].sort((a, b) => b[0].length - a[0].length);
+  for (const [root, label] of ordered) {
+    out = out.split(root).join(label);
+    const normalized = root.replace(/\\/g, '/');
+    if (normalized !== root) out = out.split(normalized).join(label);
+  }
+  return out;
+}
+
+function redactedLauncherPath(value, roots) {
+  const text = textField(value);
+  if (!text) return null;
+  const normalized = text.replace(/\\/g, '/');
+  if (!path.isAbsolute(text) && !/^[A-Za-z]:\//.test(normalized)) return normalized;
+  const ordered = [...roots].sort((a, b) => b[0].length - a[0].length);
+  for (const [root, label] of ordered) {
+    const rel = path.relative(root, text);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      return `${label}/${rel.split(path.sep).join('/')}`;
+    }
+  }
+  return path.basename(text) || null;
+}
+
+function launcherInstanceInfo(payload) {
+  const list = launcherList(payload, ['instances', 'results', 'entries', 'items']);
+  if (!list) return null;
+  const selectedRaw = textField(payload?.selected) ?? textField(payload?.default) ?? textField(payload?.current);
+  const items = [];
+  for (const entry of list) {
+    if (typeof entry === 'string') {
+      items.push({
+        label: entry,
+        selected: selectedRaw !== null && (entry === selectedRaw || entry === path.basename(selectedRaw)),
+      });
+      continue;
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rawPath = textField(entry.path) ?? textField(entry.home)
+      ?? textField(entry.dir) ?? textField(entry.directory);
+    const label = textField(entry.name) ?? textField(entry.id) ?? textField(entry.label)
+      ?? (rawPath ? path.basename(rawPath) : null);
+    if (!label) continue;
+    items.push({
+      label,
+      selected: entry.selected === true || entry.default === true
+        || (rawPath !== null && selectedRaw === rawPath)
+        || (selectedRaw !== null && label === selectedRaw),
+    });
+  }
+  items.sort((a, b) => comparePaths(a.label, b.label));
+  return {
+    count: items.length,
+    selected: items.find((item) => item.selected)?.label
+      ?? (selectedRaw ? path.basename(selectedRaw) : null),
+    labels: items.map((item) => item.label),
+  };
+}
+
+function launcherModsInfo(payload, roots) {
+  const entries = launcherEntries(payload);
+  if (!entries) return null;
+  const items = [];
+  for (const entry of entries) {
+    const file = redactedLauncherPath(entry.path ?? entry.file ?? entry.fileName ?? entry.filename, roots);
+    const id = textField(entry.id) ?? textField(entry.slug) ?? textField(entry.name)
+      ?? (file ? path.posix.basename(file) : null);
+    if (!id) continue;
+    const enabled = typeof entry.enabled === 'boolean'
+      ? entry.enabled
+      : typeof entry.disabled === 'boolean' ? !entry.disabled : null;
+    items.push({
+      id,
+      title: textField(entry.title) ?? textField(entry.name) ?? null,
+      version: textField(entry.version) ?? textField(entry.versionName) ?? null,
+      number: textField(entry.number) ?? null,
+      enabled,
+      source: textField(entry.source) ?? textField(entry.origin) ?? null,
+      kind: textField(entry.kind) ?? textField(entry.type) ?? null,
+      file,
+    });
+  }
+  items.sort((a, b) => comparePaths(a.id, b.id)
+    || comparePaths(a.version ?? '', b.version ?? '')
+    || comparePaths(a.file ?? '', b.file ?? ''));
+  const sources = [...new Set(items.map((item) => item.source).filter(Boolean))]
+    .sort(comparePaths)
+    .map((source) => ({ source, count: items.filter((item) => item.source === source).length }));
+  return {
+    count: items.length,
+    enabled: items.filter((item) => item.enabled === true).length,
+    disabled: items.filter((item) => item.enabled === false).length,
+    unknownEnabled: items.filter((item) => item.enabled === null).length,
+    sources,
+    items,
   };
 }
 
@@ -3534,10 +3660,30 @@ export function probeHorizonEnv(options = {}) {
     };
   }
 
+  const dataHome = resolveDataHome(env, home);
+  const horizonHomePath = env.HORIZON_HOME || path.join(dataHome, 'horizon');
+  const horizonHomeSource = env.HORIZON_HOME ? 'HORIZON_HOME' : 'default';
+  const gameDirPath = options.gameDir || env.HORIZON_GAME_DIR || horizonHomePath;
+  const gameDirSource = options.gameDir ? 'option' : env.HORIZON_GAME_DIR ? 'HORIZON_GAME_DIR' : horizonHomeSource;
+  const horizonHomeExists = exists(horizonHomePath);
+  const gameDirExists = exists(gameDirPath);
+  const optionsTxt = exists(path.join(gameDirPath, 'options.txt'));
+  const contentModsDir = path.join(gameDirPath, 'horizon-mods');
+  const nativeModsDir = path.join(gameDirPath, 'horizon-native-mods');
+  const enabledFile = path.join(gameDirPath, 'horizon-mods.txt');
+  const launcherRoots = launcherProbeRoots({
+    home,
+    dataHome,
+    horizonHome: horizonHomePath,
+    gameDir: gameDirPath,
+  });
+
   const horizonLauncher = {
     queried: false,
     installedVersions: null,
     selectedVersion: null,
+    instances: { queried: false, count: 0, selected: null, labels: [], error: null },
+    mods: { queried: false, count: 0, enabled: 0, disabled: 0, unknownEnabled: 0, sources: [], items: [], error: null },
     error: null,
   };
   const horizonRust = {
@@ -3550,16 +3696,44 @@ export function probeHorizonEnv(options = {}) {
     error: null,
   };
   if (byName['horizon-launcher']?.found && runVersions) {
+    const launcherBinary = byName['horizon-launcher'].path;
     horizonLauncher.queried = true;
-    const versionsProbe = probeJsonCommand(byName['horizon-launcher'].path, ['versions', '--installed', '--json'], env, timeout);
+    const versionsProbe = probeJsonCommand(launcherBinary, ['versions', '--installed', '--json'], env, timeout);
     if (versionsProbe.status === 0 && Array.isArray(versionsProbe.json?.installed)) {
       horizonLauncher.installedVersions = [...versionsProbe.json.installed].map(String).sort();
       horizonLauncher.selectedVersion = versionsProbe.json.selected ? String(versionsProbe.json.selected) : null;
     } else {
-      horizonLauncher.error = versionsProbe.error ?? 'unexpected versions JSON';
+      horizonLauncher.error = redactMachineText(versionsProbe.error ?? 'unexpected versions JSON', launcherRoots);
     }
+
+    horizonLauncher.instances.queried = true;
+    const instanceProbe = probeJsonCommand(launcherBinary, ['instance', 'list', '--json'], env, timeout);
+    const instanceInfo = instanceProbe.status === 0 && instanceProbe.json !== null
+      ? launcherInstanceInfo(instanceProbe.json)
+      : null;
+    if (instanceInfo) {
+      Object.assign(horizonLauncher.instances, instanceInfo);
+    } else {
+      horizonLauncher.instances.error = instanceProbe.error
+        ? redactMachineText(instanceProbe.error, launcherRoots)
+        : 'unexpected instance list JSON';
+    }
+
+    horizonLauncher.mods.queried = true;
+    const modsProbe = probeJsonCommand(launcherBinary, ['mods', 'list', '--json'], env, timeout);
+    const modsInfo = modsProbe.status === 0 && modsProbe.json !== null
+      ? launcherModsInfo(modsProbe.json, launcherRoots)
+      : null;
+    if (modsInfo) {
+      Object.assign(horizonLauncher.mods, modsInfo);
+    } else {
+      horizonLauncher.mods.error = modsProbe.error
+        ? redactMachineText(modsProbe.error, launcherRoots)
+        : 'unexpected mod list JSON';
+    }
+
     horizonRust.queried = true;
-    const rustProbe = probeJsonCommand(byName['horizon-launcher'].path, ['rust', 'status', '--json'], env, timeout);
+    const rustProbe = probeJsonCommand(launcherBinary, ['rust', 'status', '--json'], env, timeout);
     if (rustProbe.status === 0 && rustProbe.json && typeof rustProbe.json === 'object') {
       horizonRust.available = Boolean(rustProbe.json.installed || rustProbe.json.version);
       horizonRust.pinned = rustProbe.json.pinned ? String(rustProbe.json.pinned) : null;
@@ -3570,18 +3744,6 @@ export function probeHorizonEnv(options = {}) {
       horizonRust.error = rustProbe.error ?? 'unexpected rust status JSON';
     }
   }
-
-  const dataHome = resolveDataHome(env, home);
-  const horizonHomePath = env.HORIZON_HOME || path.join(dataHome, 'horizon');
-  const horizonHomeSource = env.HORIZON_HOME ? 'HORIZON_HOME' : 'default';
-  const gameDirPath = options.gameDir || env.HORIZON_GAME_DIR || horizonHomePath;
-  const gameDirSource = options.gameDir ? 'option' : env.HORIZON_GAME_DIR ? 'HORIZON_GAME_DIR' : horizonHomeSource;
-  const horizonHomeExists = exists(horizonHomePath);
-  const gameDirExists = exists(gameDirPath);
-  const optionsTxt = exists(path.join(gameDirPath, 'options.txt'));
-  const contentModsDir = path.join(gameDirPath, 'horizon-mods');
-  const nativeModsDir = path.join(gameDirPath, 'horizon-native-mods');
-  const enabledFile = path.join(gameDirPath, 'horizon-mods.txt');
 
   const paths = {
     horizonHome: {
@@ -3683,6 +3845,25 @@ export function probeHorizonEnvToText(probe) {
       lines.push(`- selected version: ${probe.horizon.launcher.selectedVersion ?? 'none'}`);
     } else {
       lines.push(`- installed versions: unavailable (${probe.horizon.launcher.error ?? 'query failed'})`);
+    }
+    const instances = probe.horizon.launcher.instances;
+    if (instances?.queried) {
+      if (instances.error) {
+        lines.push(`- instances: unavailable (${instances.error})`);
+      } else {
+        const selected = instances.selected ? `; selected=${instances.selected}` : '';
+        const labels = instances.labels.length ? ` [${instances.labels.join(', ')}]` : '';
+        lines.push(`- instances: ${instances.count}${selected}${labels}`);
+      }
+    }
+    const mods = probe.horizon.launcher.mods;
+    if (mods?.queried) {
+      if (mods.error) {
+        lines.push(`- mods: unavailable (${mods.error})`);
+      } else {
+        const sources = mods.sources.map((entry) => `${entry.source}:${entry.count}`).join(', ');
+        lines.push(`- mods: total=${mods.count} enabled=${mods.enabled} disabled=${mods.disabled} unknown=${mods.unknownEnabled}${sources ? ` sources=${sources}` : ''}`);
+      }
     }
   } else {
     lines.push('- installed versions: not queried (use without --no-versions when horizon-launcher is present)');

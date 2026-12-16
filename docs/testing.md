@@ -59,6 +59,10 @@ timeout, non-zero exit, invalid JSON, an unrecognized shape and a missing
 launcher, and they assert that an offline search never starts the process.
 Local discovery tests cover duplicate roots, `.jar` and `.hmod` archive labels
 and the result limit.
+Environment probe tests build the same kind of mock launcher. They cover
+versions, instance list and mods list parsing, sorted deterministic output,
+redaction of machine paths, malformed JSON, an unrecognized payload, timeout,
+a missing launcher and the `--no-versions` opt-out.
 
 Online search tests inject a fake transport into `searchRegistryOnline`.
 They cover URL construction, one request per source, response parsing, source
