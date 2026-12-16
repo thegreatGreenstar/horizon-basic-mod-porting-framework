@@ -18,13 +18,27 @@ The toolkit reads these manifest shapes during inspection:
   Reference docs: [FORGE-DOCS].
 - NeoForge: `META-INF/neoforge.mods.toml`, usually the same table structure as
   Forge. Reference docs: [NEOFORGE-DOCS].
-- Legacy Forge: `mcmod.info`, a JSON array of mod entries used up to 1.12.2.
-  No current reference page was checked for this removed format, so the field
-  names are best effort *(unverified)*.
-- LiteLoader: `litemod.json`, a JSON object from a legacy client-side loader.
-  Field names are best effort *(unverified)*.
 - Horizon: `horizon-mod.toml` at the package root. This is the target format,
   not an upstream Java loader.
+
+Only loaders that can target Minecraft 1.21 or newer are recognized. Horizon
+plays Java Edition 26.3 only [HORIZON-DOCS]. Its port pipeline lists Fabric,
+Quilt, Forge and NeoForge, carries jars made for 1.21 or later, and marks a jar
+made for 1.20 or older as "Doesn't run" [HORIZON-MOD-BROWSER]. Legacy Forge's
+`mcmod.info` is the pre-1.13 format [FORGE-LEGACY-DOCS], and LiteLoader's newest
+build is for 1.12.2 [LITELOADER]. Both are below the floor, so
+`readModMetadata()` does not treat them as recognized manifests.
+
+A jar can ship more than one recognized manifest, for example an Architectury
+jar with both `fabric.mod.json` and `META-INF/mods.toml`. `readModMetadata()`
+reports every one in `manifests` with its loader, relative path, id and version.
+It keeps the primary fields for compatibility, choosing the primary in this
+order: Horizon, Fabric, Quilt, NeoForge, Forge. Dependencies from every manifest
+are merged by id. When manifests disagree on the mod id, the mod version or a
+dependency's version specifier, the primary value is kept and every value is
+recorded in `conflicts` as `{ field, id?, values: [{ loader, path, value }] }`
+rather than dropping the other side. Mixin configs are merged, deduplicated and
+sorted.
 
 A recognized manifest is required before static classification can start a
 baseline port. Missing, malformed or unreadable manifests are reported as

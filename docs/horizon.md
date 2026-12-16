@@ -54,8 +54,11 @@ Required and commonly used fields observed in the manifest reference
 ### Manifest reader coverage
 
 `readModMetadata()` in `src/core.mjs` reads these manifest fields for
-inspection [QUILT-DOCS][FORGE-DOCS][NEOFORGE-DOCS][HORIZON-MANIFEST]:
+inspection [FABRIC-DOCS][QUILT-DOCS][FORGE-DOCS][NEOFORGE-DOCS]
+[HORIZON-MANIFEST]:
 
+- Fabric: `id`, `version`, `name`, `license`, `environment`, `entrypoints`,
+  `mixins`, `accessWidener`, `depends`, `recommends` and `breaks`.
 - Quilt: `quilt_loader.id`, `version`, `metadata.name`, `metadata.license`,
   `entrypoints`, `depends`, `breaks`, top-level `mixin`, `access_widener` and
   `minecraft.environment`.
@@ -65,6 +68,18 @@ inspection [QUILT-DOCS][FORGE-DOCS][NEOFORGE-DOCS][HORIZON-MANIFEST]:
 - Horizon: top-level `id`, `name`, `version`, `license`, `api`, `side`,
   `capabilities` and `ported_from`, plus `[dependencies]`, `[incompatible]`
   and `[discouraged]`.
+
+Every recognized manifest in a jar is reported. The primary fields stay as
+before, and `manifests` lists each manifest's loader, relative path, id and
+version in primary order (Horizon, Fabric, Quilt, NeoForge, Forge).
+Dependencies from all manifests are merged by id. A differing mod id, mod
+version or dependency specifier is recorded in `conflicts` as
+`{ field, id?, values: [{ loader, path, value }] }` while the primary value is
+kept. Mixin configs are merged, deduplicated and sorted. Only loaders that can
+target Minecraft 1.21 or newer are recognized, because Horizon plays 26.3 and
+its port pipeline lists Fabric, Quilt, Forge and NeoForge and upgrades from 1.21
+[HORIZON-DOCS][HORIZON-MOD-BROWSER]; see `docs/upstream.md` for the loader list
+and the cut legacy formats.
 
 These reference fields remain unsupported and are not guessed:
 

@@ -1,0 +1,31 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "hybridsample"
+version = "1.0.0"
+displayName = "Hybrid Sample"
+
+[[mixins]]
+config = "hybridsample.forge.mixins.json"
+
+[[dependencies.hybridsample]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+
+[[dependencies.hybridsample]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.21,)"
+
+[[dependencies.hybridsample]]
+modId = "sharedlib"
+mandatory = true
+versionRange = ">=2.0.0"
+
+[[dependencies.hybridsample]]
+modId = "jei"
+mandatory = false
+versionRange = "[15,)"

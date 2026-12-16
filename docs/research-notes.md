@@ -188,6 +188,15 @@ Read while extending the metadata reader [QUILT-DOCS][FORGE-DOCS]
 - Horizon puts `ported_from` in an inline table with required `id`, `version`,
   `license` and `url`, defaults `side` to `client`, and allows a bare version
   string or a table in `[dependencies]`.
+- Horizon plays Minecraft 26.3 only [HORIZON-DOCS], while its port pipeline
+  handles jars made for 1.21 or newer and rejects a jar made for 1.20 or older
+  [HORIZON-MOD-BROWSER]. Legacy Forge `mcmod.info` is the pre-1.13 format
+  [FORGE-LEGACY-DOCS] and LiteLoader stopped at 1.12.2 [LITELOADER], so both
+  were dropped from the metadata reader as below the floor.
+- A jar can carry several manifests. The reader reports all of them in
+  `manifests`, keeps the primary fields, merges dependencies by id, records a
+  different specifier in `conflicts`, and unions and sorts mixin configs. The
+  primary order is Horizon, Fabric, Quilt, NeoForge, Forge.
 
 ## Open research questions
 
