@@ -170,6 +170,25 @@ installed `zoom.hmod` was inspected outside the repo as proof that the local
 tool can read a real Horizon package. No installed or ported mod files were
 copied into git.
 
+## Loader manifest notes
+
+Read while extending the metadata reader [QUILT-DOCS][FORGE-DOCS]
+[NEOFORGE-DOCS][HORIZON-MANIFEST][HORIZON-CONTENT]:
+
+- Quilt keeps `id`, `version`, `metadata.name`, `metadata.license`, `depends`,
+  `breaks` and `entrypoints` inside `quilt_loader`, while `mixin`,
+  `access_widener` and `minecraft.environment` are top-level keys. A
+  dependency entry is a string, an object or an array, and `versions` uses
+  Quilt's own specifier syntax.
+- Forge `mods.toml` puts `license` and `loaderVersion` at the top level and
+  keys `[[dependencies.<owner>]]` tables by the owning mod id. `mandatory` is a
+  boolean and `versionRange` defaults to an empty string.
+- NeoForge replaces `mandatory` with `type = required | optional | incompatible
+  | discouraged`, and adds `[[mixins]]` and `[[accessTransformers]]` tables.
+- Horizon puts `ported_from` in an inline table with required `id`, `version`,
+  `license` and `url`, defaults `side` to `client`, and allows a bare version
+  string or a table in `[dependencies]`.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:

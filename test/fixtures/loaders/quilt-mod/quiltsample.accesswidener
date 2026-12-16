@@ -1,0 +1,5 @@
+accessWidener v1 named
+
+# Synthetic fixture: widen one class and one method.
+accessible class net/minecraft/example/Target
+accessible method net/minecraft/example/Target run ()V

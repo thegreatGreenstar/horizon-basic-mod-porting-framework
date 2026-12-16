@@ -1,0 +1,33 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+issueTrackerURL = "https://example.invalid/forge-sample/issues"
+
+[[mods]]
+modId = "forgesample"
+version = "1.4.2"
+displayName = "Forge Sample"
+authors = "Example Author"
+description = '''A synthetic Forge fixture.
+This line contains a # that is not a comment.'''
+
+[[dependencies.forgesample]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.forgesample]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20,1.21)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.forgesample]]
+modId = "jei"
+mandatory = false
+versionRange = "[15,)"
+ordering = "AFTER"
+side = "CLIENT"
