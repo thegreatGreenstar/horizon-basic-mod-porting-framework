@@ -41,6 +41,7 @@ node test/run-tests.mjs
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
 | `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, hybrid Fabric+Forge, conflicting-id and Forge coremod manifests with loader source patterns for metadata and classification coverage |
+| `test/fixtures/registry/` | Synthetic registry index schema 1 with multiple versions, revoked entries and malformed entries for search validation |
 
 Archive tests in `test/core.test.mjs` build synthetic zips in temp directories.
 They cover valid extraction, `..` and absolute-path entries, symlink entries,

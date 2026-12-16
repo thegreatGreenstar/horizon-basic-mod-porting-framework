@@ -250,5 +250,6 @@ These are tracked as roadmap issues under documentation and research:
 - Inspect universal-modder and modporter only if a concrete feature needs them.
   They were listed in the brief and notices but were not read during the
   scaffold.
-- Confirm the Horizon registry index 1 schema with a real index file and add a
-  fixture [HORIZON-REGISTRY-INDEX][HORIZON-MODS].
+- Confirm the Horizon registry index 1 schema against a real generated index
+  file. The toolkit now has a synthetic schema 1 fixture
+  [HORIZON-REGISTRY-INDEX][HORIZON-MODS].

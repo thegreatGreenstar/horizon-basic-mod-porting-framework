@@ -1,0 +1,180 @@
+{
+  "schema": 1,
+  "generated": "2026-10-24T18:00:00Z",
+  "projects": [
+    {
+      "id": "samplelib",
+      "kind": "native-mod",
+      "name": "Sample Library",
+      "summary": "Synthetic registry fixture project.",
+      "description": "A synthetic project used to test registry index search. It is not a real mod.",
+      "authors": ["Fixture Author"],
+      "owners": ["fixture-owner"],
+      "license": "MIT",
+      "source": "https://example.invalid/samplelib",
+      "categories": ["library"],
+      "tags": ["fixture-tag", "registries"],
+      "versions": [
+        {
+          "version": "0.2.0",
+          "published": "2026-10-24",
+          "api": "0.2",
+          "side": "server",
+          "capabilities": ["registries"],
+          "game": "26.3",
+          "file": {
+            "name": "samplelib-0.2.0.hmod",
+            "url": "https://example.invalid/samplelib-0.2.0.hmod",
+            "size": 128,
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "version": "0.1.0",
+          "published": "2026-09-01",
+          "api": "0.2",
+          "side": "server",
+          "capabilities": [],
+          "game": "26.2",
+          "file": {
+            "name": "samplelib-0.1.0.hmod",
+            "url": "https://example.invalid/samplelib-0.1.0.hmod",
+            "size": 120,
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sampleui",
+      "kind": "mod",
+      "name": "Sample UI",
+      "summary": "Synthetic client fixture project.",
+      "description": "A synthetic client project with one readable version and one malformed version.",
+      "license": "Apache-2.0",
+      "source": "https://example.invalid/sampleui",
+      "tags": ["hud"],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "published": "2026-10-20",
+          "api": "0.2",
+          "side": "client",
+          "capabilities": ["rendering"],
+          "game": "26.3",
+          "file": {
+            "name": "sampleui-1.0.0.hmod",
+            "url": "https://example.invalid/sampleui-1.0.0.hmod",
+            "size": 64,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        },
+        "not a version"
+      ]
+    },
+    {
+      "id": "revoked_sample",
+      "kind": "mod",
+      "name": "Revoked Sample",
+      "summary": "Synthetic fully revoked fixture project.",
+      "description": "Every version of this synthetic project is revoked by id.",
+      "license": "MIT",
+      "source": "https://example.invalid/revoked-sample",
+      "versions": [
+        {
+          "version": "2.0.0",
+          "api": "0.2",
+          "side": "server",
+          "capabilities": [],
+          "game": "26.3",
+          "file": {
+            "name": "revoked_sample-2.0.0.hmod",
+            "url": "https://example.invalid/revoked_sample-2.0.0.hmod",
+            "size": 32,
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        },
+        {
+          "version": "1.0.0",
+          "api": "0.2",
+          "side": "server",
+          "capabilities": [],
+          "game": "26.2",
+          "file": {
+            "name": "revoked_sample-1.0.0.hmod",
+            "url": "https://example.invalid/revoked_sample-1.0.0.hmod",
+            "size": 30,
+            "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+          }
+        }
+      ]
+    },
+    {
+      "id": "partial_revoke",
+      "kind": "mod",
+      "name": "Partial Revoke",
+      "summary": "Synthetic fixture with one revoked version.",
+      "description": "The older version is revoked by its file hash, so the project stays available.",
+      "license": "MIT",
+      "source": "https://example.invalid/partial-revoke",
+      "versions": [
+        {
+          "version": "3.0.0",
+          "api": "0.2",
+          "side": "server",
+          "capabilities": [],
+          "game": "26.3",
+          "file": {
+            "name": "partial_revoke-3.0.0.hmod",
+            "url": "https://example.invalid/partial_revoke-3.0.0.hmod",
+            "size": 40,
+            "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+          }
+        },
+        {
+          "version": "2.0.0",
+          "api": "0.2",
+          "side": "server",
+          "capabilities": [],
+          "game": "26.2",
+          "file": {
+            "name": "partial_revoke-2.0.0.hmod",
+            "url": "https://example.invalid/partial_revoke-2.0.0.hmod",
+            "size": 38,
+            "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+          }
+        }
+      ]
+    },
+    {
+      "id": "Bad Id",
+      "license": "MIT",
+      "source": "https://example.invalid/bad-id",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "game": "26.3",
+          "file": {
+            "name": "bad-id.hmod",
+            "url": "https://example.invalid/bad-id.hmod",
+            "size": 10,
+            "sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          }
+        }
+      ]
+    }
+  ],
+  "revoked": [
+    {
+      "id": "revoked_sample",
+      "reason": "Synthetic revocation for tests.",
+      "date": "2026-10-24"
+    },
+    {
+      "id": "partial_revoke",
+      "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "reason": "Synthetic bad build.",
+      "date": "2026-10-24"
+    }
+  ]
+}

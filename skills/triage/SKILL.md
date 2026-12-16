@@ -58,9 +58,13 @@ parity phases can follow.
    blocker decision or a manual rewrite.
 
 8. Search the built-in API map and local roots for relevant mappings with
-   `horizon-port search <query>` or MCP `search`. Use the results to annotate
-   the convert handoff. Open questions go to the convert session as questions,
-   not guesses.
+   `horizon-port search <query>` or MCP `search`. Add `--index <index.json>` to
+   read an offline Horizon registry index. The index must be schema 1
+   [HORIZON-REGISTRY-INDEX]: a newer schema is refused, malformed projects and
+   versions are skipped and counted, and revoked projects are labelled with
+   their reason. Read the summary counts to see what was skipped instead of
+   assuming the index was complete. Use the results to annotate the convert
+   handoff. Open questions go to the convert session as questions, not guesses.
 
 ## Outputs
 

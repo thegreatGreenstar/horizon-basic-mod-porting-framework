@@ -40,6 +40,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
 const JAR = path.join(ROOT, 'test', 'fixtures', 'samplecraft-1.2.3.jar');
 const LOADERS = path.join(ROOT, 'test', 'fixtures', 'loaders');
+const REGISTRY = path.join(ROOT, 'test', 'fixtures', 'registry', 'index.json');
 
 function tempDir(t, prefix = 'hzk-test-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1221,6 +1222,80 @@ test('searchRegistry searches API map, local mod roots and registry index', (t) 
   const indexed = searchRegistry('samplelib', { index: indexPath });
   assert.ok(indexed.results.some((item) => item.kind === 'registry-project' && item.id === 'samplelib'));
   assert.equal(indexed.summary.registryProject, 1);
+});
+
+test('searchRegistry validates registry index schema 1, revoked entries and malformed projects', () => {
+  const result = searchRegistry('', { index: REGISTRY });
+  assert.equal(result.index.schema, 1);
+  assert.equal(result.index.error, null);
+  assert.equal(result.index.projects, 4);
+  assert.equal(result.index.versions, 7);
+  assert.equal(result.index.revoked, 2);
+  assert.equal(result.index.skippedProjects, 1);
+  assert.equal(result.index.skippedVersions, 1);
+  assert.equal(result.index.skippedRevoked, 0);
+  assert.equal(result.summary.registryProject, 3);
+  assert.equal(result.summary.registryRevoked, 1);
+  assert.equal(result.summary.registrySkipped, 2);
+
+  const project = (id) => result.results.find((item) => item.kind === 'registry-project' && item.id === id);
+  assert.equal(project('samplelib').latest.version, '0.2.0');
+  assert.equal(project('samplelib').latest.game, '26.3');
+  assert.match(project('samplelib').summary, /versions=2 latest=0\.2\.0 latestGame=26\.3/);
+  assert.equal(project('revoked_sample').revoked, true);
+  assert.equal(project('revoked_sample').revokedReason, 'Synthetic revocation for tests.');
+  assert.equal(project('partial_revoke').revoked, false);
+  assert.equal(project('partial_revoke').revokedVersions, 1);
+  assert.equal(project('partial_revoke').revokedReason, 'Synthetic bad build.');
+  assert.equal(project('Bad Id'), undefined);
+
+  assert.ok(searchRegistry('registries', { index: REGISTRY }).results.some((item) => item.id === 'samplelib'));
+  assert.ok(searchRegistry('Sample UI', { index: REGISTRY }).results.some((item) => item.id === 'sampleui'));
+  assert.ok(searchRegistry('fixture-tag', { index: REGISTRY }).results.some((item) => item.id === 'samplelib'));
+  assert.ok(searchRegistry('26.2', { index: REGISTRY }).results.some((item) => item.id === 'samplelib'));
+
+  const text = searchRegistryToText(result);
+  assert.equal(text, searchRegistryToText(searchRegistry('', { index: REGISTRY })));
+  assert.match(text, /registryProject=3 registryRevoked=1 registrySkipped=2/);
+  assert.ok(!text.includes(os.tmpdir()));
+});
+
+test('searchRegistry refuses newer registry schemas and skips duplicate or unreadable indexes', (t) => {
+  const dir = tempDir(t);
+  const project = (id) => ({
+    id,
+    license: 'MIT',
+    source: `https://example.invalid/${id}`,
+    versions: [{ version: '1.0.0', game: '26.3' }],
+  });
+
+  const schemaTwo = path.join(dir, 'schema-2.json');
+  fs.writeFileSync(schemaTwo, JSON.stringify({ schema: 2, projects: [project('future')] }));
+  const future = searchRegistry('future', { index: schemaTwo });
+  assert.equal(future.index.schema, null);
+  assert.match(future.index.error, /unsupported registry index schema 2: update Horizon/);
+  assert.equal(future.summary.registryProject, 0);
+  assert.ok(!future.results.some((item) => item.kind === 'registry-project'));
+
+  const duplicates = path.join(dir, 'duplicates.json');
+  fs.writeFileSync(duplicates, JSON.stringify({ schema: 1, projects: [project('dup'), project('dup')] }));
+  const dup = searchRegistry('dup', { index: duplicates });
+  assert.equal(dup.index.projects, 0);
+  assert.equal(dup.index.skippedProjects, 2);
+  assert.equal(dup.summary.registryProject, 0);
+
+  const badRevoked = path.join(dir, 'bad-revoked.json');
+  fs.writeFileSync(badRevoked, JSON.stringify({ schema: 1, projects: [project('kept')], revoked: ['nope'] }));
+  const revoked = searchRegistry('kept', { index: badRevoked });
+  assert.equal(revoked.index.skippedRevoked, 1);
+  assert.equal(revoked.summary.registrySkipped, 1);
+  assert.equal(revoked.summary.registryProject, 1);
+
+  const broken = path.join(dir, 'broken.json');
+  fs.writeFileSync(broken, '{ not json');
+  const unreadable = searchRegistry('anything', { index: broken });
+  assert.match(unreadable.index.error, /broken\.json is missing or not valid JSON/);
+  assert.equal(unreadable.summary.registrySkipped, 0);
 });
 
 test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains', (t) => {
