@@ -543,8 +543,21 @@ function accessWidenerText(value) {
   return asText(value);
 }
 
-export function readModMetadata(resRoot) {
-  const meta = {
+// Manifest files the toolkit recognizes. Loaders are ordered by how specific
+// their metadata is: a Horizon package first, then Fabric, Quilt, NeoForge and
+// Forge. Legacy Forge (mcmod.info) and LiteLoader (litemod.json) are not read:
+// both stop at Minecraft 1.12.2, below the 1.21 floor of Horizon's port
+// pipeline. See docs/upstream.md.
+const MANIFEST_FILES = [
+  { loader: 'horizon', path: 'horizon-mod.toml' },
+  { loader: 'fabric', path: 'fabric.mod.json' },
+  { loader: 'quilt', path: 'quilt.mod.json' },
+  { loader: 'neoforge', path: 'META-INF/neoforge.mods.toml' },
+  { loader: 'forge', path: 'META-INF/mods.toml' },
+];
+
+function emptyModMetadata() {
+  return {
     loader: null,
     id: null,
     name: null,
@@ -558,6 +571,8 @@ export function readModMetadata(resRoot) {
     discouraged: {},
     mixinConfigs: [],
     manifestPath: null,
+    manifests: [],
+    conflicts: [],
     api: null,
     side: null,
     portedFrom: null,
@@ -565,19 +580,16 @@ export function readModMetadata(resRoot) {
     accessTransformer: null,
     capabilities: [],
   };
+}
 
-  const fabric = path.join(resRoot, 'fabric.mod.json');
-  const quilt = path.join(resRoot, 'quilt.mod.json');
-  const horizonManifest = path.join(resRoot, 'horizon-mod.toml');
-  const neoForge = firstExisting(resRoot, ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']);
-  const mcmodInfo = path.join(resRoot, 'mcmod.info');
-  const liteLoader = path.join(resRoot, 'litemod.json');
+function readOneManifest(resRoot, candidate) {
+  const meta = emptyModMetadata();
+  meta.loader = candidate.loader;
+  meta.manifestPath = path.join(resRoot, candidate.path);
 
-  if (exists(horizonManifest)) {
-    const toml = parseTomlLite(readText(horizonManifest) || '');
+  if (candidate.loader === 'horizon') {
+    const toml = parseTomlLite(readText(meta.manifestPath) || '');
     const first = toml.mods[0] ?? {};
-    meta.manifestPath = horizonManifest;
-    meta.loader = 'horizon';
     meta.id = asText(toml.top.id ?? first.modId);
     meta.name = asText(toml.top.name ?? first.displayName);
     meta.version = asText(toml.top.version ?? first.version);
@@ -591,10 +603,8 @@ export function readModMetadata(resRoot) {
     addTableDependencies(meta, toml.tables.dependencies);
     addTableDependencies(meta, toml.tables.incompatible, 'breaks');
     addTableDependencies(meta, toml.tables.discouraged, 'discouraged');
-  } else if (exists(fabric)) {
-    const json = readJson(fabric) || {};
-    meta.manifestPath = fabric;
-    meta.loader = 'fabric';
+  } else if (candidate.loader === 'fabric') {
+    const json = readJson(meta.manifestPath) || {};
     meta.id = asText(json.id);
     meta.name = asText(json.name);
     meta.version = asText(json.version);
@@ -605,16 +615,11 @@ export function readModMetadata(resRoot) {
     meta.recommends = json.recommends ?? {};
     meta.breaks = json.breaks ?? {};
     meta.accessWidener = accessWidenerText(json.accessWidener);
-    for (const mixin of json.mixins ?? []) {
-      meta.mixinConfigs.push(typeof mixin === 'string' ? mixin : mixin?.config);
-    }
-    meta.mixinConfigs = meta.mixinConfigs.filter(Boolean);
+    meta.mixinConfigs = mixinConfigs(json.mixins);
     meta.loaderVersion = json.depends?.fabricloader ?? null;
-  } else if (exists(quilt)) {
-    const json = readJson(quilt) || {};
+  } else if (candidate.loader === 'quilt') {
+    const json = readJson(meta.manifestPath) || {};
     const loader = json.quilt_loader ?? {};
-    meta.manifestPath = quilt;
-    meta.loader = 'quilt';
     meta.id = asText(loader.id);
     meta.name = asText(loader.metadata?.name);
     meta.version = asText(loader.version);
@@ -626,50 +631,79 @@ export function readModMetadata(resRoot) {
     addLoaderDependencies(meta, loader.depends, { optionalToRecommends: true });
     addLoaderDependencies(meta, loader.breaks, { target: 'breaks' });
     meta.loaderVersion = meta.depends.quilt_loader ?? null;
-  } else if (neoForge) {
-    const toml = parseTomlLite(readText(neoForge) || '');
-    meta.manifestPath = neoForge;
-    meta.loader = neoForge.includes('neoforge') ? 'neoforge' : 'forge';
+  } else {
+    const toml = parseTomlLite(readText(meta.manifestPath) || '');
     const first = toml.mods[0] ?? {};
     meta.id = asText(first.modId);
     meta.name = asText(first.displayName);
     meta.version = asText(first.version);
     meta.license = asLicense(toml.top.license);
-    meta.environment = null;
     meta.loaderVersion = asText(toml.top.loaderVersion);
     addForgeDependencies(meta, toml.dependencies);
     meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
     meta.accessTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
-  } else if (exists(mcmodInfo)) {
-    // Legacy Forge (1.12.2 and earlier) ships a JSON array in mcmod.info.
-    const raw = readJson(mcmodInfo);
-    const entries = Array.isArray(raw) ? raw : Array.isArray(raw?.modList) ? raw.modList : raw ? [raw] : [];
-    const first = entries.find((entry) => entry && typeof entry === 'object') ?? {};
-    meta.manifestPath = mcmodInfo;
-    meta.loader = 'forge-legacy';
-    meta.id = asText(first.modid ?? first.modId);
-    meta.name = asText(first.name);
-    meta.version = asText(first.version);
-    meta.license = asLicense(first.license);
-    meta.loaderVersion = asText(first.mcversion);
-    for (const dep of Array.isArray(first.dependencies) ? first.dependencies : []) {
-      const id = asText(typeof dep === 'string' ? dep : dep?.modId ?? dep?.id);
-      if (id) meta.depends[id] = asText(dep?.versionRange) ?? '*';
-    }
-    meta.mixinConfigs = Array.isArray(first.mixinConfigs) ? first.mixinConfigs.map(asText).filter(Boolean) : [];
-  } else if (exists(liteLoader)) {
-    // LiteLoader (legacy, client-side) ships litemod.json. Field names are best effort.
-    const json = readJson(liteLoader) || {};
-    meta.manifestPath = liteLoader;
-    meta.loader = 'liteloader';
-    meta.id = asText(json.id);
-    meta.name = asText(json.name);
-    meta.version = asText(json.version);
-    meta.license = asLicense(json.license);
-    meta.loaderVersion = asText(json.mcversion);
-    meta.mixinConfigs = Array.isArray(json.mixinConfigs) ? json.mixinConfigs.map(asText).filter(Boolean) : [];
-    meta.accessWidener = accessWidenerText(json.accessWidener);
   }
+  return meta;
+}
+
+function relativeManifestPath(resRoot, meta) {
+  return meta.manifestPath ? relative(resRoot, meta.manifestPath) : null;
+}
+
+function mergeDependencyField(parsed, resRoot, field, conflicts) {
+  const byId = new Map();
+  for (const meta of parsed) {
+    for (const [id, value] of Object.entries(meta[field] ?? {})) {
+      if (!id) continue;
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push({ loader: meta.loader, path: relativeManifestPath(resRoot, meta), value });
+    }
+  }
+  const merged = {};
+  for (const id of [...byId.keys()].sort()) {
+    const entries = byId.get(id);
+    merged[id] = entries[0].value;
+    if (new Set(entries.map((entry) => JSON.stringify(entry.value))).size > 1) {
+      conflicts.push({ field, id, values: entries });
+    }
+  }
+  return merged;
+}
+
+function mergeIdentityField(parsed, resRoot, field, conflicts) {
+  const entries = parsed
+    .filter((meta) => meta[field] != null)
+    .map((meta) => ({ loader: meta.loader, path: relativeManifestPath(resRoot, meta), value: meta[field] }));
+  if (entries.length > 1 && new Set(entries.map((entry) => JSON.stringify(entry.value))).size > 1) {
+    conflicts.push({ field, values: entries });
+  }
+}
+
+export function readModMetadata(resRoot) {
+  const parsed = MANIFEST_FILES
+    .filter((candidate) => exists(path.join(resRoot, candidate.path)))
+    .map((candidate) => readOneManifest(resRoot, candidate));
+  const primary = parsed[0] ?? null;
+  const meta = primary ? { ...emptyModMetadata(), ...primary } : emptyModMetadata();
+  const conflicts = [];
+
+  for (const field of ['depends', 'recommends', 'breaks', 'discouraged']) {
+    meta[field] = mergeDependencyField(parsed, resRoot, field, conflicts);
+  }
+  mergeIdentityField(parsed, resRoot, 'id', conflicts);
+  mergeIdentityField(parsed, resRoot, 'version', conflicts);
+  meta.mixinConfigs = [...new Set(parsed.flatMap((entry) => entry.mixinConfigs ?? []))].sort();
+  meta.manifests = parsed.map((entry) => ({
+    loader: entry.loader,
+    path: relativeManifestPath(resRoot, entry),
+    id: entry.id,
+    version: entry.version,
+  }));
+  const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  conflicts.sort((a, b) => (a.field === b.field
+    ? compareText(String(a.id ?? ''), String(b.id ?? ''))
+    : compareText(a.field, b.field)));
+  meta.conflicts = conflicts;
 
   // A few mods ship a META-INF/MANIFEST.MF with a license even without a loader file.
   if (!meta.license) {
@@ -938,7 +972,7 @@ const API_MAP = [
     notes: 'The JVM loader metadata is not carried over. It is translated into a Horizon manifest scaffold.',
     detect: (ins) => {
       const loader = ins.metadata?.loader;
-      if (!['fabric', 'quilt', 'forge', 'neoforge', 'forge-legacy', 'liteloader'].includes(loader)) return null;
+      if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(loader)) return null;
       return { count: 1, evidence: [ins.metadata.manifestPath || `${loader} manifest`] };
     },
   },
@@ -1908,22 +1942,6 @@ function metadataFromManifestFile(file) {
     meta.name = first.displayName ?? null;
     meta.version = first.version ?? null;
     meta.license = toml.top.license ?? null;
-  } else if (base === 'mcmod.info') {
-    const raw = readJson(file);
-    const entries = Array.isArray(raw) ? raw : Array.isArray(raw?.modList) ? raw.modList : raw ? [raw] : [];
-    const first = entries.find((entry) => entry && typeof entry === 'object') ?? {};
-    meta.loader = 'forge-legacy';
-    meta.id = first.modid ?? first.modId ?? null;
-    meta.name = first.name ?? null;
-    meta.version = first.version ?? null;
-    meta.license = first.license ?? null;
-  } else if (base === 'litemod.json') {
-    const json = readJson(file) || {};
-    meta.loader = 'liteloader';
-    meta.id = json.id ?? null;
-    meta.name = json.name ?? null;
-    meta.version = json.version ?? null;
-    meta.license = json.license ?? null;
   }
   return meta;
 }
@@ -1961,7 +1979,7 @@ function discoverLocalMods(roots) {
     }
     walkFiles(rootAbs, (file) => {
       const base = path.basename(file);
-      if (!['horizon-mod.toml', 'fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml', 'mcmod.info', 'litemod.json'].includes(base)) return;
+      if (!['horizon-mod.toml', 'fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml'].includes(base)) return;
       const key = path.resolve(file);
       if (seen.has(key)) return;
       seen.add(key);

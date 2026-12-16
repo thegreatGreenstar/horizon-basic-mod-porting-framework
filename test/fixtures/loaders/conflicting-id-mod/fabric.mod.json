@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "conflictfabric",
+  "version": "1.0.0",
+  "name": "Conflict Fabric Side",
+  "license": "MIT",
+  "environment": "*",
+  "depends": {
+    "minecraft": ">=1.21",
+    "sharedlib": ">=1.0.0"
+  }
+}

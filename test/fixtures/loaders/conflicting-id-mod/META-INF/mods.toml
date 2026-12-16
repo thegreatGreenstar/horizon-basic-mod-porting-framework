@@ -1,0 +1,23 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "conflictforge"
+version = "2.0.0"
+displayName = "Conflict Forge Side"
+
+[[dependencies.conflictforge]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+
+[[dependencies.conflictforge]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.21,)"
+
+[[dependencies.conflictforge]]
+modId = "sharedlib"
+mandatory = true
+versionRange = ">=2.0.0"

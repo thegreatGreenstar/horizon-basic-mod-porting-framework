@@ -176,35 +176,85 @@ test('inspectMod reads a jar archive without leaking temp paths', () => {
   assert.ok(!JSON.stringify(result).includes(path.join(os.tmpdir(), 'horizon-port-')));
 });
 
-test('readModMetadata reads legacy Forge and LiteLoader manifests', (t) => {
-  const legacyForge = inspectMod(path.join(LOADERS, 'legacy-forge-mod')).metadata;
-  assert.equal(legacyForge.loader, 'forge-legacy');
-  assert.equal(legacyForge.manifestPath, 'mcmod.info');
-  assert.equal(legacyForge.id, 'legacyforge');
-  assert.equal(legacyForge.name, 'Legacy Forge Sample');
-  assert.equal(legacyForge.version, '2.0.0');
-  assert.equal(legacyForge.license, 'MIT');
-  assert.equal(legacyForge.loaderVersion, '1.12.2');
-  assert.equal(legacyForge.depends.forge, '*');
-  assert.equal(legacyForge.depends.minecraft, '*');
+test('readModMetadata ignores loader formats below Horizon\'s Minecraft floor', (t) => {
+  const dir = tempDir(t);
+  writeFile(dir, 'mcmod.info', JSON.stringify([
+    { modid: 'legacyforge', name: 'Legacy Forge Sample', version: '2.0.0', mcversion: '1.12.2' },
+  ]));
+  writeFile(dir, 'litemod.json', JSON.stringify({
+    id: 'liteloadersample', name: 'LiteLoader Sample', version: '1.2.0', mcversion: '1.12.2',
+  }));
+  const meta = readModMetadata(dir);
+  assert.equal(meta.loader, null);
+  assert.equal(meta.id, null);
+  assert.deepEqual(meta.manifests, []);
+  assert.deepEqual(meta.conflicts, []);
+});
 
-  const liteLoader = inspectMod(path.join(LOADERS, 'liteloader-mod')).metadata;
-  assert.equal(liteLoader.loader, 'liteloader');
-  assert.equal(liteLoader.manifestPath, 'litemod.json');
-  assert.equal(liteLoader.id, 'liteloadersample');
-  assert.equal(liteLoader.name, 'LiteLoader Sample');
-  assert.equal(liteLoader.version, '1.2.0');
-  assert.equal(liteLoader.license, 'MIT');
-  assert.equal(liteLoader.loaderVersion, '1.12.2');
-  assert.deepEqual(liteLoader.mixinConfigs, ['liteloadersample.mixins.json']);
-  assert.equal(liteLoader.accessWidener, 'liteloadersample.accesswidener');
+test('readModMetadata merges every manifest in a hybrid jar', () => {
+  const hybrid = inspectMod(path.join(LOADERS, 'hybrid-fabric-forge-mod')).metadata;
+  assert.equal(hybrid.loader, 'fabric');
+  assert.equal(hybrid.manifestPath, 'fabric.mod.json');
+  assert.equal(hybrid.id, 'hybridsample');
+  assert.equal(hybrid.version, '1.0.0');
+  assert.deepEqual(hybrid.manifests, [
+    { loader: 'fabric', path: 'fabric.mod.json', id: 'hybridsample', version: '1.0.0' },
+    { loader: 'forge', path: 'META-INF/mods.toml', id: 'hybridsample', version: '1.0.0' },
+  ]);
+  assert.deepEqual(hybrid.conflicts, []);
+  assert.deepEqual(hybrid.depends, {
+    fabricloader: '>=0.15.0',
+    forge: '[47,)',
+    minecraft: '[1.21,)',
+    sharedlib: '>=2.0.0',
+  });
+  assert.deepEqual(hybrid.recommends, { 'fabric-api': '*', jei: '[15,)' });
+  assert.deepEqual(hybrid.mixinConfigs, [
+    'hybridsample.client.mixins.json',
+    'hybridsample.forge.mixins.json',
+    'hybridsample.mixins.json',
+  ]);
+});
 
-  const broken = tempDir(t);
-  writeFile(broken, 'mcmod.info', '{ not json');
-  const brokenMeta = readModMetadata(broken);
-  assert.equal(brokenMeta.loader, 'forge-legacy');
-  assert.equal(brokenMeta.id, null);
-  assert.equal(brokenMeta.name, null);
+test('readModMetadata picks the primary manifest in loader order', (t) => {
+  const dir = tempDir(t);
+  const manifests = [
+    ['horizon-mod.toml', 'id = "priority"\nname = "Priority"\nversion = "1.0.0"\napi = "0.2"\n'],
+    ['fabric.mod.json', JSON.stringify({ id: 'priority', version: '1.0.0' })],
+    ['quilt.mod.json', JSON.stringify({ quilt_loader: { id: 'priority', version: '1.0.0' } })],
+    ['META-INF/neoforge.mods.toml', '[[mods]]\nmodId = "priority"\nversion = "1.0.0"\n'],
+    ['META-INF/mods.toml', '[[mods]]\nmodId = "priority"\nversion = "1.0.0"\n'],
+  ];
+  for (const [rel, body] of manifests) writeFile(dir, rel, body);
+  const order = ['horizon', 'fabric', 'quilt', 'neoforge', 'forge'];
+  assert.deepEqual(readModMetadata(dir).manifests.map((manifest) => manifest.loader), order);
+  assert.equal(readModMetadata(dir).loader, 'horizon');
+  for (let i = 0; i < manifests.length - 1; i += 1) {
+    fs.rmSync(path.join(dir, manifests[i][0]));
+    assert.equal(readModMetadata(dir).loader, order[i + 1]);
+  }
+});
+
+test('readModMetadata reports id, version and dependency conflicts without dropping a manifest', () => {
+  const meta = inspectMod(path.join(LOADERS, 'conflicting-id-mod')).metadata;
+  assert.equal(meta.loader, 'fabric');
+  assert.equal(meta.id, 'conflictfabric');
+  assert.equal(meta.version, '1.0.0');
+  assert.deepEqual(meta.manifests.map((manifest) => manifest.loader), ['fabric', 'forge']);
+  const findConflict = (field, id) => meta.conflicts.find((entry) => entry.field === field && (id === undefined || entry.id === id));
+  assert.deepEqual(findConflict('id').values.map((entry) => entry.value), ['conflictfabric', 'conflictforge']);
+  assert.deepEqual(findConflict('version').values.map((entry) => entry.value), ['1.0.0', '2.0.0']);
+  assert.deepEqual(findConflict('depends', 'minecraft').values.map((entry) => entry.value), ['>=1.21', '[1.21,)']);
+  assert.deepEqual(findConflict('depends', 'sharedlib').values.map((entry) => entry.value), ['>=1.0.0', '>=2.0.0']);
+  assert.deepEqual(meta.conflicts.map((entry) => `${entry.field}:${entry.id ?? ''}`), [
+    'depends:minecraft',
+    'depends:sharedlib',
+    'id:',
+    'version:',
+  ]);
+  assert.equal(meta.depends.minecraft, '>=1.21');
+  assert.equal(meta.depends.sharedlib, '>=1.0.0');
+  assert.equal(meta.depends.forge, '[47,)');
 });
 
 test('materialize extracts a valid synthetic archive and cleans up', (t) => {
@@ -280,7 +330,11 @@ test('readModMetadata covers Quilt, Forge, NeoForge and Horizon manifests', () =
   assert.equal(quilt.license, 'Apache-2.0');
   assert.equal(quilt.environment, 'client');
   assert.equal(quilt.accessWidener, 'quiltsample.accesswidener');
-  assert.deepEqual(quilt.mixinConfigs, ['quiltsample.mixins.json', 'quiltsample.client.mixins.json']);
+  assert.deepEqual(quilt.mixinConfigs, ['quiltsample.client.mixins.json', 'quiltsample.mixins.json']);
+  assert.deepEqual(quilt.manifests, [
+    { loader: 'quilt', path: 'quilt.mod.json', id: 'quiltsample', version: '2.1.0' },
+  ]);
+  assert.deepEqual(quilt.conflicts, []);
   assert.deepEqual(quilt.entrypoints.main, ['org.example.quiltsample.QuiltSample']);
   assert.equal(quilt.depends.quilt_loader, '>=0.20.0');
   assert.equal(quilt.depends.minecraft, '>=1.20');

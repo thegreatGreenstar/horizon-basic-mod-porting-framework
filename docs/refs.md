@@ -8,6 +8,8 @@ licence file and must be checked before reusing anything.
 
 ## Horizon and Minecraft tooling
 
+* **[HORIZON-DOCS]** Horizon documentation, "What Horizon is", accessed 2026-12-16. Licence: docs site, not verified. It states Horizon is Minecraft: Java Edition 26.3 rewritten in Rust and plays 26.3 only, upgrading older worlds. URL: https://playhorizon.dev/docs
+* **[HORIZON-MOD-BROWSER]** horizon-rust/horizon `docs/mod-browser.md`, accessed 2026-12-16. Licence: unresolved, the project brief says LGPL-3.0-or-later while GitHub reported NOASSERTION and the repository has GPL-3.0 and MIT files; verify before reusing text. It lists the Java mod loaders the port pipeline handles and the 1.21 floor: the newest file for 1.21 or later is used, and a jar made for 1.20 or older is "Doesn't run". URL: https://github.com/horizon-rust/horizon/blob/main/docs/mod-browser.md
 * **[MAKE-A-MOD]** Horizon documentation, accessed 2026-12-16. Licence: docs site, not verified. URL: https://playhorizon.dev/docs/make-a-mod
 * **[HORIZON-MANIFEST]** horizon-rust/horizon `docs/modding/src/reference/manifest.md`, observed at commit `54699dc`, accessed 2026-12-16. Licence: LGPL-3.0-or-later per project brief. Verify repo licence files before vendoring. URL: https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/reference/manifest.md
 * **[HORIZON-CONTENT]** horizon-rust/horizon `docs/modding/src/how-to/content-mods.md`, observed at commit `54699dc`, accessed 2026-12-16. Licence: LGPL-3.0-or-later per project brief. URL: https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/content-mods.md
@@ -36,6 +38,8 @@ licence file and must be checked before reusing anything.
 * **[QUILT-DOCS]** Quilt documentation, accessed 2026-12-16. Licence: docs site, not verified. URL: https://quiltmc.org/en/
 * **[NEOFORGE-DOCS]** NeoForge documentation, accessed 2026-12-16. Licence: docs site, not verified. URL: https://docs.neoforged.net/docs/gettingstarted/
 * **[FORGE-DOCS]** MinecraftForge documentation, accessed 2026-12-16. Licence: docs site, not verified. URL: https://docs.minecraftforge.net/
+* **[FORGE-LEGACY-DOCS]** MinecraftForge 1.12.x documentation, "Structuring Your Mod", accessed 2026-12-16. Licence: docs site, not verified. It documents the `mcmod.info` format used before 1.13. URL: https://docs.minecraftforge.net/en/1.12.x/gettingstarted/structuring
+* **[LITELOADER]** LiteLoader download page, accessed 2026-12-16. Licence: not verified. It lists 1.12.2 as the newest Minecraft version with a LiteLoader build. URL: https://www.liteloader.com/download
 * **[MIXIN-WIKI]** SpongePowered Mixin wiki, accessed 2026-12-16. Licence: docs site, not verified. URL: https://github.com/SpongePowered/Mixin/wiki
 
 ## Agent setup and methodology references
