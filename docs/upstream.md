@@ -18,6 +18,11 @@ The toolkit reads these manifest shapes during inspection:
   Reference docs: [FORGE-DOCS].
 - NeoForge: `META-INF/neoforge.mods.toml`, usually the same table structure as
   Forge. Reference docs: [NEOFORGE-DOCS].
+- Legacy Forge: `mcmod.info`, a JSON array of mod entries used up to 1.12.2.
+  No current reference page was checked for this removed format, so the field
+  names are best effort *(unverified)*.
+- LiteLoader: `litemod.json`, a JSON object from a legacy client-side loader.
+  Field names are best effort *(unverified)*.
 - Horizon: `horizon-mod.toml` at the package root. This is the target format,
   not an upstream Java loader.
 

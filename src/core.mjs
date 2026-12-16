@@ -570,6 +570,8 @@ export function readModMetadata(resRoot) {
   const quilt = path.join(resRoot, 'quilt.mod.json');
   const horizonManifest = path.join(resRoot, 'horizon-mod.toml');
   const neoForge = firstExisting(resRoot, ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']);
+  const mcmodInfo = path.join(resRoot, 'mcmod.info');
+  const liteLoader = path.join(resRoot, 'litemod.json');
 
   if (exists(horizonManifest)) {
     const toml = parseTomlLite(readText(horizonManifest) || '');
@@ -638,6 +640,35 @@ export function readModMetadata(resRoot) {
     addForgeDependencies(meta, toml.dependencies);
     meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
     meta.accessTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
+  } else if (exists(mcmodInfo)) {
+    // Legacy Forge (1.12.2 and earlier) ships a JSON array in mcmod.info.
+    const raw = readJson(mcmodInfo);
+    const entries = Array.isArray(raw) ? raw : Array.isArray(raw?.modList) ? raw.modList : raw ? [raw] : [];
+    const first = entries.find((entry) => entry && typeof entry === 'object') ?? {};
+    meta.manifestPath = mcmodInfo;
+    meta.loader = 'forge-legacy';
+    meta.id = asText(first.modid ?? first.modId);
+    meta.name = asText(first.name);
+    meta.version = asText(first.version);
+    meta.license = asLicense(first.license);
+    meta.loaderVersion = asText(first.mcversion);
+    for (const dep of Array.isArray(first.dependencies) ? first.dependencies : []) {
+      const id = asText(typeof dep === 'string' ? dep : dep?.modId ?? dep?.id);
+      if (id) meta.depends[id] = asText(dep?.versionRange) ?? '*';
+    }
+    meta.mixinConfigs = Array.isArray(first.mixinConfigs) ? first.mixinConfigs.map(asText).filter(Boolean) : [];
+  } else if (exists(liteLoader)) {
+    // LiteLoader (legacy, client-side) ships litemod.json. Field names are best effort.
+    const json = readJson(liteLoader) || {};
+    meta.manifestPath = liteLoader;
+    meta.loader = 'liteloader';
+    meta.id = asText(json.id);
+    meta.name = asText(json.name);
+    meta.version = asText(json.version);
+    meta.license = asLicense(json.license);
+    meta.loaderVersion = asText(json.mcversion);
+    meta.mixinConfigs = Array.isArray(json.mixinConfigs) ? json.mixinConfigs.map(asText).filter(Boolean) : [];
+    meta.accessWidener = accessWidenerText(json.accessWidener);
   }
 
   // A few mods ship a META-INF/MANIFEST.MF with a license even without a loader file.
@@ -907,7 +938,7 @@ const API_MAP = [
     notes: 'The JVM loader metadata is not carried over. It is translated into a Horizon manifest scaffold.',
     detect: (ins) => {
       const loader = ins.metadata?.loader;
-      if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(loader)) return null;
+      if (!['fabric', 'quilt', 'forge', 'neoforge', 'forge-legacy', 'liteloader'].includes(loader)) return null;
       return { count: 1, evidence: [ins.metadata.manifestPath || `${loader} manifest`] };
     },
   },
@@ -1877,6 +1908,22 @@ function metadataFromManifestFile(file) {
     meta.name = first.displayName ?? null;
     meta.version = first.version ?? null;
     meta.license = toml.top.license ?? null;
+  } else if (base === 'mcmod.info') {
+    const raw = readJson(file);
+    const entries = Array.isArray(raw) ? raw : Array.isArray(raw?.modList) ? raw.modList : raw ? [raw] : [];
+    const first = entries.find((entry) => entry && typeof entry === 'object') ?? {};
+    meta.loader = 'forge-legacy';
+    meta.id = first.modid ?? first.modId ?? null;
+    meta.name = first.name ?? null;
+    meta.version = first.version ?? null;
+    meta.license = first.license ?? null;
+  } else if (base === 'litemod.json') {
+    const json = readJson(file) || {};
+    meta.loader = 'liteloader';
+    meta.id = json.id ?? null;
+    meta.name = json.name ?? null;
+    meta.version = json.version ?? null;
+    meta.license = json.license ?? null;
   }
   return meta;
 }
@@ -1914,7 +1961,7 @@ function discoverLocalMods(roots) {
     }
     walkFiles(rootAbs, (file) => {
       const base = path.basename(file);
-      if (!['horizon-mod.toml', 'fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml'].includes(base)) return;
+      if (!['horizon-mod.toml', 'fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml', 'mcmod.info', 'litemod.json'].includes(base)) return;
       const key = path.resolve(file);
       if (seen.has(key)) return;
       seen.add(key);

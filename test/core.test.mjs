@@ -176,6 +176,37 @@ test('inspectMod reads a jar archive without leaking temp paths', () => {
   assert.ok(!JSON.stringify(result).includes(path.join(os.tmpdir(), 'horizon-port-')));
 });
 
+test('readModMetadata reads legacy Forge and LiteLoader manifests', (t) => {
+  const legacyForge = inspectMod(path.join(LOADERS, 'legacy-forge-mod')).metadata;
+  assert.equal(legacyForge.loader, 'forge-legacy');
+  assert.equal(legacyForge.manifestPath, 'mcmod.info');
+  assert.equal(legacyForge.id, 'legacyforge');
+  assert.equal(legacyForge.name, 'Legacy Forge Sample');
+  assert.equal(legacyForge.version, '2.0.0');
+  assert.equal(legacyForge.license, 'MIT');
+  assert.equal(legacyForge.loaderVersion, '1.12.2');
+  assert.equal(legacyForge.depends.forge, '*');
+  assert.equal(legacyForge.depends.minecraft, '*');
+
+  const liteLoader = inspectMod(path.join(LOADERS, 'liteloader-mod')).metadata;
+  assert.equal(liteLoader.loader, 'liteloader');
+  assert.equal(liteLoader.manifestPath, 'litemod.json');
+  assert.equal(liteLoader.id, 'liteloadersample');
+  assert.equal(liteLoader.name, 'LiteLoader Sample');
+  assert.equal(liteLoader.version, '1.2.0');
+  assert.equal(liteLoader.license, 'MIT');
+  assert.equal(liteLoader.loaderVersion, '1.12.2');
+  assert.deepEqual(liteLoader.mixinConfigs, ['liteloadersample.mixins.json']);
+  assert.equal(liteLoader.accessWidener, 'liteloadersample.accesswidener');
+
+  const broken = tempDir(t);
+  writeFile(broken, 'mcmod.info', '{ not json');
+  const brokenMeta = readModMetadata(broken);
+  assert.equal(brokenMeta.loader, 'forge-legacy');
+  assert.equal(brokenMeta.id, null);
+  assert.equal(brokenMeta.name, null);
+});
+
 test('materialize extracts a valid synthetic archive and cleans up', (t) => {
   const dir = tempDir(t);
   const jar = makeZip(path.join(dir, 'valid.jar'), [
