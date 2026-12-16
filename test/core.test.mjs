@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  materialize,
   inspectMod,
   classifyMod,
   classifyInspection,
@@ -55,6 +56,85 @@ function makeFabricManifest(id, name = id) {
   }, null, 2);
 }
 
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+// Minimal stored-entry zip writer, so malicious entries can be built without
+// checking real archives into the repository.
+function makeZip(file, entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const data = Buffer.from(entry.data ?? '');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE((3 << 8) | 20, 4); // made by Unix
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(((entry.mode ?? 0o100644) << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, name, data);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(directory.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  fs.writeFileSync(file, Buffer.concat([...locals, directory, eocd]));
+  return file;
+}
+
+// Point os.tmpdir() at a scratch directory so cleanup after a failure can be
+// asserted without racing other test files over the shared system temp dir.
+function useScratchTmp(t) {
+  const scratch = path.join(tempDir(t), 'scratch');
+  fs.mkdirSync(scratch, { recursive: true });
+  const keys = ['TMPDIR', 'TMP', 'TEMP'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) process.env[key] = scratch;
+  t.after(() => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+  return scratch;
+}
+
+function withPath(t, value) {
+  const saved = process.env.PATH;
+  process.env.PATH = value;
+  t.after(() => {
+    if (saved === undefined) delete process.env.PATH;
+    else process.env.PATH = saved;
+  });
+}
+
 test('inspectMod reads a Java fixture directory deterministically', () => {
   const first = inspectMod(FIXTURE);
   const second = inspectMod(FIXTURE);
@@ -91,6 +171,69 @@ test('inspectMod reads a jar archive without leaking temp paths', () => {
   assert.equal(result.content.assets.total, 2);
   assert.equal(result.content.data.total, 2);
   assert.ok(!JSON.stringify(result).includes(path.join(os.tmpdir(), 'horizon-port-')));
+});
+
+test('materialize extracts a valid synthetic archive and cleans up', (t) => {
+  const dir = tempDir(t);
+  const jar = makeZip(path.join(dir, 'valid.jar'), [
+    { name: 'nested/file.txt', data: 'hello' },
+    { name: 'top.txt', data: 'world' },
+  ]);
+  const mat = materialize(jar);
+  assert.equal(mat.sourceType, 'archive');
+  assert.equal(fs.readFileSync(path.join(mat.root, 'nested', 'file.txt'), 'utf8'), 'hello');
+  const root = mat.root;
+  mat.cleanup();
+  assert.equal(fs.existsSync(root), false);
+});
+
+test('materialize rejects archive entries that escape the extraction directory', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const traversal = makeZip(path.join(dir, 'traversal.jar'), [
+    { name: 'ok.txt', data: 'ok' },
+    { name: '../escape.txt', data: 'owned' },
+  ]);
+  assert.throws(() => materialize(traversal), /escapes the extraction directory/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+  assert.equal(fs.existsSync(path.join(dir, 'escape.txt')), false);
+
+  const absolute = makeZip(path.join(dir, 'absolute.jar'), [{ name: '/abs.txt', data: 'x' }]);
+  assert.throws(() => materialize(absolute), /absolute path/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize rejects symlink entries', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const jar = makeZip(path.join(dir, 'symlink.jar'), [
+    { name: 'link', data: '/etc/passwd', mode: 0o120777 },
+  ]);
+  assert.throws(() => materialize(jar), /symlink/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize enforces entry, per-entry and total size limits', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const jar = makeZip(path.join(dir, 'limits.jar'), [
+    { name: 'a.bin', data: Buffer.alloc(800) },
+    { name: 'b.bin', data: Buffer.alloc(800) },
+  ]);
+  assert.throws(() => materialize(jar, { maxEntries: 1 }), /entry limit/);
+  assert.throws(() => materialize(jar, { maxEntryBytes: 512 }), /per-entry limit/);
+  assert.throws(() => materialize(jar, { maxTotalBytes: 1200 }), /total limit/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize reports a missing unzip binary and cleans up', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const emptyBin = path.join(dir, 'empty-bin');
+  fs.mkdirSync(emptyBin);
+  withPath(t, emptyBin);
+  assert.throws(() => materialize(JAR), /unzip is required/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
 });
 
 test('classifyMod identifies Partly, Works and Doesnt-run fixtures', (t) => {
