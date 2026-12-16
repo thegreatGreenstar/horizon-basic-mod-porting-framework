@@ -41,6 +41,11 @@ node test/run-tests.mjs
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
 
+Archive tests in `test/core.test.mjs` build synthetic zips in temp directories.
+They cover valid extraction, `..` and absolute-path entries, symlink entries,
+entry-count and size limits, a missing `unzip` binary and temp-directory
+cleanup after each failure. None of them use a real mod JAR.
+
 ## Manual smoke checks
 
 These supplement the suite and do not replace it:

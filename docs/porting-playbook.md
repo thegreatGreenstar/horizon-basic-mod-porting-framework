@@ -97,6 +97,13 @@ Extraction is inventory and carry-over, not conversion. Data paths and schemas
 must be migrated to Horizon API 0.2 layouts such as `data/<id>/horizon/` and
 validated with the pinned build [HORIZON-CONTENT].
 
+Archives are checked before extraction. An entry with an absolute path, a `..`
+segment or a symlink is rejected, and `unzip` must be on `PATH`. The toolkit
+also caps archives at 20000 entries, 256 MiB per entry and 1 GiB in total.
+These caps are local defaults chosen to stop zip bombs and entry floods, not
+Horizon limits; callers can override them in code through
+`materialize(input, limits)`.
+
 ## 5. Build the parity plan
 
 ```sh
