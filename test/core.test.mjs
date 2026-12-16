@@ -1630,3 +1630,118 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   assert.ok(probeText.includes('installed versions: nightly-test-1, nightly-test-2'));
   assert.ok(probeText.includes('portable Rust: pinned=1.99.1'));
 });
+
+test('probeHorizonEnv parses launcher instances and mod lists with redacted paths', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock launcher scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const home = path.join(dir, 'home');
+  const game = path.join(home, '.local', 'share', 'horizon');
+  fs.mkdirSync(game, { recursive: true });
+  const gameJson = JSON.stringify(game);
+  writeMockLauncher(path.join(dir, 'bin'), `
+const args = process.argv.slice(2);
+const out = (value) => process.stdout.write(JSON.stringify(value));
+if (args[0] === '--version') process.stdout.write('horizon-launcher 0.9.0\\n');
+else if (args[0] === 'versions') out({ installed: ['nightly-2', 'nightly-1'], selected: 'nightly-2' });
+else if (args[0] === 'rust') out({ pinned: '1.99.1', host: 'x86_64-unknown-linux-gnu', version: 'rustc 1.99.1' });
+else if (args[0] === 'instance' && args[1] === 'list') out({ selected: ${gameJson}, instances: [
+  { name: 'testing', home: '/tmp/testing' },
+  { name: 'default', home: ${gameJson}, selected: true },
+] });
+else if (args[0] === 'mods' && args[1] === 'list') out({ mods: [
+  { id: 'zeta', title: 'Zeta', version: '2.0.0', number: '2.0.0', enabled: false, source: 'local', path: ${gameJson} + '/horizon-mods/zeta.hmod' },
+  { id: 'alpha', title: 'Alpha', version: '1.0.0', number: '1.0.0', enabled: true, source: 'local', path: ${gameJson} + '/horizon-mods/alpha.hmod' },
+  { id: 'beta', title: 'Beta', version: '3.0.0', source: 'registry', path: '/opt/mods/beta.hmod' },
+] });
+else process.exit(1);
+`);
+  const env = { PATH: path.join(dir, 'bin'), HOME: home };
+  const probe = probeHorizonEnv({ env });
+  assert.deepEqual(probe.horizon.launcher.installedVersions, ['nightly-1', 'nightly-2']);
+  assert.equal(probe.horizon.launcher.instances.count, 2);
+  assert.deepEqual(probe.horizon.launcher.instances.labels, ['default', 'testing']);
+  assert.equal(probe.horizon.launcher.instances.selected, 'default');
+  assert.equal(probe.horizon.launcher.mods.count, 3);
+  assert.equal(probe.horizon.launcher.mods.enabled, 1);
+  assert.equal(probe.horizon.launcher.mods.disabled, 1);
+  assert.equal(probe.horizon.launcher.mods.unknownEnabled, 1);
+  assert.deepEqual(probe.horizon.launcher.mods.sources, [
+    { source: 'local', count: 2 },
+    { source: 'registry', count: 1 },
+  ]);
+  assert.deepEqual(probe.horizon.launcher.mods.items.map((item) => item.id), ['alpha', 'beta', 'zeta']);
+  assert.equal(probe.horizon.launcher.mods.items[0].title, 'Alpha');
+  assert.equal(probe.horizon.launcher.mods.items[0].number, '1.0.0');
+  assert.equal(probe.horizon.launcher.mods.items[0].file, '<game>/horizon-mods/alpha.hmod');
+  assert.equal(probe.horizon.launcher.mods.items[1].file, 'beta.hmod');
+  const launcherJson = JSON.stringify(probe.horizon.launcher);
+  assert.ok(!launcherJson.includes(home), 'launcher report leaks the home path');
+  assert.ok(!launcherJson.includes(dir), 'launcher report leaks the temp path');
+  const probeText = probeHorizonEnvToText(probe);
+  assert.ok(probeText.includes('instances: 2; selected=default [default, testing]'));
+  assert.ok(probeText.includes('mods: total=3 enabled=1 disabled=1 unknown=1 sources=local:2, registry:1'));
+  assert.deepEqual(probeHorizonEnv({ env }).horizon.launcher, probe.horizon.launcher);
+
+  const skipped = probeHorizonEnv({ env, runVersions: false });
+  assert.equal(skipped.horizon.launcher.queried, false);
+  assert.equal(skipped.horizon.launcher.installedVersions, null);
+  assert.equal(skipped.horizon.launcher.instances.queried, false);
+  assert.equal(skipped.horizon.launcher.mods.queried, false);
+});
+
+test('probeHorizonEnv reports launcher JSON failures and never queries an absent launcher', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock launcher scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const home = path.join(dir, 'home');
+  writeMockLauncher(path.join(dir, 'bin'), `
+const args = process.argv.slice(2);
+if (args[0] === '--version') process.stdout.write('horizon-launcher 0.9.0\\n');
+else if (args[0] === 'versions') process.stdout.write('{broken');
+else if (args[0] === 'instance') process.stdout.write('not json');
+else if (args[0] === 'mods') process.stdout.write(JSON.stringify({ unexpected: true }));
+else if (args[0] === 'rust') process.stdout.write(JSON.stringify({ version: 'rustc 1.99.1' }));
+else process.exit(1);
+`);
+  const probe = probeHorizonEnv({ env: { PATH: path.join(dir, 'bin'), HOME: home } });
+  assert.match(probe.horizon.launcher.error, /invalid JSON/);
+  assert.match(probe.horizon.launcher.instances.error, /invalid JSON/);
+  assert.equal(probe.horizon.launcher.mods.error, 'unexpected mod list JSON');
+  const text = probeHorizonEnvToText(probe);
+  assert.match(text, /installed versions: unavailable \(returned invalid JSON\)/);
+  assert.match(text, /instances: unavailable \(returned invalid JSON\)/);
+  assert.match(text, /mods: unavailable \(unexpected mod list JSON\)/);
+
+  const absent = probeHorizonEnv({ env: { PATH: '', HOME: home } });
+  assert.equal(absent.horizon.launcher.queried, false);
+  assert.equal(absent.horizon.launcher.instances.queried, false);
+  assert.equal(absent.horizon.launcher.mods.queried, false);
+});
+
+test('probeHorizonEnv reports launcher probe timeouts', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock launcher scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const home = path.join(dir, 'home');
+  writeMockLauncher(path.join(dir, 'bin'), `
+const args = process.argv.slice(2);
+const out = (value) => process.stdout.write(JSON.stringify(value));
+if (args[0] === '--version') process.stdout.write('horizon-launcher 0.9.0\\n');
+else if (args[0] === 'versions') out({ installed: ['v1'], selected: 'v1' });
+else if (args[0] === 'instance') out({ instances: [] });
+else if (args[0] === 'mods') setTimeout(() => {}, 10000);
+else if (args[0] === 'rust') out({ version: 'rustc 1.99.1' });
+else process.exit(1);
+`);
+  const probe = probeHorizonEnv({ env: { PATH: path.join(dir, 'bin'), HOME: home }, timeout: 1000 });
+  assert.match(probe.horizon.launcher.mods.error, /timed out after 1000 ms/);
+  assert.deepEqual(probe.horizon.launcher.installedVersions, ['v1']);
+  assert.equal(probe.horizon.launcher.instances.count, 0);
+});
