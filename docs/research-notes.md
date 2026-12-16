@@ -22,11 +22,12 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   tables, tags and language through data JSON under `data/<id>/horizon/` and
   assets under `assets/<id>/` [HORIZON-CONTENT].
 - Mod code is Rust using `horizon-mod-api`. The entrypoint is
-  `#[mod_api::horizon_mod] impl Hooks`. The Hooks trait has roughly 940 method
-  names under `crates/horizon-mod-vocab/src/hooks`. Hook kinds include
-  listeners, cancellable hooks, replacement hooks and collection hooks.
-  Load phases are Packages, Registration, Setup, Config and World. Hosts split
-  into ServerHost, ClientHost and Host. Parts cover per-object behaviour
+  `#[mod_api::horizon_mod] impl Hooks`. At commit `54699dc` the hook catalog
+  under `crates/horizon-mod-vocab/src/hooks` has 872 source files, 843 of them
+  declaring hooks, for 898 hook declarations. Hook contracts are listen,
+  cancel, collect and replace. Load phases are Packages, Registration, Setup,
+  Config and World. Hosts split into ServerHost, ClientHost and Host. Parts
+  cover per-object behaviour
   [HORIZON-HOOKS][HORIZON-HOOKS-DIR][HORIZON-PHASES][HORIZON-PARTS].
 - Commands use `#[command]` or `register_commands`. Networking uses typed
   `PayloadCodec` payloads or raw play packets. Configs use `register_configs`
@@ -198,13 +199,40 @@ Read while extending the metadata reader [QUILT-DOCS][FORGE-DOCS]
   different specifier in `conflicts`, and unions and sorts mixin configs. The
   primary order is Horizon, Fabric, Quilt, NeoForge, Forge.
 
+## Hook and NeoForge counterpart mapping
+
+Read for task 2.2.1 [HORIZON-HOOKS-DIR][HORIZON-NEOFORGE]:
+
+- Each `#[hook(...)]` attribute records `side`, `contract`, `cancellable` and
+  counterpart names for `neoforge`, `fabric` and `paper`. At commit `54699dc`,
+  491 of the 898 declarations name a NeoForge counterpart, spread over 239
+  counterpart families. 381 declarations explicitly say NeoForge has no
+  counterpart and 26 have no `neoforge` attribute. The largest families are
+  `IBlockExtension` (41 hooks), `IItemExtension` (27), `ScreenEvent` (16) and
+  `PlayerEvent` (16).
+- `src/horizon-hooks.mjs` keeps the 31 families with at least three hooks,
+  covering 239 hooks. `scripts/collect-hooks.mjs` regenerates it from a local
+  hooks directory, sorts every list and writes no timestamps or absolute
+  paths. Only hook and counterpart identifiers are copied, never Horizon code.
+- The counterparts page is `docs/design/mod-api/neoforge-extensions.md`, not
+  `docs/modding/src/neoforge-counterparts.md` as the issue template says. It
+  has sections for block, block state, item, entity, living entity, player
+  reach and flight, block entity, fluid, block item, menu type, dispenser
+  container item, client block extensions, client chunk events, shearable,
+  fallable, rail, container loot and model baking. Its verdicts are Covered,
+  Partial, Missing and n/a. `docs/design/mod-api/neoforge-data.md` covers data
+  files and holder sets.
+- The page cites Horizon commit `061a06c7b` for its verdicts while the hooks
+  were read at `54699dc`. `hooks/base.rs`, cited by the page, is absent from
+  the `54699dc` snapshot, so `base` entries stay unverified. The gap is
+  recorded rather than guessed.
+- Counts move with every Horizon commit. These numbers describe the pinned
+  snapshot only, so quote the commit whenever the table is used.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:
 
-- Read the full Hooks trait and `docs/modding/src/neoforge-counterparts.md` to
-  build a verified Java-to-Horizon mapping table [HORIZON-NEOFORGE]
-  [HORIZON-HOOKS-DIR].
 - Read the native-route mixin pages and Part trait pages to verify exact field
   names and method names [HORIZON-NATIVE][HORIZON-NATIVE-MIXINS]
   [HORIZON-PARTS].

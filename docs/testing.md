@@ -34,7 +34,7 @@ node test/run-tests.mjs
 
 | Path | Covers |
 | --- | --- |
-| `test/core.test.mjs` | Inspection, classification, API mapping, extraction, parity plan and compare, search, environment probe and reports |
+| `test/core.test.mjs` | Inspection, classification, API and hook mapping schema, extraction, parity plan and compare, search, environment probe and reports |
 | `test/cli.test.mjs` | CLI commands, JSON output, extract and parity flow, usage errors |
 | `test/mcp.test.mjs` | Scripted stdio MCP initialize, notifications, tools/list, tools/call, errors and stdout cleanliness |
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |

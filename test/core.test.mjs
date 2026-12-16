@@ -25,6 +25,8 @@ import {
   searchRegistry,
   searchRegistryToText,
   listApiMappings,
+  listHookMappings,
+  hookMappingSource,
   probeHorizonEnv,
   probeHorizonEnvToText,
 } from '../src/core.mjs';
@@ -651,6 +653,76 @@ test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets'
   const descriptors = listApiMappings();
   assert.ok(descriptors.length >= 10);
   assert.ok(descriptors.every((entry) => typeof entry.detect === 'undefined'));
+});
+
+function refKeys() {
+  const refs = fs.readFileSync(path.join(ROOT, 'docs', 'refs.md'), 'utf8');
+  return new Set([...refs.matchAll(/^\* \*\*\[([A-Z0-9-]+)\]\*\*/gm)].map((match) => match[1]));
+}
+
+test('every API mapping has id, category, target, status and a defined source key', () => {
+  const keys = refKeys();
+  const descriptors = listApiMappings();
+  const seen = new Set();
+  for (const entry of descriptors) {
+    for (const field of ['id', 'category', 'horizon', 'status']) {
+      assert.equal(typeof entry[field], 'string', `${entry.id} ${field} is not a string`);
+      assert.ok(entry[field].length > 0, `${entry.id} has an empty ${field}`);
+    }
+    assert.ok(!seen.has(entry.id), `duplicate API mapping id ${entry.id}`);
+    seen.add(entry.id);
+    assert.ok(Array.isArray(entry.sources) && entry.sources.length > 0, `${entry.id} has no source keys`);
+    for (const key of entry.sources) assert.ok(keys.has(key), `${entry.id} cites undefined ref key [${key}]`);
+    assert.equal(typeof entry.requirement, 'string');
+    assert.equal(typeof entry.verification, 'string');
+  }
+});
+
+test('hook mapping data is pinned, well formed and cites defined source keys', () => {
+  const keys = refKeys();
+  const source = hookMappingSource();
+  assert.match(source.commit, /^[0-9a-f]{40}$/);
+  assert.ok(source.repository.includes('/'));
+  for (const field of ['hooksPath', 'neoforgeCounterpartsPath', 'neoforgeDataPath']) {
+    assert.ok(source[field].length > 0, `missing ${field}`);
+  }
+  assert.ok(source.refs.length > 0);
+  for (const key of source.refs) assert.ok(keys.has(key), `hook source cites undefined ref key [${key}]`);
+
+  const summary = source.summary;
+  assert.ok(summary.sourceFiles >= summary.filesWithHookDeclarations);
+  assert.ok(summary.filesWithHookDeclarations >= 1);
+  assert.ok(summary.hookDeclarations >= summary.withNeoForgeCounterpart);
+  assert.equal(summary.withNeoForgeCounterpart + summary.withoutNeoForgeCounterpart, summary.hookDeclarations);
+  assert.equal(summary.missingNeoForgeAttribute + summary.explicitNoneCounterpart, summary.withoutNeoForgeCounterpart);
+
+  const groups = listHookMappings();
+  assert.equal(groups.length, summary.groupedFamilies);
+  const ids = new Set();
+  const hooks = new Set();
+  for (const group of groups) {
+    assert.ok(!ids.has(group.id), `duplicate hook group id ${group.id}`);
+    ids.add(group.id);
+    assert.match(group.id, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(group.family.length > 0);
+    assert.ok(group.neoforge.length > 0, `${group.id} has no NeoForge counterpart`);
+    for (const counterpart of group.neoforge) assert.ok(!/^none\b/.test(counterpart), `${group.id} stores a none counterpart`);
+    assert.ok(group.hooks.length >= summary.minHooksPerGroup, `${group.id} has too few hooks`);
+    for (const hook of group.hooks) {
+      assert.match(hook, /^[a-z][a-z0-9_]*$/, `${group.id} has a malformed hook ${hook}`);
+      hooks.add(hook);
+    }
+    assert.ok(group.sources.length > 0, `${group.id} has no source keys`);
+    for (const key of group.sources) assert.ok(keys.has(key), `${group.id} cites undefined ref key [${key}]`);
+  }
+  assert.equal(hooks.size, summary.groupedHooks);
+});
+
+test('the report cites the pinned hook source and the counterparts doc', () => {
+  const report = reportMod(FIXTURE);
+  assert.ok(report.includes('## Horizon Hook Reference'));
+  assert.ok(report.includes(hookMappingSource().commit));
+  assert.ok(report.includes('NeoForge counterparts: docs/design/mod-api/neoforge-extensions.md'));
 });
 
 test('extractMod writes deterministic resources, digests and report', (t) => {
