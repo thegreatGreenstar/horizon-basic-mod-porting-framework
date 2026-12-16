@@ -839,7 +839,9 @@ test('resolveDataHome follows the data directory rules of each platform', () => 
   );
   assert.equal(resolveDataHome({ LOCALAPPDATA: 'relative' }, 'C:\\Users\\u', 'win32'), 'C:\\Users\\u\\AppData\\Local');
   assert.equal(resolveDataHome({}, '/Users/u', 'darwin'), '/Users/u/Library/Application Support');
-  assert.equal(resolveDataHome({}, '/home/u', 'freebsd'), '/home/u/.local/share');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: '/xdg/data' }, '/home/u', 'freebsd'), '/xdg/data');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: 'relative' }, '/home/u', 'openbsd'), '/home/u/.local/share');
+  assert.equal(resolveDataHome({}, '/home/u', 'netbsd'), '/home/u/.local/share');
 });
 
 test('probeHorizonEnv follows the XDG data home on Linux', { skip: process.platform !== 'linux' }, (t) => {

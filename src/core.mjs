@@ -2423,16 +2423,12 @@ function probeJsonCommand(binary, args, env, timeout) {
   }
 }
 
-// Pick the per-user data directory for the Horizon home. Linux follows the
-// XDG base directory spec, where an empty or relative XDG_DATA_HOME is ignored.
-// Windows uses the local, non-roaming application data folder from the Known
-// Folders API. macOS uses Application Support, the per-user location for app
-// data files. Other platforms keep the documented $HOME/.local/share default.
+// Pick the per-user data directory for the Horizon home. Windows uses the
+// local, non-roaming application data folder from the Known Folders API.
+// macOS uses Application Support, the per-user location for app data files.
+// Everywhere else follows the XDG base directory spec by convention, including
+// the BSDs, where an empty or relative XDG_DATA_HOME is ignored.
 export function resolveDataHome(env = process.env, home = env.HOME || env.USERPROFILE || os.homedir(), platform = process.platform) {
-  if (platform === 'linux') {
-    const xdg = env.XDG_DATA_HOME && path.posix.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : null;
-    return xdg || path.posix.join(home, '.local', 'share');
-  }
   if (platform === 'win32') {
     const localAppData = env.LOCALAPPDATA;
     if (localAppData && path.win32.isAbsolute(localAppData)) return localAppData;
@@ -2441,7 +2437,8 @@ export function resolveDataHome(env = process.env, home = env.HOME || env.USERPR
   if (platform === 'darwin') {
     return path.posix.join(home, 'Library', 'Application Support');
   }
-  return path.posix.join(home, '.local', 'share');
+  const xdg = env.XDG_DATA_HOME && path.posix.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : null;
+  return xdg || path.posix.join(home, '.local', 'share');
 }
 
 function directoryState(dir, exists) {
