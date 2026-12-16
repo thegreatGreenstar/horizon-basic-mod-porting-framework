@@ -871,8 +871,6 @@ export function scanClasses(root, sourceType, nestedRoots = []) {
 }
 
 const EVENT_PATTERNS = [
-  { kind: 'mixin', re: /@Mixin\s*\(\s*(?:value\s*=\s*)?([A-Za-z0-9_$.]+\.class)/ },
-  { kind: 'inject', re: /@(Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|ModifyConstant|Overwrite|WrapOperation|WrapWithCondition)\b/ },
   { kind: 'fabric-event', re: /\b(ClientTickEvents|ServerTickEvents|HudRenderCallback|WorldRenderEvents|ScreenEvents|KeyBindingHelper|PayloadTypeRegistry|ServerPlayConnectionEvents|PlayerBlockBreakEvents)\b/ },
   { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|EventBusSubscriber|ClientTickEvent|ServerTickEvent|TickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent|RegisterEvent|FMLCommonSetupEvent|FMLClientSetupEvent|BuildCreativeModeTabContentsEvent|RegisterCapabilitiesEvent|ModLifecycleEvent|PlayerEvent|LevelEvent)\b/ },
   { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer)\b/ },
@@ -894,11 +892,110 @@ const RISK_PATTERNS = [
   { kind: 'reflection', re: /\b(java\.lang\.reflect|Class\.forName|getDeclaredField|setAccessible)\b/ },
 ];
 
+const MIXIN_INJECTOR_KINDS = [
+  'Inject', 'Redirect', 'ModifyArg', 'ModifyArgs', 'ModifyVariable',
+  'ModifyConstant', 'Overwrite', 'WrapOperation', 'WrapWithCondition',
+];
+
+// Slice a parenthesised call from openIndex, ignoring parentheses inside
+// string literals so descriptors such as "Lnet/minecraft/Gui;render()V" work.
+function readBalancedCall(text, openIndex) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (!depth) return text.slice(openIndex + 1, i);
+    }
+  }
+  return text.slice(openIndex + 1);
+}
+
+function lineNumberAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (text[i] === '\n') line += 1;
+  return line;
+}
+
+function quotedStrings(text) {
+  return [...String(text ?? '').matchAll(/"([^"]*)"/g)].map((match) => match[1]);
+}
+
+function compareInjectors(a, b) {
+  return comparePaths(a.file, b.file)
+    || a.line - b.line
+    || comparePaths(a.kind, b.kind)
+    || comparePaths(a.at ?? '', b.at ?? '')
+    || comparePaths(a.atTarget ?? '', b.atTarget ?? '')
+    || comparePaths(a.methods.join(','), b.methods.join(','));
+}
+
+// Read Mixin annotations from the whole file text so annotations split over
+// several lines keep their method and @At values. Only annotation arguments
+// are recorded; no third-party code is copied.
+function scanMixinAnnotations(text, rel) {
+  const mixins = [];
+  const injectors = [];
+  const pattern = new RegExp(`@(Mixin|${MIXIN_INJECTOR_KINDS.join('|')})\\b`, 'g');
+  let match;
+  while ((match = pattern.exec(text))) {
+    const kind = match[1];
+    const line = lineNumberAt(text, match.index);
+    let cursor = match.index + match[0].length;
+    let args = '';
+    const open = text.slice(cursor).match(/^\s*\(/);
+    if (open) {
+      const openIndex = cursor + open[0].length - 1;
+      args = readBalancedCall(text, openIndex);
+      cursor = openIndex + args.length + 2;
+    }
+    if (kind === 'Mixin') {
+      const target = args.match(/([A-Za-z0-9_$.]+)\.class/);
+      if (target) mixins.push({ target: target[1], file: rel, line });
+    } else {
+      const method = args.match(/\bmethod\s*=\s*(\{[^}]*\}|"[^"]*")/);
+      const atMatch = args.match(/(?:@\s*)?(?:[A-Za-z0-9_$.]+\.)?At\s*\(/);
+      let at = null;
+      let atTarget = null;
+      if (atMatch) {
+        const atArgs = readBalancedCall(args, atMatch.index + atMatch[0].length - 1);
+        at = atArgs.match(/\bvalue\s*=\s*"([A-Z_]+)"/)?.[1]
+          ?? atArgs.match(/"([A-Z_]+)"/)?.[1]
+          ?? null;
+        atTarget = atArgs.match(/\btarget\s*=\s*"([^"]*)"/)?.[1] ?? null;
+      }
+      injectors.push({ kind, methods: quotedStrings(method?.[1]), at, atTarget, file: rel, line });
+    }
+    pattern.lastIndex = cursor;
+  }
+  return { mixins, injectors };
+}
+
+function summarizeInjectors(injectors) {
+  const byKind = {};
+  for (const injector of injectors) byKind[injector.kind] = (byKind[injector.kind] ?? 0) + 1;
+  return {
+    total: injectors.length,
+    byKind: Object.fromEntries(Object.entries(byKind).sort(([a], [b]) => comparePaths(a, b))),
+    targets: [...new Set(injectors.flatMap((injector) => injector.methods))].sort(comparePaths),
+    at: [...new Set(injectors.map((injector) => injector.at).filter(Boolean))].sort(comparePaths),
+  };
+}
+
 export function scanSource(root) {
   const imports = new Set();
-  const annotations = {};
   const events = [];
   const signals = [];
+  const mixinTargets = [];
+  const injectors = [];
   let javaFiles = 0;
   let kotlinFiles = 0;
 
@@ -913,23 +1010,36 @@ export function scanSource(root) {
       if (imp) imports.add(imp[1]);
       for (const pattern of EVENT_PATTERNS) {
         const m = line.match(pattern.re);
-        if (!m) continue;
-        if (pattern.kind === 'mixin') {
-          annotations.mixin = annotations.mixin ?? [];
-          annotations.mixin.push({ target: m[1].replace(/\.class$/, ''), file: rel, line: i + 1 });
-        } else if (pattern.kind === 'inject') {
-          annotations.inject = (annotations.inject ?? 0) + 1;
-          events.push({ kind: 'inject', match: m[1], file: rel, line: i + 1 });
-        } else {
-          events.push({ kind: pattern.kind, match: m[0], file: rel, line: i + 1 });
-        }
+        if (m) events.push({ kind: pattern.kind, match: m[0], file: rel, line: i + 1 });
       }
       for (const risk of RISK_PATTERNS) {
         const m = line.match(risk.re);
         if (m) signals.push({ kind: risk.kind, match: m[0], file: rel, line: i + 1 });
       }
     });
+    const scanned = scanMixinAnnotations(lines.join('\n'), rel);
+    mixinTargets.push(...scanned.mixins);
+    injectors.push(...scanned.injectors);
+    for (const injector of scanned.injectors) {
+      events.push({
+        kind: 'inject',
+        match: injector.kind,
+        method: injector.methods.join('|'),
+        at: injector.at,
+        file: rel,
+        line: injector.line,
+      });
+    }
   });
+
+  const annotations = {};
+  if (mixinTargets.length) annotations.mixin = mixinTargets.sort((a, b) => comparePaths(a.file, b.file) || a.line - b.line);
+  if (injectors.length) {
+    injectors.sort(compareInjectors);
+    annotations.inject = injectors.length;
+    annotations.injectors = injectors;
+    annotations.injectorSummary = summarizeInjectors(injectors);
+  }
 
   return {
     javaFiles,
@@ -1096,6 +1206,28 @@ const MAPPING_SOURCES = {
   'content-assets': ['HORIZON-CONTENT'],
   'content-data': ['HORIZON-CONTENT', 'HORIZON-NEOFORGE-DATA'],
 };
+
+// Java injector names overlap some native mixin kind names, but the pinned
+// native-route pages describe no one-to-one mapping. These are candidates for
+// guidance only and are labelled that way in mapping evidence.
+function nativeMixinCandidate(injector) {
+  if (injector.kind === 'Inject') {
+    if (injector.at === 'HEAD') return 'HEAD';
+    if (injector.at === 'RETURN' || injector.at === 'TAIL') return 'RETURN';
+    if (injector.at === 'INVOKE') return 'BEFORE_CALL/AFTER_CALL';
+    return null;
+  }
+  return {
+    Redirect: 'WRAP_OPERATION',
+    ModifyArg: 'MODIFY_ARG',
+    ModifyArgs: 'MODIFY_ARGS',
+    ModifyVariable: 'MODIFY_VARIABLE',
+    ModifyConstant: 'MODIFY_CONSTANT',
+    Overwrite: 'OVERWRITE',
+    WrapOperation: 'WRAP_OPERATION',
+    WrapWithCondition: 'WRAP_OPERATION',
+  }[injector.kind] ?? null;
+}
 
 const API_MAP = [
   {
@@ -1315,26 +1447,28 @@ const API_MAP = [
   {
     id: 'mixin',
     category: 'mixins',
-    java: 'Sponge / Fabric / NeoForge Mixin classes and mixin configs',
-    horizon: 'Rewrite as Hooks, or for native mods only use [[native.mixin]] pinned to the exact Horizon commit',
+    java: 'Sponge / Fabric / NeoForge Mixin classes, injectors and mixin configs',
+    horizon: 'Rewrite as Hooks listeners first; only a native mod may use [[native.mixin]], pinned to the exact Horizon and horizon-mixins commits',
     status: 'partial',
-    requirement: 'Replace each mixin injection with an equivalent Hooks listener or a pinned native mixin, preserving original target behaviour.',
+    requirement: 'Replace each mixin injection with an equivalent Hooks listener, or a pinned native mixin when no hook fits, preserving the original target behaviour.',
     verification: 'Show the target scenario behaving identically and record the exact Horizon commit for any native mixin.',
-    notes: 'There is no Java Mixin runtime. Native mods are unsandboxed and native.mixin entries target a specific Horizon commit.',
+    notes: 'There is no Java Mixin runtime. Native mods are unsandboxed and run with the player\'s rights, so [[native.mixin]] is a last resort. Java injectors have no documented one-to-one native kind mapping.',
     detect: (ins) => {
       const annotations = ins.source?.annotations?.mixin ?? [];
+      const injectors = ins.source?.annotations?.injectors ?? [];
       const configs = ins.mixins ?? [];
       const configMixins = configs.flatMap((config) => (config.mixins ?? []).map((m) => ({
         config: config.path,
         name: m.name,
         env: m.env,
       })));
-      if (!annotations.length && !configMixins.length) return null;
+      if (!annotations.length && !injectors.length && !configMixins.length) return null;
       const evidence = [
         ...annotations.map((a) => `${a.file}:${a.line} @Mixin(${a.target})`),
+        ...injectors.map((i) => `${i.file}:${i.line} @${i.kind}${i.methods.length ? ` method=${i.methods.join('|')}` : ''}${i.at ? ` at=${i.at}` : ''}${i.atTarget ? ` target=${i.atTarget}` : ''} -> Hooks first; native candidate ${nativeMixinCandidate(i) ?? 'not documented'} only if pinned`),
         ...configs.map((c) => `${c.path}${c.package ? ` package=${c.package}` : ''}${(c.mixins ?? []).length ? ` targets=${c.mixins.map((m) => m.name).join(',')}` : ''}`),
       ];
-      const count = annotations.length || configMixins.length;
+      const count = annotations.length + injectors.length || configMixins.length;
       return { count, evidence };
     },
   },

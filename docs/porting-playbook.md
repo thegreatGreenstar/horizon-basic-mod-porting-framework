@@ -219,9 +219,11 @@ Follow `skills/convert/SKILL.md`.
   semantics, map commands to `#[command]` or `register_commands`, map networking
   to typed payloads or raw play packets, map configs to config hooks, and map
   rendering to client hooks [HORIZON-HOOKS].
-- Replace Java mixins with Hook listeners where possible. Only native mods can
-  use `[[native.mixin]]`, and those entries target an exact Horizon commit and
-  run unsandboxed [HORIZON-NATIVE-MIXINS].
+- Replace Java mixins with Hook listeners first. Summarize each injector's kind,
+  method target and `@At` value, then find the hook that covers the same
+  behaviour. Only native mods can use `[[native.mixin]]`, and only when no hook
+  fits. Those entries pin `horizon` and `mixins` to exact commits and run
+  unsandboxed with the player's rights [HORIZON-NATIVE][HORIZON-NATIVE-MIXINS].
 - Record ported gameplay numbers and behaviours in a mechanics sheet or plan
   annotations so tests can check them against the original
   [CRAFT-MECHANICS].

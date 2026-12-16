@@ -60,9 +60,11 @@ assets or port crate to this repository.
      pipelines [HORIZON-HOOKS][HORIZON-PARTS].
 
 6. Handle Java mixins honestly. There is no Java Mixin runtime on Horizon.
-   Rewrite the target behaviour as Hooks where possible. Only native mods may
-   use `[[native.mixin]]`, and those entries target an exact Horizon commit and
-   run unsandboxed [HORIZON-NATIVE-MIXINS]. Record the pinned commit in the
+   Summarize each injector kind, method target and `@At` value, then rewrite the
+   target behaviour as Hooks listeners first. Only native mods may use
+   `[[native.mixin]]`, and only when no hook fits. Those entries pin `horizon`
+   and `mixins` to exact commits and run unsandboxed with the player's rights
+   [HORIZON-NATIVE][HORIZON-NATIVE-MIXINS]. Record the pinned commits in the
    manifest and in evidence.
 
 7. Keep provenance. For each ported behaviour, note the original source line,
