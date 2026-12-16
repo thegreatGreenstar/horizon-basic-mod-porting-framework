@@ -653,6 +653,48 @@ test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets'
   assert.ok(descriptors.every((entry) => typeof entry.detect === 'undefined'));
 });
 
+test('per-loader heuristics map Quilt, Forge and NeoForge signals honestly', () => {
+  const quiltInspection = inspectMod(path.join(LOADERS, 'quilt-mod'));
+  const quilt = mapJavaToHorizon(quiltInspection);
+  const quiltIds = quilt.mappings.map((entry) => entry.id);
+  assert.ok(quiltIds.includes('loader-manifest'));
+  assert.ok(quiltIds.includes('entrypoint'));
+  assert.ok(quiltIds.includes('access-widener'));
+  const quiltEntry = quilt.mappings.find((entry) => entry.id === 'entrypoint');
+  assert.equal(quiltEntry.status, 'partial');
+  assert.ok(quiltEntry.evidence.some((line) => line.includes('entrypoints.main=org.example.quiltsample.QuiltSample')));
+  const quiltAccess = quilt.mappings.find((entry) => entry.id === 'access-widener');
+  assert.ok(quiltAccess.evidence.some((line) => line.includes('quiltsample.accesswidener')));
+
+  const forgeInspection = inspectMod(path.join(LOADERS, 'forge-mod'));
+  const forge = mapJavaToHorizon(forgeInspection);
+  const forgeIds = forge.mappings.map((entry) => entry.id);
+  assert.ok(forgeIds.includes('entrypoint'));
+  assert.ok(forgeIds.includes('neoforge-events'));
+  assert.ok(!forgeIds.includes('coremod-asm'));
+  assert.deepEqual(classifyInspection(forgeInspection, forge).blockers, []);
+
+  const neoInspection = inspectMod(path.join(LOADERS, 'neoforge-mod'));
+  const neo = mapJavaToHorizon(neoInspection);
+  const neoIds = neo.mappings.map((entry) => entry.id);
+  assert.ok(neoIds.includes('entrypoint'));
+  assert.ok(neoIds.includes('neoforge-events'));
+  assert.ok(neoIds.includes('access-widener'));
+  assert.ok(!neoIds.includes('coremod-asm'));
+  const neoAccess = neo.mappings.find((entry) => entry.id === 'access-widener');
+  assert.ok(neoAccess.evidence.some((line) => line.includes('META-INF/accesstransformer.cfg')));
+  assert.equal(classifyInspection(neoInspection, neo).classification, 'Partly');
+
+  const coremodInspection = inspectMod(path.join(LOADERS, 'forge-coremod-mod'));
+  const coremod = classifyInspection(coremodInspection, mapJavaToHorizon(coremodInspection));
+  assert.equal(coremod.classification, "Doesn't-run");
+  assert.deepEqual(coremod.blockers, ['coremod-asm']);
+  const coremodMapping = mapJavaToHorizon(coremodInspection).mappings.find((entry) => entry.id === 'coremod-asm');
+  assert.equal(coremodMapping.status, 'unsupported');
+  assert.equal(coremodMapping.blocking, true);
+  assert.ok(coremodMapping.evidence.some((line) => line.includes('FMLCorePlugin')));
+});
+
 test('extractMod writes deterministic resources, digests and report', (t) => {
   const outA = path.join(tempDir(t), 'a');
   const outB = path.join(tempDir(t), 'b');

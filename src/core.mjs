@@ -554,6 +554,40 @@ function accessWidenerText(value) {
   return asText(value);
 }
 
+function entrypointEvidence(metadata) {
+  const evidence = [];
+  for (const [key, value] of sortedObjectEntries(metadata?.entrypoints)) {
+    for (const entry of Array.isArray(value) ? value : [value]) {
+      const text = typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object'
+          ? asText(entry.value ?? entry.class ?? entry.name)
+          : null;
+      if (text) evidence.push(`${metadata.manifestPath || metadata.loader || 'manifest'} entrypoints.${key}=${text}`);
+    }
+  }
+  return evidence;
+}
+
+// Forge-family coremods are declared outside mods.toml. Record only the
+// signatures that are actually present so a normal Forge mod is not blocked.
+const FORGE_COREMOD_SERVICE = 'META-INF/services/cpw.mods.modlauncher.api.ITransformationService';
+
+function readForgeCoreModSignals(resRoot) {
+  const signals = [];
+  const manifest = firstExisting(resRoot, ['META-INF/MANIFEST.MF']);
+  if (manifest) {
+    for (const line of (readText(manifest) || '').split(/\r?\n/)) {
+      const match = line.match(/^(FMLCorePlugin|FMLCorePluginContainsFMLMod)\s*:\s*(.+)$/i);
+      if (match) signals.push(`META-INF/MANIFEST.MF ${match[1]}=${match[2].trim()}`);
+    }
+  }
+  if (exists(path.join(resRoot, 'META-INF/coremods.json'))) signals.push('META-INF/coremods.json');
+  if (exists(path.join(resRoot, FORGE_COREMOD_SERVICE))) signals.push(FORGE_COREMOD_SERVICE);
+  if (exists(path.join(resRoot, 'coremods'))) signals.push('coremods/');
+  return signals.sort();
+}
+
 // Manifest files the toolkit recognizes. Loaders are ordered by how specific
 // their metadata is: a Horizon package first, then Fabric, Quilt, NeoForge and
 // Forge. Legacy Forge (mcmod.info) and LiteLoader (litemod.json) are not read:
@@ -589,6 +623,7 @@ function emptyModMetadata() {
     portedFrom: null,
     accessWidener: null,
     accessTransformer: null,
+    coreMods: [],
     capabilities: [],
   };
 }
@@ -652,7 +687,10 @@ function readOneManifest(resRoot, candidate) {
     meta.loaderVersion = asText(toml.top.loaderVersion);
     addForgeDependencies(meta, toml.dependencies);
     meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
-    meta.accessTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
+    const declaredTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
+    meta.accessTransformer = declaredTransformer
+      ?? (exists(path.join(resRoot, 'META-INF/accesstransformer.cfg')) ? 'META-INF/accesstransformer.cfg' : null);
+    meta.coreMods = readForgeCoreModSignals(resRoot);
   }
   return meta;
 }
@@ -704,6 +742,8 @@ export function readModMetadata(resRoot) {
   mergeIdentityField(parsed, resRoot, 'id', conflicts);
   mergeIdentityField(parsed, resRoot, 'version', conflicts);
   meta.mixinConfigs = [...new Set(parsed.flatMap((entry) => entry.mixinConfigs ?? []))].sort();
+  meta.coreMods = [...new Set(parsed.flatMap((entry) => entry.coreMods ?? []))].sort();
+  meta.accessTransformer = parsed.map((entry) => entry.accessTransformer).find(Boolean) ?? null;
   meta.manifests = parsed.map((entry) => ({
     loader: entry.loader,
     path: relativeManifestPath(resRoot, entry),
@@ -828,8 +868,9 @@ const EVENT_PATTERNS = [
   { kind: 'mixin', re: /@Mixin\s*\(\s*(?:value\s*=\s*)?([A-Za-z0-9_$.]+\.class)/ },
   { kind: 'inject', re: /@(Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|ModifyConstant|Overwrite|WrapOperation|WrapWithCondition)\b/ },
   { kind: 'fabric-event', re: /\b(ClientTickEvents|ServerTickEvents|HudRenderCallback|WorldRenderEvents|ScreenEvents|KeyBindingHelper|PayloadTypeRegistry|ServerPlayConnectionEvents|PlayerBlockBreakEvents)\b/ },
-  { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|ClientTickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent)\b/ },
-  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint)\b/ },
+  { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|EventBusSubscriber|ClientTickEvent|ServerTickEvent|TickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent|RegisterEvent|FMLCommonSetupEvent|FMLClientSetupEvent|BuildCreativeModeTabContentsEvent|RegisterCapabilitiesEvent|ModLifecycleEvent|PlayerEvent|LevelEvent)\b/ },
+  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer)\b/ },
+  { kind: 'entrypoint', re: /(@Mod\b|ModLoadingContext|FMLModContainer|net\.minecraftforge\.fml|net\.neoforged\.fml)/ },
   { kind: 'registry', re: /\b(Registry\.register|Registries\.|DeferredRegister|BlockEntityType|EntityType|Item\.Properties)\b/ },
   { kind: 'config', re: /\b(YACL|YetAnotherConfigLib|ConfigScreen|ClothConfig|ConfigBuilder|ConfigManager)\b/ },
   { kind: 'keybind', re: /\b(KeyMapping|KeyBinding)\b/ },
@@ -841,7 +882,7 @@ const EVENT_PATTERNS = [
 ];
 
 const RISK_PATTERNS = [
-  { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher)\b/ },
+  { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher|IFMLLoadingPlugin|ITransformationService|FMLCorePlugin)\b/ },
   { kind: 'jni-native', re: /\b(System\.loadLibrary|System\.load\(|JNIEnv|com\.sun\.jna|Native\.load)\b/ },
   { kind: 'jvm-internals', re: /\b(sun\.misc\.Unsafe|java\.lang\.instrument|URLClassLoader|defineClass)\b/ },
   { kind: 'reflection', re: /\b(java\.lang\.reflect|Class\.forName|getDeclaredField|setAccessible)\b/ },
@@ -1105,8 +1146,9 @@ const API_MAP = [
     notes: 'Entrypoint interfaces are JVM specific. Map lifecycle work to Horizon load phases: Packages, Registration, Setup, Config, World.',
     detect: (ins) => {
       const events = eventList(ins, 'entrypoint');
-      const imports = importMatches(ins, /\b(ModInitializer|ClientModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint)\b/);
-      const evidence = [...eventEvidence(events), ...importEvidence(imports)];
+      const imports = importMatches(ins, /\b(ModInitializer|ClientModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer|ModLoadingContext)\b/);
+      const manifest = entrypointEvidence(ins.metadata);
+      const evidence = [...manifest, ...eventEvidence(events), ...importEvidence(imports)];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
     },
@@ -1152,8 +1194,10 @@ const API_MAP = [
     notes: 'The Java event bus does not exist on Horizon. Forge/NeoForge event names map to Hooks by name, not by shared runtime.',
     detect: (ins) => {
       const events = eventList(ins, 'neoforge-event');
-      if (!events.length) return null;
-      return { count: events.length, evidence: eventEvidence(events) };
+      const imports = importMatches(ins, /\b(net\.minecraftforge\.event|net\.minecraftforge\.eventbus|net\.neoforged\.bus|net\.neoforged\.neoforge\.event)\b/);
+      const evidence = [...eventEvidence(events), ...importEvidence(imports)];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
     },
   },
   {
@@ -1262,15 +1306,18 @@ const API_MAP = [
   {
     id: 'access-widener',
     category: 'access',
-    java: 'Fabric access widener / access transformer',
-    horizon: 'Rewrite access through Hooks or pinned native mixin; no Java access widener is loaded',
+    java: 'Fabric / Quilt access widener or Forge / NeoForge access transformer',
+    horizon: 'Rewrite access through Hooks or pinned native mixin; no Java access widener or access transformer is loaded',
     status: 'partial',
     requirement: 'Replace widened or transformed access with public Horizon APIs, Hooks or a pinned native mixin.',
-    verification: 'Build the port and show the formerly widened behaviour working without a Java access widener.',
-    notes: 'Horizon does not load Fabric access widener files.',
+    verification: 'Build the port and show the formerly widened behaviour working without a Java access widener or access transformer.',
+    notes: 'Horizon does not load Fabric or Quilt access widener files or Forge and NeoForge access transformers.',
     detect: (ins) => {
       const events = eventList(ins, 'accesswidener');
-      const manifest = ins.metadata?.accessWidener ? [`metadata accessWidener=${ins.metadata.accessWidener}`] : [];
+      const manifest = [
+        ins.metadata?.accessWidener ? `metadata accessWidener=${ins.metadata.accessWidener}` : null,
+        ins.metadata?.accessTransformer ? `metadata accessTransformer=${ins.metadata.accessTransformer}` : null,
+      ].filter(Boolean);
       const evidence = [...eventEvidence(events), ...manifest];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
@@ -1315,11 +1362,12 @@ const API_MAP = [
     blocking: true,
     requirement: 'Replace JVM bytecode transformation with Hooks or a pinned native mixin, then verify the changed behaviour.',
     verification: 'Show the redesigned code and a scenario test covering every transformed target.',
-    notes: 'Blocking for baseline scaffolding: Horizon has no JVM bytecode transformation runtime.',
+    notes: 'Blocking for baseline scaffolding: Horizon has no JVM bytecode transformation runtime. Raised only when a coremod, ASM or ModLauncher signature is observed.',
     detect: (ins) => {
       const signals = signalList(ins, 'coremod-asm');
-      const imports = importMatches(ins, /\b(org\.objectweb\.asm|cpw\.mods\.modlauncher|IClassTransformer|ILaunchPluginService)\b/);
-      const evidence = [...signalEvidence(signals), ...importEvidence(imports)];
+      const imports = importMatches(ins, /\b(org\.objectweb\.asm|cpw\.mods\.modlauncher|IClassTransformer|ILaunchPluginService|ITransformationService|IFMLLoadingPlugin|FMLCorePlugin)\b/);
+      const metadata = (ins.metadata?.coreMods ?? []).map((entry) => `metadata coremod=${entry}`);
+      const evidence = [...signalEvidence(signals), ...importEvidence(imports), ...metadata];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
     },
