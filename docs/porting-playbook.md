@@ -26,18 +26,65 @@ feature extraction easier. Closed-source and unlicensed mods stay in scope
 through black-box observation and clean-room reimplementation. Never copy or
 translate third-party code into a port [HORIZON-MODPACKS].
 
-The classifier uses three labels:
+The classifier uses three labels. The rules are checked in this order:
 
-- `Works`: all detected features are supported for deterministic carry-over or
-  direct scaffolding. A content-only mod with a recognized manifest is the
-  common case. It does not mean a Java JAR runs on Horizon.
-- `Partly`: some features map with manual Rust rewriting, such as entrypoints,
-  registries, events, commands, config, networking, rendering or mixins. Most
-  Java mods land here.
-- `Doesn't-run`: a baseline port cannot start without a redesign or missing
-  information. Examples are a missing manifest, JVM coremod or ASM bytecode
-  transformation, JNI native libraries or JVM instrumentation. It is a triage
-  result, not a ban on porting.
+1. `Doesn't-run` when there is no recognized manifest, at least one blocking
+   mapping, or no detected mappings at all.
+2. `Works` when every detected mapping is supported.
+3. `Partly` when at least one mapping is supported or partial, and at least one
+   mapping is partial or non-blocking unsupported.
+4. `Doesn't-run` otherwise, when only non-blocking unsupported mappings remain.
+
+| Label | Meaning | Common case |
+| --- | --- | --- |
+| `Works` | Every detected feature has a deterministic carry-over or direct scaffold target. | A content-only mod with a recognized manifest. |
+| `Partly` | At least one feature needs a manual Rust rewrite, but a baseline scaffold exists. | Most Java mods with code, mixins, events, commands, config, networking or rendering. |
+| `Doesn't-run` | A baseline port cannot start without a redesign or missing information. | Missing manifest, JNI native library, JVM coremod or ASM transformation, or JVM instrumentation. |
+
+`Works` does not mean a Java JAR runs on Horizon. Horizon loads Rust mods only,
+so the label means the detected work is carry-over or scaffolding
+[HORIZON-MODPACKS]. `Doesn't-run` is a triage result, not a ban on porting:
+redesign the feature as Hooks, a pinned native mixin or an external process,
+then port it [HORIZON-HOOKS].
+
+### Score
+
+`score = round(100 * (supported + 0.5 * partial) / max(total, 1))`
+
+Each detected mapping counts once. A supported mapping weighs 1, a partial
+mapping weighs 0.5 and an unsupported mapping, blocking or not, weighs 0.
+Worked examples:
+
+| Mappings | Score |
+| --- | --- |
+| 3 supported | 100 |
+| 1 supported, 2 partial | 67 |
+| 1 supported, 1 partial, 1 unsupported | 50 |
+| 1 supported, 1 partial, 3 blocking | 30 |
+| no manifest, 1 Java source mapping | 50 |
+| no mappings | 0 |
+
+The score measures mapping coverage, not the chance that a port succeeds. A
+`Doesn't-run` result can keep a non-zero score when features were detected but
+the manifest is missing or a blocker is present.
+
+`counts.unsupported` excludes blocking mappings, which `counts.blocking` counts,
+so `supported + partial + unsupported + blocking = total`. The `unsupported`
+array includes blocking ids.
+
+### Reason order
+
+Reasons are deterministic for one inspection and always appear in this order:
+
+1. missing manifest,
+2. blocking features, with ids sorted,
+3. no detected features,
+4. partial rewrite, with ids sorted,
+5. non-blocking unsupported mappings, with ids sorted,
+6. the label note: the `Works` note, or the baseline note for a missing manifest.
+
+The `blockers`, `partial` and `unsupported` id arrays are sorted by code unit.
+The rubric is implemented by `classifyInspection()` in `src/core.mjs`.
 
 ## 2. Check the licence and clean-room boundary
 

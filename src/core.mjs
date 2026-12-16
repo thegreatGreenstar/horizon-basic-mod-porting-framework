@@ -1454,15 +1454,6 @@ export function classifyInspection(inspection, mapping = mapJavaToHorizon(inspec
   const supported = mappings.filter((m) => m.status === 'supported');
   const partial = mappings.filter((m) => m.status === 'partial');
   const unsupported = mappings.filter((m) => m.status === 'unsupported' && !m.blocking);
-  const reasons = [];
-
-  if (!hasManifest) reasons.push('No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.');
-  if (blockers.length) {
-    reasons.push(`Blocking runtime feature(s): ${blockers.map((m) => m.id).sort().join(', ')}.`);
-  }
-  if (!mappings.length) reasons.push('No recognized mod features or content were detected.');
-  if (partial.length) reasons.push(`Manual rewrite required for: ${partial.map((m) => m.id).sort().join(', ')}.`);
-  if (unsupported.length) reasons.push(`No direct mapping for: ${unsupported.map((m) => m.id).sort().join(', ')}.`);
 
   let classification;
   if (!hasManifest || blockers.length || !mappings.length) {
@@ -1475,11 +1466,21 @@ export function classifyInspection(inspection, mapping = mapJavaToHorizon(inspec
     classification = "Doesn't-run";
   }
 
+  // Fixed order so one inspection always yields the same reason list:
+  // cause reasons by severity, then the note that explains the label.
+  const reasons = [];
+  if (!hasManifest) reasons.push('No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.');
+  if (blockers.length) {
+    reasons.push(`Blocking runtime feature(s): ${blockers.map((m) => m.id).sort().join(', ')}.`);
+  }
+  if (!mappings.length) reasons.push('No recognized mod features or content were detected.');
+  if (partial.length) reasons.push(`Manual rewrite required for: ${partial.map((m) => m.id).sort().join(', ')}.`);
+  if (unsupported.length) reasons.push(`No direct mapping for: ${unsupported.map((m) => m.id).sort().join(', ')}.`);
   if (classification === 'Works') {
-    reasons.unshift('All detected features are supported for carry-over or direct scaffolding.');
+    reasons.push('All detected features are supported for carry-over or direct scaffolding.');
   }
   if (classification === "Doesn't-run" && !hasManifest) {
-    reasons.unshift('Static triage cannot start a baseline port without a recognized manifest.');
+    reasons.push('Static triage cannot start a baseline port without a recognized manifest.');
   }
 
   const total = mappings.length || 1;

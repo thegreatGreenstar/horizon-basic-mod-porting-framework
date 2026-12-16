@@ -621,6 +621,117 @@ test('classifyMod identifies Partly, Works and Doesnt-run fixtures', (t) => {
   assert.ok(noManifest.reasons.some((reason) => reason.includes('manifest')));
 });
 
+function triageFixture(t, { id = 'rubricmod', manifest = true, files = {} } = {}) {
+  const dir = tempDir(t);
+  if (manifest) writeFile(dir, 'fabric.mod.json', makeFabricManifest(id, id));
+  for (const [rel, content] of Object.entries(files)) writeFile(dir, rel, content);
+  return dir;
+}
+
+function assertDeterministicTriage(result) {
+  assert.deepEqual(result.blockers, [...result.blockers].sort());
+  assert.deepEqual(result.partial, [...result.partial].sort());
+  assert.deepEqual(result.unsupported, [...result.unsupported].sort());
+  assert.deepEqual(result.reasons, [...new Set(result.reasons)]);
+}
+
+test('classification rubric covers each label path with deterministic reasons', (t) => {
+  const contentOnly = triageFixture(t, {
+    id: 'contentonly',
+    files: {
+      'assets/contentonly/lang/en_us.json': '{"item.contentonly.ruby":"Ruby"}\n',
+      'data/contentonly/recipes/ruby.json': '{"type":"minecraft:crafting_shapeless"}\n',
+    },
+  });
+  const works = classifyMod(contentOnly);
+  assert.equal(works.classification, 'Works');
+  assert.equal(works.score, 100);
+  assert.deepEqual(works.counts, { supported: 3, partial: 0, unsupported: 0, blocking: 0, total: 3 });
+  assert.deepEqual(works.reasons, ['All detected features are supported for carry-over or direct scaffolding.']);
+  assert.deepEqual(works.blockers, []);
+  assert.deepEqual(works.partial, []);
+  assert.deepEqual(works.unsupported, []);
+
+  const partialOnly = triageFixture(t, {
+    id: 'partialonly',
+    files: {
+      'src/main/java/dev/example/Init.java': 'package dev.example;\nimport net.fabricmc.api.ModInitializer;\npublic class Init implements ModInitializer {}\n',
+    },
+  });
+  const partly = classifyMod(partialOnly);
+  assert.equal(partly.classification, 'Partly');
+  assert.equal(partly.score, 67);
+  assert.deepEqual(partly.counts, { supported: 1, partial: 2, unsupported: 0, blocking: 0, total: 3 });
+  assert.deepEqual(partly.reasons, ['Manual rewrite required for: entrypoint, java-source.']);
+  assert.deepEqual(partly.partial, ['entrypoint', 'java-source']);
+
+  const reflection = triageFixture(t, {
+    id: 'reflectmod',
+    files: {
+      'src/main/java/dev/example/Reflect.java': 'package dev.example;\npublic class Reflect { Object o = Class.forName("java.lang.String"); }\n',
+    },
+  });
+  const nonBlocking = classifyMod(reflection);
+  assert.equal(nonBlocking.classification, 'Partly');
+  assert.equal(nonBlocking.score, 50);
+  assert.deepEqual(nonBlocking.counts, { supported: 1, partial: 1, unsupported: 1, blocking: 0, total: 3 });
+  assert.deepEqual(nonBlocking.reasons, ['Manual rewrite required for: java-source.', 'No direct mapping for: reflection.']);
+  assert.deepEqual(nonBlocking.blockers, []);
+  assert.deepEqual(nonBlocking.unsupported, ['reflection']);
+
+  const blocked = triageFixture(t, {
+    id: 'blockedmod',
+    files: {
+      'src/main/java/dev/example/Blocked.java': [
+        'package dev.example;',
+        'import org.objectweb.asm.ClassReader;',
+        'public class Blocked {',
+        '  Object unsafe = sun.misc.Unsafe.class;',
+        '  static { System.loadLibrary("blocked_native"); }',
+        '}',
+        '',
+      ].join('\n'),
+    },
+  });
+  const doesNotRun = classifyMod(blocked);
+  assert.equal(doesNotRun.classification, "Doesn't-run");
+  assert.equal(doesNotRun.score, 30);
+  assert.deepEqual(doesNotRun.counts, { supported: 1, partial: 1, unsupported: 0, blocking: 3, total: 5 });
+  assert.deepEqual(doesNotRun.reasons, [
+    'Blocking runtime feature(s): coremod-asm, jni-native, jvm-internals.',
+    'Manual rewrite required for: java-source.',
+  ]);
+  assert.deepEqual(doesNotRun.blockers, ['coremod-asm', 'jni-native', 'jvm-internals']);
+  assert.deepEqual(doesNotRun.unsupported, ['coremod-asm', 'jni-native', 'jvm-internals']);
+
+  const missing = triageFixture(t, {
+    manifest: false,
+    files: { 'Thing.java': 'public class Thing {}\n' },
+  });
+  const noManifest = classifyMod(missing);
+  assert.equal(noManifest.classification, "Doesn't-run");
+  assert.equal(noManifest.score, 50);
+  assert.deepEqual(noManifest.counts, { supported: 0, partial: 1, unsupported: 0, blocking: 0, total: 1 });
+  assert.deepEqual(noManifest.reasons, [
+    'No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.',
+    'Manual rewrite required for: java-source.',
+    'Static triage cannot start a baseline port without a recognized manifest.',
+  ]);
+
+  const unsupportedOnly = classifyInspection(
+    { metadata: { loader: 'fabric' } },
+    { mappings: [{ id: 'reflection', status: 'unsupported', blocking: false }] },
+  );
+  assert.equal(unsupportedOnly.classification, "Doesn't-run");
+  assert.equal(unsupportedOnly.score, 0);
+  assert.deepEqual(unsupportedOnly.reasons, ['No direct mapping for: reflection.']);
+
+  for (const [input, result] of [[contentOnly, works], [partialOnly, partly], [reflection, nonBlocking], [blocked, doesNotRun], [missing, noManifest]]) {
+    assertDeterministicTriage(result);
+    assert.deepEqual(classifyMod(input), result);
+  }
+});
+
 test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets', () => {
   const inspection = inspectMod(FIXTURE);
   const mapping = mapJavaToHorizon(inspection);
