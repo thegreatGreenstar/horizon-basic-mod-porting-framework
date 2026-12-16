@@ -10,6 +10,10 @@ extraction directory and a parity plan. Read `docs/policy.md`, `docs/horizon.md`
 and `docs/upstream.md`. Write original Rust code against Horizon APIs. Never
 translate Java or Kotlin code line by line.
 
+All files created by this skill belong to an external port workspace outside
+this framework repository. Never commit a ported mod, `.hmod`, extracted mod
+assets or port crate to this repository.
+
 ## Inputs
 
 - triage report and classification;

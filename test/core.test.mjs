@@ -294,6 +294,8 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   assert.equal(empty.kind, 'horizon-port-env-probe');
   assert.ok(empty.tools.every((tool) => tool.found === false));
   assert.equal(empty.cargoHorizonMod.available, false);
+  assert.equal(empty.horizon.launcher.queried, false);
+  assert.equal(empty.horizon.rust.queried, false);
   assert.equal(empty.readiness.inspect.ready, false);
   assert.equal(empty.readiness.build.ready, false);
   assert.equal(empty.readiness.launch.ready, false);
@@ -311,7 +313,7 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   };
   script('cargo', 'if [ "$1" = "--version" ]; then echo "cargo 1.99.0"; exit 0; fi\nif [ "$1" = "horizon-mod" ]; then echo "cargo-horizon-mod 0.2.0"; exit 0; fi\nexit 1');
   script('rustc', 'echo "rustc 1.99.0"');
-  script('horizon-launcher', 'echo "horizon-launcher 0.9.0"');
+  script('horizon-launcher', 'case "$1" in\n  --version) echo "horizon-launcher 0.9.0" ;;\n  versions) echo \'{"installed":["nightly-test-2","nightly-test-1"],"selected":"nightly-test-2"}\' ;;\n  rust) echo \'{"pinned":"1.99.1","host":"x86_64-unknown-linux-gnu","installed":"/fake/rust","version":"rustc 1.99.1"}\' ;;\n  *) exit 1 ;;\nesac');
   script('java', 'echo "openjdk 21" >&2');
   script('unzip', 'echo "UnZip 6.00"');
   const home = path.join(tempDir(t), 'home');
@@ -326,8 +328,16 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   assert.equal(probe.readiness.launch.ready, true);
   assert.equal(probe.cargoHorizonMod.available, true);
   assert.match(probe.cargoHorizonMod.firstLine, /cargo-horizon-mod/);
+  assert.deepEqual(probe.horizon.launcher.installedVersions, ['nightly-test-1', 'nightly-test-2']);
+  assert.equal(probe.horizon.launcher.selectedVersion, 'nightly-test-2');
+  assert.equal(probe.horizon.rust.available, true);
+  assert.equal(probe.horizon.rust.pinned, '1.99.1');
+  assert.match(probe.horizon.rust.version, /rustc 1\.99/);
   assert.equal(probe.paths.gameDir.hasOptionsTxt, true);
   assert.equal(probe.paths.contentModsDir.entryCount, 1);
   assert.match(probe.tools.find((tool) => tool.name === 'java').version, /openjdk 21/);
-  assert.ok(probeHorizonEnvToText(probe).includes('build: ready'));
+  const probeText = probeHorizonEnvToText(probe);
+  assert.ok(probeText.includes('build: ready'));
+  assert.ok(probeText.includes('installed versions: nightly-test-1, nightly-test-2'));
+  assert.ok(probeText.includes('portable Rust: pinned=1.99.1'));
 });

@@ -6,6 +6,12 @@ sectors and leaf issues are children of subsectors. Every issue that has no
 children must be sized for one agent session. The machine-readable source of
 truth is `docs/roadmap.json`.
 
+This repository contains only the toolkit, skills, docs and synthetic tests.
+Ported mods and their `.hmod` outputs, assets and port crates are always
+created in an external workspace and are never committed here. Pilot and
+conversion issues must name that workspace location as a caller-supplied
+option, not a repository path.
+
 ## What an issue must contain
 
 An issue is a self-contained brief. The session that implements it should not

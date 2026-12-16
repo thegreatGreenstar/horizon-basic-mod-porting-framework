@@ -121,17 +121,54 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   They are reference-only for project structure and agent rules. No code was
   copied.
 
-## On-device probe during scaffold
+## On-device probe and Horizon proof during scaffold
 
-A local `horizon-port env` probe on the scaffold host observed Linux x64 with
-Node 24.22.3. `horizon-launcher`, `cargo`, `rustc`, `java` and `unzip` were
-found in the system binary path. `horizon-ctl` was absent and
-`cargo horizon-mod --help` failed with "no such command: horizon-mod", so the
-build toolchain is not ready on that host. The default Horizon home under the
-user profile existed with `options.txt`, one entry in `horizon-mods/`,
-`horizon-native-mods/` absent, `horizon-mods.txt` present and
-`HORIZON_SDK_BASE` unset. Machine paths and user names are omitted here. Use
-`horizon-port env` on the target host instead of relying on this snapshot.
+A local `horizon-port env` probe and direct Horizon launcher checks on the
+scaffold host verified that Horizon is installed and prepared on device. The
+commands and observed results were:
+
+- `horizon-launcher --version` printed `horizon-launcher 0.2.109`.
+- `horizon-launcher versions --installed --json` reported installed versions
+  `nightly-2026-12-13-7ec3f5b`, `nightly-2026-10-30-1da354b` and
+  `native-7ec3f5b-2172a972c8d0`, with `nightly-2026-12-13-7ec3f5b` selected.
+  The text form showed all three marked `prepared`.
+- `horizon-launcher rust status --json` reported pinned `1.99.1`, host
+  `x86_64-unknown-linux-gnu`, version `rustc 1.99.1 (58cf8f9c3 2026-10-13)` and
+  the launcher-managed toolchain path inside `$HOME/.local/share/horizon-launcher/rust/`.
+  `horizon-launcher rust` printed `This computer can link the game.`
+- `horizon-launcher instance list --json` listed a selected default Horizon
+  instance at `$HOME/.local/share/horizon`.
+- `horizon-launcher mods list --json` listed a Horizon-installed mod `zoom`
+  version `3.0.3` at `horizon-mods/zoom.hmod` with an unsigned verdict plus a
+  resource pack outside the Horizon mod folder.
+- `node src/cli.mjs inspect` on that installed mod outside the repository
+  reported loader `horizon`, id `zoom`, version `3.0.3`, licence `MIT`, one
+  language asset, and classification `Works`. The installed mod was only read
+  in place. It was not copied into the framework repository.
+- An installed Horizon version directory contains `horizon-ctl`,
+  `horizon-client`, `horizon-server` and `horizon-prepare` binaries.
+  `horizon-launcher native-build` is available and describes compiling native
+  mods against the instance's exact Horizon source revision using the
+  launcher's own Rust.
+- `horizon-launcher`, `cargo`, `rustc`, `java` and `unzip` were found on the
+  system binary path. `horizon-ctl` was not on `PATH` itself.
+  `cargo horizon-mod --help` still failed with "no such command: horizon-mod",
+  so `cargo horizon-mod` is not installed on this host. The launcher's
+  `rust` toolchain and `native-build` path are the present on-device build
+  route.
+- The default Horizon home under the user profile contained `options.txt`,
+  `horizon-mods/` with the installed Horizon mod, and `horizon-mods.txt`.
+  `horizon-native-mods/` was absent and `HORIZON_SDK_BASE` was unset.
+
+`horizon-port env` now queries `versions --installed --json` and
+`rust status --json` when `horizon-launcher` is present and version probes are
+enabled. Machine paths and user names are omitted here. Use `horizon-port env`
+on the target host instead of relying on this snapshot.
+
+Ported mods are outputs and never live in this framework repository. The
+installed `zoom.hmod` was inspected outside the repo as proof that the local
+tool can read a real Horizon package. No installed or ported mod files were
+copied into git.
 
 ## Open research questions
 

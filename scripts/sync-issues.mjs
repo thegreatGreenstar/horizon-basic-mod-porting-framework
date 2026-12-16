@@ -234,7 +234,7 @@ export function main(argv = process.argv.slice(2)) {
       const childEntry = state.get(child.key);
       if (!childEntry) continue;
       const link = gh(['api', `repos/${slug}/issues/${entry.number}/sub_issues`, '-X', 'POST', '-F', `sub_issue_id=${childEntry.databaseId}`], { allowFail: true });
-      if (!link.ok && !/already|exists|validation/i.test(link.error)) {
+      if (!link.ok && !/already|exists|validation|duplicate|may only have one parent/i.test(link.error)) {
         process.stderr.write(`warning: sub-issue link #${entry.number} -> #${childEntry.number} failed: ${link.error}\n`);
       }
     }

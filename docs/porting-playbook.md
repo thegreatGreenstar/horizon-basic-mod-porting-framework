@@ -8,6 +8,11 @@ and `src/mcp.mjs`. Follow `docs/policy.md` for licence and clean-room rules and
 
 ## 1. Mental model
 
+This repository is the framework and tooling only. All port outputs, including
+the ported `.hmod`, Rust crate, extracted assets and evidence from real mods,
+must be written to a caller-supplied workspace outside this repository and are
+never committed here. `docs/policy.md` gives the rule.
+
 Horizon is a Rust rewrite of Minecraft Java 26.3. Java JARs do not run on
 Horizon [MAKE-A-MOD][HORIZON-MODPACKS]. A port has two parts:
 

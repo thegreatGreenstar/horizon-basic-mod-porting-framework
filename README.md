@@ -89,6 +89,10 @@ go to stderr.
 
 ## Policy summary
 
+This repository is the toolkit, skills, docs and synthetic tests only. Ported
+mods, `.hmod` outputs, extracted mod assets and port crates are written to an
+external workspace and are never committed to this repository.
+
 The toolkit is designed to support every mod in theory. Open-source mods get
 the strongest automation. Closed-source, all-rights-reserved and unlicensed
 mods stay in scope through black-box observation and clean-room

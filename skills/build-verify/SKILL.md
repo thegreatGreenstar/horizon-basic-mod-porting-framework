@@ -7,7 +7,9 @@ description: Probe the local Horizon toolchain, build and check a .hmod port, ru
 
 Read `docs/horizon.md`, `docs/policy.md` and `docs/testing.md`. This skill
 produces build facts and verification evidence. It never marks feature parity
-by itself.
+by itself. Build and run only in the external port workspace or an installed
+Horizon game folder. Never copy built mods, installed mods or evidence from
+real mods into the framework repository.
 
 ## Steps
 

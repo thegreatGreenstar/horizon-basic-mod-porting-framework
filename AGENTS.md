@@ -16,6 +16,10 @@ before making changes.
   Never describe planned behaviour as working. A parity claim needs a PASS
   evidence row for every plan row, produced by a command or observation that
   actually ran.
+- This repository is the toolkit, skills, docs and synthetic tests only.
+  Ported mods, `.hmod` outputs, extracted mod assets and port source trees are
+  outputs that live in a caller-supplied workspace outside this repository.
+  They must never be committed here. Read `docs/policy.md`.
 - Support every mod in theory. Open-source permissive and copyleft mods get
   the strongest automation. Closed-source, all-rights-reserved and unlicensed
   mods stay in scope through black-box observation and public documentation.
@@ -69,11 +73,15 @@ before making changes.
 Pass machine-specific paths with CLI options or environment variables. Never
 hardcode them in the repository. Use `node src/cli.mjs env` to probe a host.
 On the host used for the initial scaffold the probe observed Linux x64,
-Node 24.22.3, `horizon-launcher`, `cargo`, `rustc`, `java` and `unzip` present,
-`horizon-ctl` absent and the `cargo horizon-mod` subcommand unavailable. The
-default Horizon home contained `options.txt`, `horizon-mods/` and
-`horizon-mods.txt`. Treat these as one observed machine, not as assumptions for
-other hosts.
+Node 24.22.3, `horizon-launcher` 0.2.109 with prepared versions
+`nightly-2026-12-13-7ec3f5b` (selected), `nightly-2026-10-30-1da354b` and
+`native-7ec3f5b-2172a972c8d0`. The launcher's portable Rust status reported
+pinned `1.99.1`, `rustc 1.99.1`, able to link the game. `cargo`, `rustc`,
+`java` and `unzip` were present on PATH, `horizon-ctl` was only inside the
+installed version directory and the `cargo horizon-mod` subcommand was
+unavailable. The default Horizon home contained `options.txt`, `horizon-mods/`
+with a Horizon-installed mod outside this repo and `horizon-mods.txt`. Treat
+these as one observed machine, not as assumptions for other hosts.
 
 ## Checks
 

@@ -48,6 +48,17 @@ and requires ports to come from observed behaviour, data files and public docs
 - Record the licence decision, evidence source and `ported_from` fields in the
   port manifest and issue notes.
 
+## Ported mods stay outside this repository
+
+This repository is the framework: toolkit code, CLI, MCP server, skills, docs,
+synthetic fixtures and tests. Ported mods are outputs of using the toolkit.
+They live in a caller-supplied workspace outside this repository and are never
+committed here. That includes ported `.hmod` packages, Rust port crates,
+extracted assets and data, generated manifests for real mods, evidence logs
+from real mod runs and any real third-party mod JAR. The same applies to
+mods installed in a local Horizon game folder. The toolkit may read or inspect
+them in place, but it must not copy them into the framework repository.
+
 ## Generated content and game files
 
 No Minecraft game code, assets, data or real third-party mod JARs belong in

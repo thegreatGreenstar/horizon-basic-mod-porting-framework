@@ -60,7 +60,11 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
     assert.ok(fs.statSync(path.join(ROOT, rel)).size > 0, `empty ${rel}`);
   }
   assert.ok(read('docs/porting-playbook.md').includes('https://') || read('docs/research-notes.md').includes('https://'));
-  assert.match(read('docs/policy.md'), /support every\s+mod in theory/i);
+  const flat = (rel) => read(rel).replace(/\s+/g, ' ');
+  assert.match(flat('docs/policy.md'), /support every mod in theory/i);
+  assert.match(flat('docs/policy.md'), /Ported mods.*never committed here/i);
+  assert.match(flat('AGENTS.md'), /Ported mods.*never be committed here/i);
+  assert.match(flat('README.md'), /never committed to this repository/i);
   assert.match(read('docs/todo.md'), /What an issue must contain/);
   assert.match(read('AGENTS.md'), /docs\/policy\.md/);
   assert.match(read('AGENTS.md'), /no third-party runtime dependencies|Do not add third-party/i);

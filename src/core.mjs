@@ -1688,6 +1688,36 @@ function probeVersion(binary, args, env, timeout) {
   }
 }
 
+function probeJsonCommand(binary, args, env, timeout) {
+  try {
+    const res = spawnSync(binary, args, {
+      encoding: 'utf8',
+      timeout,
+      env,
+      maxBuffer: 1024 * 1024,
+    });
+    const stdout = (res.stdout ?? '').trim();
+    let json = null;
+    if (stdout) {
+      try {
+        json = JSON.parse(stdout);
+      } catch {
+        json = null;
+      }
+    }
+    const errText = (res.stderr ?? '').trim().split(/\r?\n/).find(Boolean) ?? null;
+    return {
+      status: res.status,
+      json,
+      error: res.status === 0 && json !== null
+        ? null
+        : (errText ?? (res.status === null ? 'probe timed out or failed' : `exit status ${res.status}`)),
+    };
+  } catch (err) {
+    return { status: null, json: null, error: err.message };
+  }
+}
+
 function directoryState(dir, exists) {
   let entries = null;
   if (exists) {
@@ -1754,6 +1784,43 @@ export function probeHorizonEnv(options = {}) {
     };
   }
 
+  const horizonLauncher = {
+    queried: false,
+    installedVersions: null,
+    selectedVersion: null,
+    error: null,
+  };
+  const horizonRust = {
+    queried: false,
+    available: false,
+    pinned: null,
+    host: null,
+    version: null,
+    installPath: null,
+    error: null,
+  };
+  if (byName['horizon-launcher']?.found && runVersions) {
+    horizonLauncher.queried = true;
+    const versionsProbe = probeJsonCommand(byName['horizon-launcher'].path, ['versions', '--installed', '--json'], env, timeout);
+    if (versionsProbe.status === 0 && Array.isArray(versionsProbe.json?.installed)) {
+      horizonLauncher.installedVersions = [...versionsProbe.json.installed].map(String).sort();
+      horizonLauncher.selectedVersion = versionsProbe.json.selected ? String(versionsProbe.json.selected) : null;
+    } else {
+      horizonLauncher.error = versionsProbe.error ?? 'unexpected versions JSON';
+    }
+    horizonRust.queried = true;
+    const rustProbe = probeJsonCommand(byName['horizon-launcher'].path, ['rust', 'status', '--json'], env, timeout);
+    if (rustProbe.status === 0 && rustProbe.json && typeof rustProbe.json === 'object') {
+      horizonRust.available = Boolean(rustProbe.json.installed || rustProbe.json.version);
+      horizonRust.pinned = rustProbe.json.pinned ? String(rustProbe.json.pinned) : null;
+      horizonRust.host = rustProbe.json.host ? String(rustProbe.json.host) : null;
+      horizonRust.version = rustProbe.json.version ? String(rustProbe.json.version) : null;
+      horizonRust.installPath = rustProbe.json.installed ? String(rustProbe.json.installed) : null;
+    } else {
+      horizonRust.error = rustProbe.error ?? 'unexpected rust status JSON';
+    }
+  }
+
   const horizonHomePath = env.HORIZON_HOME || path.join(home, '.local', 'share', 'horizon');
   const horizonHomeSource = env.HORIZON_HOME ? 'HORIZON_HOME' : 'default';
   const gameDirPath = options.gameDir || env.HORIZON_GAME_DIR || horizonHomePath;
@@ -1801,7 +1868,12 @@ export function probeHorizonEnv(options = {}) {
   if (!cargoHorizonMod.available) missingBuild.push('cargo-horizon-mod');
   const missingLaunch = [];
   if (!byName['horizon-launcher']?.found) missingLaunch.push('horizon-launcher');
-  if (!horizonHomeExists && !gameDirExists) missingLaunch.push('horizon game directory');
+  const hasInstalledVersion = horizonLauncher.queried
+    ? (horizonLauncher.installedVersions?.length ?? 0) > 0
+    : (horizonHomeExists || gameDirExists);
+  if (!hasInstalledVersion) {
+    missingLaunch.push(horizonLauncher.queried ? 'Horizon installed version' : 'Horizon game directory');
+  }
   const missingInspect = [];
   if (!byName.unzip?.found) missingInspect.push('unzip');
 
@@ -1821,6 +1893,10 @@ export function probeHorizonEnv(options = {}) {
     },
     tools,
     cargoHorizonMod,
+    horizon: {
+      launcher: horizonLauncher,
+      rust: horizonRust,
+    },
     paths,
     readiness,
     summary: {
@@ -1847,6 +1923,29 @@ export function probeHorizonEnvToText(probe) {
   }
   lines.push(
     `- cargo horizon-mod: ${probe.cargoHorizonMod.available ? 'available' : 'unavailable'} (${probe.cargoHorizonMod.detail ?? 'unknown'})`,
+    '',
+    'Horizon launcher:',
+  );
+  if (probe.horizon?.launcher?.queried) {
+    if (probe.horizon.launcher.installedVersions) {
+      lines.push(`- installed versions: ${probe.horizon.launcher.installedVersions.join(', ') || '(none)'}`);
+      lines.push(`- selected version: ${probe.horizon.launcher.selectedVersion ?? 'none'}`);
+    } else {
+      lines.push(`- installed versions: unavailable (${probe.horizon.launcher.error ?? 'query failed'})`);
+    }
+  } else {
+    lines.push('- installed versions: not queried (use without --no-versions when horizon-launcher is present)');
+  }
+  if (probe.horizon?.rust?.queried) {
+    if (probe.horizon.rust.available) {
+      lines.push(`- portable Rust: pinned=${probe.horizon.rust.pinned ?? 'unknown'}; version=${probe.horizon.rust.version ?? 'unknown'}; host=${probe.horizon.rust.host ?? 'unknown'}`);
+    } else {
+      lines.push(`- portable Rust: unavailable (${probe.horizon.rust.error ?? 'not installed'})`);
+    }
+  } else {
+    lines.push('- portable Rust: not queried');
+  }
+  lines.push(
     '',
     'Paths:',
     `- horizonHome [${probe.paths.horizonHome.source}]: ${probe.paths.horizonHome.path} (${probe.paths.horizonHome.exists ? 'exists' : 'missing'}, entries=${probe.paths.horizonHome.entryCount})`,

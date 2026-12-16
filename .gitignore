@@ -9,9 +9,12 @@ dist/
 tmp/
 coverage/
 
-# Game content and real third-party mod binaries must never enter git.
+# Game content, real third-party mod binaries and port outputs must never enter
+# git. Ported mods live in a caller-supplied workspace outside this repository.
 # Synthetic test fixtures are the only exception.
 *.jar
 !test/fixtures/**/*.jar
 *.hmod
 !test/fixtures/**/*.hmod
+ports/
+port-workspaces/

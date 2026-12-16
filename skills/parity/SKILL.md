@@ -8,7 +8,9 @@ description: Write evidence for every Horizon parity plan row, compare it fail-c
 Read `docs/policy.md`, `docs/horizon.md`, `docs/upstream.md`,
 `docs/porting-playbook.md` and `docs/testing.md`. Parity is a claim backed by
 evidence for every planned row. It is never inferred from a build or from a
-source-reading summary.
+source-reading summary. Keep plans, evidence files and logs from real mods in
+the external port workspace. Never commit ported mods or their artifacts to
+this framework repository.
 
 ## Steps
 
