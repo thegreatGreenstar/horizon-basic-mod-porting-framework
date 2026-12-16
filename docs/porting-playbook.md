@@ -254,6 +254,30 @@ Horizon target, original evidence and a verification method. Plan rows cover:
   reflection;
 - blockers such as coremod ASM hooks, JNI or JVM internals.
 
+Every row keeps the base fields `id`, `category`, `mappingStatus`,
+`requirement`, `horizonTarget`, `originalEvidence` and `verification`. Some
+rows add structured fields:
+
+- `dataMigration` on `data-migration` rows: `schema`, `action`, `category`,
+  `fileCount`, `namespaces`, `sourceRoot`, `horizonRoot` and `sources`. It
+  separates schema and path migration from extraction for each data category
+  [HORIZON-CONTENT].
+- `hookSemantics` on `hook-semantics` rows: `kinds`, `contracts`,
+  `cancellable`, `priority`, `receiveCancelled`, `out` and `sources`, linked to
+  the mapping by `sourceMappingId`. It records listener priority, cancellation
+  and output-field semantics instead of hiding them in prose [HORIZON-HOOKS].
+  The three flags use `yes`, `no`, `mixed` or `unknown`; `unknown` means the
+  hook family still needs checking against the pinned catalog before evidence
+  is written.
+- `mechanics` on `mechanics` rows: `name`, `group`, `value`, `unit` and
+  `source`. Pass values with `--mechanics <values.json>` (an array or an object
+  with a `mechanics` array) to record gameplay numbers as sourced claims that
+  tests can check, rather than guessed constants in Rust code [CRAFT-MECHANICS].
+
+New row groups are appended after the existing metadata, content and mapping
+rows, so existing row ids and their order do not change. Rows are sorted by
+fixed keys and repeated plans are byte-identical.
+
 Use the plan as the checklist for the whole port. Do not drop rows because a
 feature is inconvenient. If a feature is blocked, record that honestly.
 

@@ -38,8 +38,10 @@ Commands:
       Extract resource content and write extraction-report.txt.
       --inventory also writes inventory-report.txt with source and class paths,
       sizes and SHA-256 digests, without copying file bodies.
-  parity plan <path> [--out <plan.json>] [--json]
-      Build a parity plan from inspection and API mapping.
+  parity plan <path> [--out <plan.json>] [--mechanics <values.json>] [--json]
+      Build a parity plan from inspection and API mapping. Mechanics JSON is
+      an array (or an object with a mechanics array) of
+      { name, group, value, unit, source } objects.
   parity compare <plan.json> <evidence.txt> [--json]
       Compare a parity plan with a text or JSON evidence file.
   search <query> [--root <dir>] [--index <index.json>] [--limit <n>] [--launcher] [--launcher-timeout <ms>]
@@ -213,12 +215,26 @@ async function run(argv) {
   if (command === 'parity') {
     const action = rest[0];
     if (action === 'plan') {
-      const { positional, values, flags } = parseOptions(rest.slice(1), { value: ['out'], boolean: ['json'] });
+      const { positional, values, flags } = parseOptions(rest.slice(1), { value: ['out', 'mechanics'], boolean: ['json'] });
       const input = requireInput(positional, 'parity plan');
       if (positional.length > 1) throw new UsageError('parity plan: expected one input path');
+      let mechanics;
+      if (values.mechanics) {
+        const mechanicsText = readRequiredFile(values.mechanics, 'mechanics');
+        let parsed;
+        try {
+          parsed = JSON.parse(mechanicsText);
+        } catch (err) {
+          throw new Error(`Invalid mechanics JSON: ${err.message}`);
+        }
+        if (!Array.isArray(parsed) && !Array.isArray(parsed?.mechanics)) {
+          throw new Error('Mechanics JSON must be an array or an object with a mechanics array');
+        }
+        mechanics = Array.isArray(parsed) ? parsed : parsed.mechanics;
+      }
       const inspection = inspectMod(input);
       const mapping = mapJavaToHorizon(inspection);
-      const plan = createParityPlan(inspection, mapping);
+      const plan = createParityPlan(inspection, mapping, { mechanics });
       if (values.out) {
         const outPath = path.resolve(values.out);
         fs.mkdirSync(path.dirname(outPath), { recursive: true });

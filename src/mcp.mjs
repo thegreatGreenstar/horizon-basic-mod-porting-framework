@@ -98,6 +98,7 @@ const TOOLS = [
       properties: {
         action: { type: 'string', enum: ['plan', 'compare'], description: 'Operation to perform.' },
         input: { type: 'string', description: 'Mod path for action "plan".' },
+        mechanics: { type: 'array', items: { type: 'object' }, description: 'Mechanics values { name, group, value, unit, source } to record as plan rows for action "plan".' },
         plan: { type: 'object', description: 'Parity plan object for action "compare".' },
         planPath: { type: 'string', description: 'Path to a parity plan JSON file for action "compare".' },
         evidence: { type: 'string', description: 'Evidence text (PASS/FAIL/BLOCKED/PENDING lines or JSON) for action "compare".' },
@@ -183,7 +184,9 @@ async function callTool(name, args = {}) {
         const input = requireString(args, 'input');
         const inspection = inspectMod(input);
         const mapping = mapJavaToHorizon(inspection);
-        return asText(planToJson(createParityPlan(inspection, mapping)));
+        return asText(planToJson(createParityPlan(inspection, mapping, {
+          mechanics: Array.isArray(args.mechanics) ? args.mechanics : undefined,
+        })));
       }
       if (args.action === 'compare') {
         let plan = args.plan;

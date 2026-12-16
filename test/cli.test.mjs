@@ -69,6 +69,22 @@ test('CLI extract and parity commands work end to end', (t) => {
   const planObject = JSON.parse(fs.readFileSync(planPath, 'utf8'));
   assert.equal(planObject.kind, 'horizon-port-parity-plan');
 
+  const mechanicsPath = path.join(dir, 'mechanics.json');
+  fs.writeFileSync(mechanicsPath, JSON.stringify([
+    { name: 'hud_margin', group: 'render', value: 8, unit: 'px', source: 'fixture client source' },
+  ]));
+  const mechanicsPlanPath = path.join(dir, 'plan-mechanics.json');
+  const mechanicsPlan = runCli(['parity', 'plan', FIXTURE, '--mechanics', mechanicsPath, '--out', mechanicsPlanPath]);
+  assert.equal(mechanicsPlan.status, 0, mechanicsPlan.stderr);
+  const mechanicsObject = JSON.parse(fs.readFileSync(mechanicsPlanPath, 'utf8'));
+  assert.ok(mechanicsObject.rows.some((row) => row.category === 'mechanics' && row.mechanics.name === 'hud_margin'));
+
+  const badMechanicsPath = path.join(dir, 'bad-mechanics.json');
+  fs.writeFileSync(badMechanicsPath, JSON.stringify({ values: [] }));
+  const badMechanics = runCli(['parity', 'plan', FIXTURE, '--mechanics', badMechanicsPath]);
+  assert.equal(badMechanics.status, 1);
+  assert.match(badMechanics.stderr, /Mechanics JSON/);
+
   const evidencePath = path.join(dir, 'evidence.txt');
   fs.writeFileSync(evidencePath, planObject.rows.map((row) => `PASS ${row.id} | cli test evidence`).join('\n'));
   const compare = runCli(['parity', 'compare', planPath, evidencePath]);

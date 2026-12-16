@@ -1212,6 +1212,96 @@ const MAPPING_SOURCES = {
   'content-data': ['HORIZON-CONTENT', 'HORIZON-NEOFORGE-DATA'],
 };
 
+// Canonical orders keep hook semantics arrays deterministic no matter how a
+// caller wrote them.
+const HOOK_KIND_ORDER = ['collection', 'cancellable', 'listener', 'replacement'];
+const HOOK_CONTRACT_ORDER = ['cancel', 'collect', 'listen', 'replace'];
+
+const DEFAULT_DATA_MIGRATION = {
+  schema: 'horizon-api-0.2',
+  action: 'validate-or-migrate',
+  sourceRoot: 'data/<namespace>/<category>/',
+  horizonRoot: 'data/<namespace>/horizon/<category>/',
+  sources: ['HORIZON-CONTENT', 'HORIZON-NEOFORGE-DATA'],
+};
+
+function orderedUnique(values, order) {
+  const set = new Set(values ?? []);
+  const known = order.filter((value) => set.has(value));
+  const rest = [...set].filter((value) => !order.includes(value)).sort(comparePaths);
+  return [...known, ...rest];
+}
+
+// Hook semantics flags are yes, no, mixed or unknown. Unknown is kept
+// explicit so a plan never turns an unchecked hook family into a false claim.
+function semanticsFlag(value) {
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return ['yes', 'no', 'mixed', 'unknown'].includes(value) ? value : 'unknown';
+}
+
+function normalizeHookSemantics(semantics = {}) {
+  return {
+    kinds: orderedUnique(semantics.kinds, HOOK_KIND_ORDER),
+    contracts: orderedUnique(semantics.contracts, HOOK_CONTRACT_ORDER),
+    cancellable: semanticsFlag(semantics.cancellable),
+    priority: semanticsFlag(semantics.priority),
+    receiveCancelled: semanticsFlag(semantics.receiveCancelled),
+    out: [...new Set(semantics.out ?? [])].sort(comparePaths),
+    sources: [...new Set(semantics.sources ?? [])].sort(comparePaths),
+  };
+}
+
+function normalizeDataMigration(meta = {}) {
+  return {
+    schema: textField(meta.schema) ?? DEFAULT_DATA_MIGRATION.schema,
+    action: textField(meta.action) ?? DEFAULT_DATA_MIGRATION.action,
+    sourceRoot: textField(meta.sourceRoot) ?? DEFAULT_DATA_MIGRATION.sourceRoot,
+    horizonRoot: textField(meta.horizonRoot) ?? DEFAULT_DATA_MIGRATION.horizonRoot,
+    sources: [...new Set(meta.sources ?? DEFAULT_DATA_MIGRATION.sources)].sort(comparePaths),
+  };
+}
+
+function mechanicsValue(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  return null;
+}
+
+function normalizeMechanics(mechanics) {
+  if (mechanics == null) return [];
+  if (!Array.isArray(mechanics)) throw new TypeError('mechanics must be an array of { name, group, value, unit, source } objects');
+  const seen = new Set();
+  const rows = [];
+  mechanics.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new TypeError(`mechanics[${index}] must be an object`);
+    }
+    const name = textField(entry.name);
+    const group = textField(entry.group);
+    const unit = textField(entry.unit);
+    const source = textField(entry.source);
+    const value = mechanicsValue(entry.value);
+    const missing = [
+      name ? null : 'name',
+      group ? null : 'group',
+      value === null ? 'value' : null,
+      unit ? null : 'unit',
+      source ? null : 'source',
+    ].filter(Boolean);
+    if (missing.length) throw new TypeError(`mechanics[${index}] is missing ${missing.join(', ')}`);
+    const key = JSON.stringify([group, name, value, unit, source]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push({ group, name, value, unit, source });
+  });
+  return rows.sort((a, b) => comparePaths(a.group, b.group)
+    || comparePaths(a.name, b.name)
+    || comparePaths(a.source, b.source)
+    || comparePaths(String(a.value), String(b.value))
+    || comparePaths(a.unit, b.unit));
+}
+
 // Java injector names overlap some native mixin kind names, but the pinned
 // native-route pages describe no one-to-one mapping. These are candidates for
 // guidance only and are labelled that way in mapping evidence.
@@ -1316,6 +1406,14 @@ const API_MAP = [
     requirement: 'Recreate the mod entrypoint as a Horizon Hooks implementation and move registration into Hooks::register.',
     verification: 'Build the .hmod, run cargo horizon-mod check --json, and show the entrypoint hook executing in a server or client log.',
     notes: 'Entrypoint interfaces are JVM specific. Map lifecycle work to Horizon load phases: Packages, Registration, Setup, Config, World.',
+    hookSemantics: {
+      kinds: ['listener'],
+      contracts: ['listen'],
+      cancellable: 'no',
+      priority: 'unknown',
+      receiveCancelled: 'no',
+      sources: ['HORIZON-HOOKS', 'HORIZON-PHASES'],
+    },
     detect: (ins) => {
       const events = eventList(ins, 'entrypoint');
       const imports = importMatches(ins, /\b(ModInitializer|ClientModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer|ModLoadingContext)\b/);
@@ -1349,6 +1447,14 @@ const API_MAP = [
     requirement: 'Map each Fabric event callback to the matching Horizon Hook listener with equivalent cancellation and ordering.',
     verification: 'Run a scenario that triggers the original event and show the mapped Hook firing with the same observable effect.',
     notes: 'Horizon hooks are typed listener, cancellable, replacement and collection kinds. See docs/modding/src/concepts/hooks-and-the-host.md.',
+    hookSemantics: {
+      kinds: ['cancellable', 'listener'],
+      contracts: ['cancel', 'listen'],
+      cancellable: 'mixed',
+      priority: 'yes',
+      receiveCancelled: 'yes',
+      sources: ['HORIZON-HOOKS', 'HORIZON-HOOKS-DIR'],
+    },
     detect: (ins) => {
       const events = eventList(ins, 'fabric-event');
       if (!events.length) return null;
@@ -1364,6 +1470,14 @@ const API_MAP = [
     requirement: 'Map Forge or NeoForge event handlers to Horizon Hook listeners by event name and semantics.',
     verification: 'Show each mapped Hook firing in a scenario test with equivalent observable behaviour.',
     notes: 'The Java event bus does not exist on Horizon. Forge/NeoForge event names map to Hooks by name, not by shared runtime.',
+    hookSemantics: {
+      kinds: ['cancellable', 'listener'],
+      contracts: ['cancel', 'listen'],
+      cancellable: 'mixed',
+      priority: 'yes',
+      receiveCancelled: 'yes',
+      sources: ['HORIZON-HOOKS', 'HORIZON-HOOKS-DIR', 'HORIZON-NEOFORGE'],
+    },
     detect: (ins) => {
       const events = eventList(ins, 'neoforge-event');
       const imports = importMatches(ins, /\b(net\.minecraftforge\.event|net\.minecraftforge\.eventbus|net\.neoforged\.bus|net\.neoforged\.neoforge\.event)\b/);
@@ -1413,6 +1527,14 @@ const API_MAP = [
     requirement: 'Recreate configuration values, defaults and reload behaviour with Horizon config hooks.',
     verification: 'Change a setting, reload, and show the new value takes effect in a scenario test.',
     notes: 'Settings are stored under horizon-mods/.horizon-mod-data/<id>/ by Horizon.',
+    hookSemantics: {
+      kinds: ['listener'],
+      contracts: ['listen'],
+      cancellable: 'unknown',
+      priority: 'yes',
+      receiveCancelled: 'unknown',
+      sources: ['HORIZON-HOOKS'],
+    },
     detect: (ins) => {
       const events = eventList(ins, 'config');
       if (!events.length) return null;
@@ -1428,6 +1550,14 @@ const API_MAP = [
     requirement: 'Recreate key bindings and input handling through Horizon client hooks.',
     verification: 'Show the key action triggering the mapped behaviour in a client test or recorded scenario.',
     notes: 'Java key mapping APIs are not available. Confirm client-side hook support in the pinned Horizon build.',
+    hookSemantics: {
+      kinds: ['listener'],
+      contracts: ['listen'],
+      cancellable: 'unknown',
+      priority: 'yes',
+      receiveCancelled: 'unknown',
+      sources: ['HORIZON-HOOKS'],
+    },
     detect: (ins) => {
       const events = eventList(ins, 'keybind');
       if (!events.length) return null;
@@ -1443,6 +1573,14 @@ const API_MAP = [
     requirement: 'Rewrite rendering and HUD work against Horizon client render hooks and pipelines.',
     verification: 'Record a client screenshot or render log from the same scene showing the expected visual result.',
     notes: 'Horizon rendering is Rust only. Rendering hooks change between Horizon builds, so check the pinned commit.',
+    hookSemantics: {
+      kinds: ['listener'],
+      contracts: ['listen'],
+      cancellable: 'unknown',
+      priority: 'yes',
+      receiveCancelled: 'unknown',
+      sources: ['HORIZON-HOOKS', 'HORIZON-HOOKS-DIR'],
+    },
     detect: (ins) => {
       const events = eventList(ins, 'render');
       if (!events.length) return null;
@@ -1458,6 +1596,14 @@ const API_MAP = [
     requirement: 'Replace each mixin injection with an equivalent Hooks listener, or a pinned native mixin when no hook fits, preserving the original target behaviour.',
     verification: 'Show the target scenario behaving identically and record the exact Horizon commit for any native mixin.',
     notes: 'There is no Java Mixin runtime. Native mods are unsandboxed and run with the player\'s rights, so [[native.mixin]] is a last resort. Java injectors have no documented one-to-one native kind mapping.',
+    hookSemantics: {
+      kinds: ['listener', 'replacement'],
+      contracts: ['listen', 'replace'],
+      cancellable: 'unknown',
+      priority: 'yes',
+      receiveCancelled: 'unknown',
+      sources: ['HORIZON-HOOKS', 'HORIZON-HOOKS-DIR', 'HORIZON-NATIVE-MIXINS'],
+    },
     detect: (ins) => {
       const annotations = ins.source?.annotations?.mixin ?? [];
       const injectors = ins.source?.annotations?.injectors ?? [];
@@ -1607,6 +1753,13 @@ const API_MAP = [
     requirement: 'Extract data files and validate or migrate them to Horizon 26.3 layouts and schemas.',
     verification: 'Compare extracted data inventory and digests, validate the converted files with the pinned Horizon build, and run a content scenario.',
     notes: 'Extraction is deterministic. Schema and path migration to Horizon API 0.2 is checked by the parity plan and build verification.',
+    dataMigration: {
+      schema: 'horizon-api-0.2',
+      action: 'validate-or-migrate',
+      sourceRoot: 'data/<namespace>/<category>/',
+      horizonRoot: 'data/<namespace>/horizon/<category>/',
+      sources: ['HORIZON-CONTENT', 'HORIZON-NEOFORGE-DATA'],
+    },
     detect: (ins) => {
       const data = ins.content?.data;
       if (!data || !data.total) return null;
@@ -1632,6 +1785,8 @@ function publicMappingDescriptor(entry) {
     requirement: entry.requirement,
     verification: entry.verification,
     notes: entry.notes,
+    ...(entry.hookSemantics ? { hookSemantics: normalizeHookSemantics(entry.hookSemantics) } : {}),
+    ...(entry.dataMigration ? { dataMigration: normalizeDataMigration(entry.dataMigration) } : {}),
   };
 }
 
@@ -2034,7 +2189,7 @@ export function extractMod(input, outDir, { force = false, inventory = false, li
   }
 }
 
-export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspection)) {
+export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspection), options = {}) {
   const metadata = inspection.metadata ?? {};
   const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
   const classification = classifyInspection(inspection, mapping);
@@ -2098,6 +2253,77 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
       originalEvidence: m.evidence ?? [],
       verification: m.verification,
       mappingId: m.id,
+    });
+  }
+
+  // Schema migration rows keep extraction and schema/path conversion as
+  // separate obligations. They are appended after the existing rows so ids of
+  // earlier rows never change.
+  const dataMigrationMeta = normalizeDataMigration(
+    (mapping.mappings ?? []).find((entry) => entry.id === 'content-data')?.dataMigration,
+  );
+  const dataNamespaces = [...(content.data?.namespaces ?? [])];
+  for (const [category, count] of sortedObjectEntries(content.data?.byCategory ?? {})) {
+    const sourceRoot = dataMigrationMeta.sourceRoot.replace('<category>', category);
+    const horizonRoot = dataMigrationMeta.horizonRoot.replace('<category>', category);
+    addRow({
+      category: 'data-migration',
+      mappingStatus: 'supported',
+      requirement: `Migrate ${count} ${category} data file(s) to ${dataMigrationMeta.schema} (${horizonRoot}) or validate the 26.3 file where Horizon keeps the original layout.`,
+      horizonTarget: `${horizonRoot}... or a validated 26.3 file under ${sourceRoot}`,
+      originalEvidence: [
+        `content.data.byCategory.${category}=${count}`,
+        `content.data.namespaces=${dataNamespaces.join(',') || 'unknown'}`,
+      ],
+      verification: `Diff extracted and migrated ${category} files by SHA-256, run the pinned Horizon build validation, and execute a ${category} content scenario.`,
+      dataMigration: {
+        schema: dataMigrationMeta.schema,
+        action: dataMigrationMeta.action,
+        category,
+        fileCount: count,
+        namespaces: dataNamespaces,
+        sourceRoot,
+        horizonRoot,
+        sources: dataMigrationMeta.sources,
+      },
+    });
+  }
+
+  // Hook semantics rows record contract, cancellation, priority and output
+  // fields separately from the mapping requirement they belong to.
+  const hookMappings = (mapping.mappings ?? [])
+    .filter((entry) => entry.hookSemantics)
+    .sort((a, b) => comparePaths(a.id, b.id));
+  for (const entry of hookMappings) {
+    const semantics = normalizeHookSemantics(entry.hookSemantics);
+    addRow({
+      category: 'hook-semantics',
+      mappingStatus: entry.status,
+      requirement: `Match ${entry.id} to Horizon hook semantics: kind(s) ${semantics.kinds.join(', ') || 'unknown'}, contract(s) ${semantics.contracts.join(', ') || 'unknown'}, cancellable=${String(semantics.cancellable)}, priority=${semantics.priority ? 'yes' : 'no'}, receive_cancelled=${semantics.receiveCancelled ? 'yes' : 'no'}${semantics.out.length ? `, out=${semantics.out.join(',')}` : ''}.`,
+      horizonTarget: entry.horizon,
+      originalEvidence: [...(entry.evidence ?? [])],
+      verification: `Record the exact Horizon hook names from the pinned catalog and show ${semantics.contracts.join('/') || 'hook'} behaviour, ordering and cancellation in a scenario test.`,
+      sourceMappingId: entry.id,
+      hookSemantics: semantics,
+    });
+  }
+
+  // Mechanics values are sourced claims, never guessed constants in Rust code.
+  for (const mechanics of normalizeMechanics(options?.mechanics)) {
+    addRow({
+      category: 'mechanics',
+      mappingStatus: 'supported',
+      requirement: `Record and check mechanics value ${mechanics.group}/${mechanics.name} = ${mechanics.value} ${mechanics.unit} from ${mechanics.source}.`,
+      horizonTarget: 'Port mechanics sheet entry asserted by a scenario test.',
+      originalEvidence: [mechanics.source],
+      verification: `Observe ${mechanics.group}/${mechanics.name} in the original and the port under the same scenario and compare both with ${mechanics.value} ${mechanics.unit}.`,
+      mechanics: {
+        name: mechanics.name,
+        group: mechanics.group,
+        value: mechanics.value,
+        unit: mechanics.unit,
+        source: mechanics.source,
+      },
     });
   }
 
@@ -2297,11 +2523,11 @@ export function compareParityToText(result) {
   return `${lines.join('\n')}\n`;
 }
 
-export function buildReport(input) {
+export function buildReport(input, options = {}) {
   const inspection = inspectMod(input);
   const mapping = mapJavaToHorizon(inspection);
   const classification = classifyInspection(inspection, mapping);
-  const plan = createParityPlan(inspection, mapping);
+  const plan = createParityPlan(inspection, mapping, options);
   return { inspection, mapping, classification, plan };
 }
 
@@ -2366,8 +2592,8 @@ export function renderReport(parts) {
   return lines.join('\n');
 }
 
-export function reportMod(input) {
-  return renderReport(buildReport(input));
+export function reportMod(input, options = {}) {
+  return renderReport(buildReport(input, options));
 }
 
 function hashManifestFile(file) {

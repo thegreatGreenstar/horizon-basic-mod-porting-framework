@@ -166,11 +166,16 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const planResponse = await server.request('tools/call', {
     name: 'parity',
-    arguments: { action: 'plan', input: FIXTURE },
+    arguments: {
+      action: 'plan',
+      input: FIXTURE,
+      mechanics: [{ name: 'hud_margin', group: 'render', value: 8, unit: 'px', source: 'fixture client source' }],
+    },
   });
   const plan = JSON.parse(parseToolText(planResponse));
   assert.equal(plan.kind, 'horizon-port-parity-plan');
   assert.ok(plan.rows.length > 0);
+  assert.ok(plan.rows.some((row) => row.category === 'mechanics' && row.mechanics.name === 'hud_margin'));
 
   const evidence = plan.rows.map((row) => `PASS ${row.id} | scripted mcp evidence`).join('\n');
   const compareResponse = await server.request('tools/call', {
