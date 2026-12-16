@@ -96,8 +96,31 @@ horizon-port extract <mod-dir-or-jar> --out <work-dir>/extracted
 Extraction copies `assets/`, `data/`, the recognized manifest, mixin configs,
 `pack.mcmeta` and access wideners into `<work-dir>/extracted/resources/`. It
 writes `extraction-report.txt` with sorted relative paths and SHA-256 digests.
-The report is reproducible and contains no output directory path. Use `--force`
-only when replacing a known extraction directory.
+The report is reproducible and contains no output directory path.
+
+Add `--inventory` (MCP `inventory: true`) for clean-room planning. It also
+writes `inventory-report.txt`, which lists every Java, Kotlin and class file as
+a relative path with its size and SHA-256 digest. It never copies a file body
+into the report or the extraction output. Use it to record what a source or
+bytecode set covers without carrying third-party code into a port.
+
+The output directory is caller supplied. Extraction refuses a filesystem root,
+an output that contains the input and an output inside the input. An existing
+output is kept unless `--force` is given, and `--force` replaces it only after
+the new extraction succeeds. Files are staged beside the output first, so a
+failed run leaves no partial directory. Use `--force` only when replacing a
+known extraction directory.
+
+Resource paths must work on every common filesystem. Absolute paths, `..`
+segments, backslashes, Windows reserved names, trailing dots or spaces, control
+characters and characters such as `:` or `?` are rejected, and paths that
+collide case-insensitively are refused. Extraction uses `path.join` and
+`os.tmpdir()`, so it follows the host separator and temporary directory rules.
+On Unix-like systems, including Linux and the BSDs, the environment probe reads
+`XDG_DATA_HOME` for the Horizon home when it holds an absolute path, as the XDG
+base directory spec requires [XDG-BASEDIR]. On Windows it uses `LOCALAPPDATA`,
+the local non-roaming application data folder [MS-KNOWN-FOLDERS], and on macOS
+it uses `~/Library/Application Support` [APPLE-FILE-SYSTEM].
 
 Extraction is inventory and carry-over, not conversion. Data paths and schemas
 must be migrated to Horizon API 0.2 layouts such as `data/<id>/horizon/` and
@@ -108,8 +131,10 @@ segment or a symlink is rejected, and `unzip` must be on `PATH`. The toolkit
 also caps archives at 20000 entries, 256 MiB per entry and 1 GiB in total.
 Nested jars are validated with the same path, entry-count and size limits, and
 their contents are treated as data only. These caps are local defaults chosen
-to stop zip bombs and entry floods, not Horizon limits; callers can override
-them in code through `materialize(input, limits)`.
+to stop zip bombs and entry floods, not Horizon limits. The same caps apply to
+extraction from directory sources and to the inventory. Callers can override
+them in code through `materialize(input, limits)` or
+`extractMod(input, out, { limits })`.
 
 ## 5. Build the parity plan
 

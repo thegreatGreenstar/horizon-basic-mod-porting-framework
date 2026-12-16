@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   materialize,
@@ -19,6 +20,8 @@ import {
   compareParityToText,
   parseEvidenceText,
   extractMod,
+  buildSourceInventory,
+  portablePathProblem,
   buildReport,
   renderReport,
   reportMod,
@@ -27,6 +30,7 @@ import {
   listApiMappings,
   probeHorizonEnv,
   probeHorizonEnvToText,
+  resolveDataHome,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -678,6 +682,174 @@ test('extractMod writes deterministic resources, digests and report', (t) => {
   const jarExtract = extractMod(JAR, jarOut);
   assert.ok(jarExtract.files.includes('assets/samplecraft/lang/en_us.json'));
   assert.ok(jarExtract.files.includes('fabric.mod.json'));
+});
+
+test('extractMod reads a source-tree resource root, preserves binary bytes and stays deterministic', (t) => {
+  const dir = tempDir(t);
+  const mod = path.join(dir, 'mod');
+  writeFile(mod, 'src/main/resources/fabric.mod.json', makeFabricManifest('binarymod'));
+  writeFile(mod, 'src/main/resources/assets/binarymod/lang/en_us.json', '{"a":"b"}\n');
+  writeFile(mod, 'src/main/resources/data/binarymod/recipe/shaped.json', '{"type":"minecraft:crafting_shaped"}\n');
+  const binary = Buffer.from([0x00, 0xff, 0x10, 0x7f, 0x80, 0x0a, 0x0d, 0x1b]);
+  const binRel = 'assets/binarymod/textures/block/raw.bin';
+  const binPath = path.join(mod, 'src/main/resources', binRel);
+  fs.mkdirSync(path.dirname(binPath), { recursive: true });
+  fs.writeFileSync(binPath, binary);
+
+  const outA = path.join(dir, 'out-a');
+  const outB = path.join(dir, 'out-b');
+  const first = extractMod(mod, outA);
+  const second = extractMod(mod, outB);
+  assert.equal(first.report, second.report);
+  assert.deepEqual(first.files, second.files);
+  assert.deepEqual(fs.readFileSync(path.join(outA, 'resources', binRel)), binary);
+  assert.equal(first.digests[binRel], crypto.createHash('sha256').update(binary).digest('hex'));
+  assert.ok(first.files.includes('fabric.mod.json'));
+  assert.ok(first.files.includes('assets/binarymod/lang/en_us.json'));
+  assert.ok(first.files.includes('data/binarymod/recipe/shaped.json'));
+  for (const leak of [outA, outB, dir]) assert.ok(!first.report.includes(leak), `report leaked ${leak}`);
+});
+
+test('extractMod refuses overlapping paths and replaces existing output only with force', (t) => {
+  const dir = tempDir(t);
+  const out = path.join(dir, 'out');
+  const first = extractMod(FIXTURE, out);
+  const sentinel = path.join(out, 'sentinel.txt');
+  fs.writeFileSync(sentinel, 'keep');
+  assert.throws(() => extractMod(FIXTURE, out), /already exists/);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
+  const forced = extractMod(FIXTURE, out, { force: true });
+  assert.equal(forced.report, first.report);
+  assert.equal(fs.existsSync(sentinel), false);
+
+  assert.throws(() => extractMod(FIXTURE, path.join(FIXTURE, 'generated')), /inside the input/);
+  assert.equal(fs.existsSync(path.join(FIXTURE, 'generated')), false);
+
+  const outer = path.join(dir, 'outer');
+  const inner = path.join(outer, 'mods', 'inner');
+  writeFile(inner, 'fabric.mod.json', makeFabricManifest('innermod'));
+  fs.writeFileSync(path.join(outer, 'sentinel.txt'), 'keep');
+  assert.throws(() => extractMod(inner, outer), /contains the input/);
+  assert.equal(fs.readFileSync(path.join(outer, 'sentinel.txt'), 'utf8'), 'keep');
+
+  assert.throws(() => extractMod(FIXTURE, path.parse(dir).root), /filesystem root/);
+});
+
+test('extractMod rejects non-portable paths and case collisions without leaving output', (t) => {
+  const dir = tempDir(t);
+  const bad = path.join(dir, 'bad');
+  writeFile(bad, 'src/main/resources/fabric.mod.json', makeFabricManifest('badmod'));
+  if (process.platform !== 'win32') {
+    writeFile(bad, 'src/main/resources/assets/badmod/bad:name.txt', 'x');
+    assert.throws(() => extractMod(bad, path.join(dir, 'bad-out')), /not portable/);
+    assert.equal(fs.existsSync(path.join(dir, 'bad-out')), false);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['bad']);
+  }
+
+  const collide = path.join(dir, 'collide');
+  writeFile(collide, 'src/main/resources/fabric.mod.json', makeFabricManifest('collidemod'));
+  writeFile(collide, 'src/main/resources/assets/collidemod/Foo.txt', 'upper');
+  writeFile(collide, 'src/main/resources/assets/collidemod/foo.txt', 'lower');
+  const names = fs.readdirSync(path.join(collide, 'src/main/resources/assets/collidemod'));
+  if (names.length === 2) {
+    assert.throws(() => extractMod(collide, path.join(dir, 'collide-out')), /collide on case-insensitive/);
+    assert.equal(fs.existsSync(path.join(dir, 'collide-out')), false);
+  }
+});
+
+test('extractMod enforces extraction limits for directory sources and cleans staging', (t) => {
+  const dir = tempDir(t);
+  const mod = path.join(dir, 'mod');
+  writeFile(mod, 'fabric.mod.json', makeFabricManifest('limitedmod'));
+  writeFile(mod, 'assets/limitedmod/a.bin', Buffer.alloc(64));
+  writeFile(mod, 'assets/limitedmod/b.bin', Buffer.alloc(64));
+  const cases = [
+    [{ maxEntries: 1 }, /more than 1 files/],
+    [{ maxEntryBytes: 32 }, /per-file limit/],
+    [{ maxTotalBytes: 100 }, /total limit/],
+  ];
+  for (const [index, [limits, pattern]] of cases.entries()) {
+    const out = path.join(dir, `out-${index}`);
+    assert.throws(() => extractMod(mod, out, { limits }), pattern);
+    assert.equal(fs.existsSync(out), false);
+  }
+  assert.throws(() => buildSourceInventory(FIXTURE, { limits: { maxEntries: 2 } }), /more than 2 files/);
+  assert.deepEqual(fs.readdirSync(dir), ['mod']);
+});
+
+test('extractMod refuses mixin config paths outside the resource root', (t) => {
+  const dir = tempDir(t);
+  const mod = path.join(dir, 'mod');
+  const manifest = JSON.parse(makeFabricManifest('escapemod'));
+  manifest.mixins = ['../outside.mixins.json'];
+  writeFile(mod, 'src/main/resources/fabric.mod.json', JSON.stringify(manifest, null, 2));
+  writeFile(mod, 'src/main/outside.mixins.json', JSON.stringify({ required: true, package: 'x', mixins: [] }));
+  assert.throws(() => extractMod(mod, path.join(dir, 'out')), /Mixin config path .* is not safe/);
+  assert.equal(fs.existsSync(path.join(dir, 'out')), false);
+});
+
+test('extractMod writes an opt-in source/class inventory without copying code', (t) => {
+  const dir = tempDir(t);
+  const plainOut = path.join(dir, 'plain');
+  const plain = extractMod(FIXTURE, plainOut);
+  assert.equal(plain.inventory, undefined);
+  assert.equal(fs.existsSync(path.join(plainOut, 'inventory-report.txt')), false);
+
+  const out = path.join(dir, 'inventory');
+  const result = extractMod(FIXTURE, out, { inventory: true });
+  const inv = result.inventory;
+  assert.ok(inv);
+  assert.equal(inv.total, 6);
+  assert.deepEqual(inv.counts, { java: 6, kotlin: 0, class: 0 });
+  const sourcePath = 'src/main/java/dev/example/samplecraft/SampleCraft.java';
+  const entry = inv.files.find((file) => file.path === sourcePath);
+  const sourceBytes = fs.readFileSync(path.join(FIXTURE, sourcePath));
+  assert.ok(entry);
+  assert.equal(entry.bytes, sourceBytes.length);
+  assert.equal(entry.sha256, crypto.createHash('sha256').update(sourceBytes).digest('hex'));
+  assert.deepEqual(inv.files.map((file) => file.path), [...inv.files.map((file) => file.path)].sort());
+  const report = fs.readFileSync(path.join(out, 'inventory-report.txt'), 'utf8');
+  assert.equal(report, inv.report);
+  assert.match(report, /^sha256 [0-9a-f]{64}  \d+  src\/main\/java\/dev\/example\/samplecraft\/SampleCraft\.java$/m);
+  assert.ok(!report.includes('package dev.example'));
+  assert.ok(!report.includes('public class'));
+  assert.ok(!report.includes(dir));
+  assert.ok(!report.includes(os.tmpdir()));
+
+  const jarOut = path.join(dir, 'jar');
+  const jarInventory = extractMod(JAR, jarOut, { inventory: true }).inventory;
+  assert.equal(jarInventory.counts.class, 1);
+  assert.ok(jarInventory.files.every((file) => !path.isAbsolute(file.path)));
+});
+
+test('portablePathProblem rejects names that fail on common filesystems', () => {
+  assert.equal(portablePathProblem('assets/ok/en_us.json'), null);
+  for (const bad of ['', '/abs', 'C:/abs', 'a/../b', 'a\\b', 'a/bad:name', 'a/con.txt', 'a/trailing.', 'a/trailing ']) {
+    assert.ok(portablePathProblem(bad), `expected ${JSON.stringify(bad)} to be rejected`);
+  }
+});
+
+test('resolveDataHome follows the data directory rules of each platform', () => {
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: '/xdg/data' }, '/home/u', 'linux'), '/xdg/data');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: 'relative' }, '/home/u', 'linux'), '/home/u/.local/share');
+  assert.equal(resolveDataHome({}, '/home/u', 'linux'), '/home/u/.local/share');
+  assert.equal(
+    resolveDataHome({ LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }, 'C:\\Users\\u', 'win32'),
+    'C:\\Users\\u\\AppData\\Local',
+  );
+  assert.equal(resolveDataHome({ LOCALAPPDATA: 'relative' }, 'C:\\Users\\u', 'win32'), 'C:\\Users\\u\\AppData\\Local');
+  assert.equal(resolveDataHome({}, '/Users/u', 'darwin'), '/Users/u/Library/Application Support');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: '/xdg/data' }, '/home/u', 'freebsd'), '/xdg/data');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: 'relative' }, '/home/u', 'openbsd'), '/home/u/.local/share');
+  assert.equal(resolveDataHome({}, '/home/u', 'netbsd'), '/home/u/.local/share');
+});
+
+test('probeHorizonEnv follows the XDG data home on Linux', { skip: process.platform !== 'linux' }, (t) => {
+  const dir = tempDir(t);
+  const probe = probeHorizonEnv({ env: { HOME: dir, PATH: '', XDG_DATA_HOME: path.join(dir, 'xdg-data') }, runVersions: false });
+  assert.equal(probe.paths.horizonHome.path, path.join(dir, 'xdg-data', 'horizon'));
+  const fallback = probeHorizonEnv({ env: { HOME: dir, PATH: '', XDG_DATA_HOME: 'relative' }, runVersions: false });
+  assert.equal(fallback.paths.horizonHome.path, path.join(dir, '.local', 'share', 'horizon'));
 });
 
 test('createParityPlan and compareParity prove parity only with complete evidence', () => {
