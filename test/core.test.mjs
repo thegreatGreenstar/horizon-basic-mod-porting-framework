@@ -1361,6 +1361,101 @@ test('parity plans add data migration, hook semantics and mechanics rows determi
   }
 });
 
+test('evidence v2 carries authority, artifact digests and plan digests alongside v1 lines', async () => {
+  const inspection = inspectMod(FIXTURE);
+  const plan = createParityPlan(inspection, mapJavaToHorizon(inspection));
+  const core = await import('../src/core.mjs');
+  plan.planDigest = core.planDigest ? core.planDigest(plan) : 'sha256:synthetic-plan-digest';
+  const sha = 'a'.repeat(64);
+  const v2 = plan.rows
+    .map((row, index) => `PASS ${row.id} authority=${index === 0 ? 'shipped-artifact' : 'controlled-replay'} artifact=target/horizon-mod/samplecraft.hmod sha256=${sha} plan=${plan.planDigest} | v2 evidence for ${row.id}`)
+    .join('\n');
+  const result = compareParity(plan, v2);
+  assert.equal(result.achieved, true);
+  assert.equal(result.rows[0].authority, 'shipped-artifact');
+  assert.equal(result.rows[0].artifact, 'target/horizon-mod/samplecraft.hmod');
+  assert.equal(result.rows[0].sha256, sha);
+  assert.equal(result.rows[0].planDigest, plan.planDigest);
+  const text = compareParityToText(result);
+  assert.equal(text, compareParityToText(compareParity(plan, v2)));
+  assert.ok(text.includes(`[authority=shipped-artifact artifact=target/horizon-mod/samplecraft.hmod sha256=${sha} plan=${plan.planDigest}]`));
+
+  // v1 lines keep their exact note, including `=` and a second `|`.
+  const v1 = parseEvidenceText('PASS PAR-001 | note authority=external | second part');
+  assert.equal(v1.errors.length, 0);
+  assert.equal(v1.entries.get('PAR-001').status, 'pass');
+  assert.equal(v1.entries.get('PAR-001').evidence, 'note authority=external | second part');
+  assert.equal(v1.entries.get('PAR-001').authority, null);
+  // A plan carrying a digest still accepts plain v1 evidence.
+  const v1Result = compareParity(plan, plan.rows.map((row) => `PASS ${row.id} | v1 evidence`).join('\n'));
+  assert.equal(v1Result.achieved, true);
+
+  // Object evidence accepts the same v2 fields.
+  const objects = Object.fromEntries(plan.rows.map((row) => [row.id, {
+    status: 'pass',
+    evidence: 'object v2',
+    authority: 'live-observation',
+    artifact: 'logs/run.txt',
+    sha256: sha,
+    planDigest: plan.planDigest,
+  }]));
+  const objectResult = compareParity(plan, objects);
+  assert.equal(objectResult.achieved, true);
+  assert.equal(objectResult.rows[0].authority, 'live-observation');
+});
+
+test('evidence v2 fails closed on unknown authority, missing authority, bad digests and stale plans', () => {
+  const inspection = inspectMod(FIXTURE);
+  const plan = createParityPlan(inspection, mapJavaToHorizon(inspection));
+  const id = plan.rows[0].id;
+
+  const unknown = compareParity(plan, `PASS ${id} authority=guesswork | note`);
+  assert.equal(unknown.achieved, false);
+  assert.ok(unknown.parseErrors.some((error) => error.includes('unknown authority')));
+
+  const missing = compareParity(plan, `PASS ${id} artifact=target/sample.hmod | note`);
+  assert.equal(missing.achieved, false);
+  assert.ok(missing.parseErrors.some((error) => error.includes('authority is required')));
+
+  const badDigest = compareParity(plan, `PASS ${id} authority=controlled-replay sha256=not-a-digest | note`);
+  assert.equal(badDigest.achieved, false);
+  assert.ok(badDigest.parseErrors.some((error) => error.includes('sha256 must be 64 hexadecimal')));
+
+  const unknownField = compareParity(plan, `PASS ${id} confidence=high | note`);
+  assert.equal(unknownField.achieved, false);
+  assert.ok(unknownField.parseErrors.some((error) => error.includes('unknown evidence field')));
+
+  plan.planDigest = 'sha256:current';
+  const stale = compareParity(plan, `PASS ${id} plan=sha256:previous | note`);
+  assert.equal(stale.achieved, false);
+  assert.ok(stale.parseErrors.some((error) => error.includes('does not match plan')));
+});
+
+test('plan rows can require a minimum evidence authority', () => {
+  const inspection = inspectMod(FIXTURE);
+  const plan = createParityPlan(inspection, mapJavaToHorizon(inspection));
+  plan.rows[0].requiredAuthority = 'controlled-replay';
+  const allPass = (first) => [first, ...plan.rows.slice(1).map((row) => `PASS ${row.id} | ok`)].join('\n');
+
+  const weak = compareParity(plan, allPass(`PASS ${plan.rows[0].id} authority=external | upstream docs`));
+  assert.equal(weak.rows[0].status, 'invalid');
+  assert.equal(weak.achieved, false);
+  assert.ok(weak.parseErrors.some((error) => error.includes('weaker than required')));
+
+  const missing = compareParity(plan, allPass(`PASS ${plan.rows[0].id} | v1 evidence`));
+  assert.equal(missing.rows[0].status, 'invalid');
+  assert.ok(missing.parseErrors.some((error) => error.includes('no authority')));
+
+  const strong = compareParity(plan, allPass(`PASS ${plan.rows[0].id} authority=shipped-artifact | package digest`));
+  assert.equal(strong.rows[0].status, 'pass');
+  assert.equal(strong.achieved, true);
+
+  plan.rows[0].requiredAuthority = 'vibes';
+  const unknown = compareParity(plan, allPass(`PASS ${plan.rows[0].id} authority=shipped-artifact | package digest`));
+  assert.equal(unknown.achieved, false);
+  assert.ok(unknown.parseErrors.some((error) => error.includes('unknown requiredAuthority')));
+});
+
 test('buildReport, renderReport and reportMod are deterministic text without timestamps', () => {
   const parts = buildReport(FIXTURE);
   const report = renderReport(parts);

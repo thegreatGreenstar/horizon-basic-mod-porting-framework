@@ -2385,6 +2385,77 @@ function normalizeStatus(status) {
   return 'invalid';
 }
 
+// Evidence authority tiers, strongest first. A plan row can require one with
+// `requiredAuthority`, and stronger evidence satisfies a weaker requirement.
+export const EVIDENCE_AUTHORITIES = ['shipped-artifact', 'controlled-replay', 'live-observation', 'external'];
+const EVIDENCE_AUTHORITY_RANK = new Map(EVIDENCE_AUTHORITIES.map((tier, index) => [tier, EVIDENCE_AUTHORITIES.length - index]));
+const EVIDENCE_SHA256 = /^[0-9a-f]{64}$/i;
+const EVIDENCE_ATTRIBUTE_KEYS = ['authority', 'artifact', 'sha256', 'plan', 'planDigest'];
+
+function authorityRank(value) {
+  return EVIDENCE_AUTHORITY_RANK.get(String(value ?? '').trim().toLowerCase()) ?? 0;
+}
+
+// Validate the optional v2 fields shared by evidence lines and JSON entries.
+// `label` names the line or entry so errors stay deterministic.
+function evidenceMetadata(fields, label, errors) {
+  const meta = { authority: null, artifact: null, sha256: null, planDigest: null };
+  if (fields.authority !== undefined) {
+    const tier = String(fields.authority).trim().toLowerCase();
+    if (!EVIDENCE_AUTHORITY_RANK.has(tier)) {
+      errors.push(`${label}: unknown authority ${JSON.stringify(fields.authority)} (expected ${EVIDENCE_AUTHORITIES.join(', ')})`);
+    } else {
+      meta.authority = tier;
+    }
+  }
+  if (fields.artifact !== undefined) {
+    const artifact = String(fields.artifact).trim();
+    if (!artifact) errors.push(`${label}: artifact must be a non-empty path`);
+    else meta.artifact = artifact;
+  }
+  if (fields.sha256 !== undefined) {
+    const digest = String(fields.sha256).trim();
+    if (!EVIDENCE_SHA256.test(digest)) errors.push(`${label}: sha256 must be 64 hexadecimal characters`);
+    else meta.sha256 = digest.toLowerCase();
+  }
+  if (fields.plan !== undefined && fields.planDigest !== undefined && fields.plan !== fields.planDigest) {
+    errors.push(`${label}: plan digest given twice`);
+  }
+  const planDigest = fields.planDigest ?? fields.plan;
+  if (planDigest !== undefined) {
+    const digest = String(planDigest).trim();
+    if (!digest) errors.push(`${label}: plan digest must be non-empty`);
+    else meta.planDigest = digest;
+  }
+  if (fields.authority === undefined && (meta.artifact || meta.sha256 || meta.planDigest)) {
+    errors.push(`${label}: authority is required when artifact, sha256 or plan digest is given`);
+  }
+  return meta;
+}
+
+// Parse the optional `key=value` attributes that sit between a row id and the
+// `|` separator. Values without spaces need no quotes; `artifact="a b.hmod"`
+// is accepted for paths with spaces.
+function parseEvidenceAttributes(segment, label, errors) {
+  const fields = {};
+  const pattern = /([A-Za-z][A-Za-z0-9_-]*)=(?:"([^"]*)"|(\S+))/g;
+  let match;
+  let consumed = 0;
+  while ((match = pattern.exec(segment))) {
+    const between = segment.slice(consumed, match.index).trim();
+    if (between) errors.push(`${label}: unexpected text ${JSON.stringify(between)}`);
+    const key = match[1];
+    const value = match[2] !== undefined ? match[2] : match[3];
+    if (!EVIDENCE_ATTRIBUTE_KEYS.includes(key)) errors.push(`${label}: unknown evidence field ${JSON.stringify(key)}`);
+    else if (fields[key] !== undefined) errors.push(`${label}: duplicate evidence field ${JSON.stringify(key)}`);
+    else fields[key] = value;
+    consumed = pattern.lastIndex;
+  }
+  const trailing = segment.slice(consumed).trim();
+  if (trailing) errors.push(`${label}: unexpected text ${JSON.stringify(trailing)}`);
+  return fields;
+}
+
 export function parseEvidenceText(text) {
   const entries = new Map();
   const errors = [];
@@ -2392,20 +2463,26 @@ export function parseEvidenceText(text) {
   lines.forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
-    const match = line.match(/^(PASS|FAIL|BLOCKED|PENDING)\s+([A-Za-z0-9_.-]+)\s*(?:\|\s*(.*))?$/i);
+    const label = `line ${index + 1}`;
+    const match = line.match(/^(PASS|FAIL|BLOCKED|PENDING)\s+([A-Za-z0-9_.-]+)(.*)$/i);
     if (!match) {
-      errors.push(`line ${index + 1}: expected "<PASS|FAIL|BLOCKED|PENDING> <row-id> | <evidence>"`);
+      errors.push(`${label}: expected "<PASS|FAIL|BLOCKED|PENDING> <row-id> [authority=<tier> artifact=<path> sha256=<hex> plan=<digest>] | <evidence>"`);
       return;
     }
     const id = match[2];
     if (entries.has(id)) {
-      errors.push(`line ${index + 1}: duplicate evidence for ${id}`);
+      errors.push(`${label}: duplicate evidence for ${id}`);
       return;
     }
+    const rest = match[3];
+    const pipe = rest.indexOf('|');
+    const fields = parseEvidenceAttributes(pipe === -1 ? rest : rest.slice(0, pipe), label, errors);
+    const meta = evidenceMetadata(fields, label, errors);
     entries.set(id, {
       id,
       status: normalizeStatus(match[1]),
-      evidence: (match[3] ?? '').trim(),
+      evidence: pipe === -1 ? '' : rest.slice(pipe + 1).trim(),
+      ...meta,
     });
   });
   return { entries, errors };
@@ -2427,7 +2504,14 @@ function evidenceFromObject(input) {
     let note = '';
     if (typeof record === 'string') note = '';
     else note = String(record?.evidence ?? record?.note ?? '').trim();
-    entries.set(id, { id, status, evidence: note });
+    const fields = {};
+    if (record && typeof record === 'object') {
+      for (const key of EVIDENCE_ATTRIBUTE_KEYS) {
+        if (record[key] !== undefined) fields[key] = record[key];
+      }
+    }
+    const meta = evidenceMetadata(fields, lineLabel, errors);
+    entries.set(id, { id, status, evidence: note, ...meta });
   };
   if (Array.isArray(input)) {
     input.forEach((record, i) => add(record?.id, record ?? {}, `entry ${i + 1}`));
@@ -2458,6 +2542,21 @@ function parseEvidenceInput(input) {
 export function compareParity(plan, evidenceInput) {
   if (!plan || !Array.isArray(plan.rows)) throw new Error('Invalid parity plan: expected an object with a rows array');
   const parsed = parseEvidenceInput(evidenceInput);
+  let planIdentity = null;
+  if (plan.planDigest !== undefined) {
+    if (typeof plan.planDigest !== 'string' || !plan.planDigest.trim()) {
+      parsed.errors.push('plan planDigest must be a non-empty string');
+    } else {
+      planIdentity = plan.planDigest.trim();
+    }
+  }
+  if (planIdentity) {
+    for (const [id, entry] of parsed.entries) {
+      if (entry.planDigest && entry.planDigest.toLowerCase() !== planIdentity.toLowerCase()) {
+        parsed.errors.push(`evidence for ${id}: plan digest ${entry.planDigest} does not match plan ${planIdentity}`);
+      }
+    }
+  }
   const knownIds = new Set(plan.rows.map((row) => row.id));
   const rows = plan.rows.map((row) => {
     const found = parsed.entries.get(row.id);
@@ -2469,10 +2568,33 @@ export function compareParity(plan, evidenceInput) {
         status: 'missing',
         evidence: '',
         requirement: row.requirement,
+        authority: null,
+        artifact: null,
+        sha256: null,
+        planDigest: null,
+        requiredAuthority: row.requiredAuthority ?? null,
       };
     }
     let status = found.status;
     if (status === 'pass' && !found.evidence) status = 'invalid';
+    let requiredAuthority = null;
+    if (row.requiredAuthority !== undefined) {
+      const required = String(row.requiredAuthority).trim().toLowerCase();
+      if (!EVIDENCE_AUTHORITY_RANK.has(required)) {
+        parsed.errors.push(`row ${row.id}: unknown requiredAuthority ${JSON.stringify(row.requiredAuthority)}`);
+      } else {
+        requiredAuthority = required;
+        if (status === 'pass') {
+          if (!found.authority) {
+            status = 'invalid';
+            parsed.errors.push(`row ${row.id}: PASS evidence has no authority but requires ${required}`);
+          } else if (authorityRank(found.authority) < authorityRank(required)) {
+            status = 'invalid';
+            parsed.errors.push(`row ${row.id}: authority ${found.authority} is weaker than required ${required}`);
+          }
+        }
+      }
+    }
     return {
       id: row.id,
       category: row.category,
@@ -2480,6 +2602,11 @@ export function compareParity(plan, evidenceInput) {
       status,
       evidence: found.evidence,
       requirement: row.requirement,
+      authority: found.authority,
+      artifact: found.artifact,
+      sha256: found.sha256,
+      planDigest: found.planDigest,
+      requiredAuthority,
     };
   });
   const unplanned = [...parsed.entries.keys()].filter((id) => !knownIds.has(id)).sort();
@@ -2501,6 +2628,17 @@ export function compareParity(plan, evidenceInput) {
   };
 }
 
+function evidenceCell(row) {
+  const meta = [
+    row.authority ? `authority=${row.authority}` : '',
+    row.artifact ? `artifact=${row.artifact}` : '',
+    row.sha256 ? `sha256=${row.sha256}` : '',
+    row.planDigest ? `plan=${row.planDigest}` : '',
+  ].filter(Boolean);
+  const prefix = meta.length ? `[${meta.join(' ')}] ` : '';
+  return `${prefix}${row.evidence || '(none)'}`;
+}
+
 export function compareParityToText(result) {
   const lines = [
     `# Parity Comparison: ${result.mod?.name ?? result.mod?.id ?? 'unknown'} (${result.mod?.id ?? 'unknown'}) ${result.mod?.version ?? ''}`.trim(),
@@ -2512,7 +2650,7 @@ export function compareParityToText(result) {
     '| --- | --- | --- | --- |',
   ];
   for (const row of result.rows) {
-    lines.push(`| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.status)} | ${markdownCell(row.evidence || '(none)')} |`);
+    lines.push(`| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.status)} | ${markdownCell(evidenceCell(row))} |`);
   }
   if (result.unplanned.length) {
     lines.push('', `Unplanned evidence ids: ${result.unplanned.join(', ')}`);

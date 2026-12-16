@@ -343,6 +343,49 @@ BLOCKED PAR-004 | waiting for pinned Horizon commit build
 PENDING PAR-005 | scenario not written yet
 ```
 
+Lines without v2 attributes keep exactly this version 1 meaning. A v2 line adds
+optional `key=value` attributes between the row id and the `|`:
+
+```text
+PASS PAR-001 authority=controlled-replay artifact=target/horizon-mod/sample.hmod sha256=<64 hex> plan=sha256:<64 hex> | cargo horizon-mod check passed
+```
+
+- `authority` is the evidence authority tier, strongest first:
+  `shipped-artifact`, `controlled-replay`, `live-observation`, `external`.
+  The tier names follow the comparable-authority vocabulary in [REA-COVERAGE].
+  Unknown tiers are parse errors. `shipped-artifact` means the shipped package
+  itself was inspected, `controlled-replay` a scripted or repeatable run,
+  `live-observation` an observed session, and `external` an outside report or
+  documentation.
+- `artifact` names the file the evidence came from and `sha256` is its SHA-256
+  digest (64 hexadecimal characters). A path with spaces must be quoted,
+  `artifact="target/out dir/sample.hmod"`, or passed through JSON.
+- `plan` is the plan digest the evidence was written against. When the plan
+  carries `planDigest`, a different value is rejected as stale.
+- Authority is required whenever `artifact`, `sha256` or `plan` is present.
+- A plan row may declare `requiredAuthority`. A PASS row then needs a known
+  authority at least as strong as that tier. Missing or weaker authority makes
+  the row invalid instead of passing.
+
+JSON evidence accepts the same fields per entry:
+
+```json
+{
+  "PAR-001": {
+    "status": "pass",
+    "evidence": "cargo horizon-mod check passed",
+    "authority": "controlled-replay",
+    "artifact": "target/horizon-mod/sample.hmod",
+    "sha256": "<64 hex>",
+    "planDigest": "sha256:<64 hex>"
+  }
+}
+```
+
+`planDigest` and `plan` are aliases in JSON input. The comparison table renders
+v2 metadata in brackets before the note, so the output stays deterministic
+text.
+
 Compare:
 
 ```sh
@@ -376,8 +419,10 @@ commit changes, because native mixins and hooks target specific builds.
   Hooks trait and NeoForge counterparts is roadmap work.
 - Environment probing checks tool presence and basic versions. Launcher JSON
   queries and cross-platform paths are roadmap work.
-- Parity comparison is text and JSON evidence only. Authority tiers, artifact
-  digests bound to plans and stale-plan rejection are roadmap work.
+- Parity comparison is text and JSON evidence only. Evidence v2 records
+  authority tiers, artifact digests and plan digests, and rejects a stale plan
+  digest when the plan carries one. Generated plans do not yet emit a plan
+  digest or required authority rows.
 - Registry search is offline by default over the built-in API map, local roots
   and an optional index file. Launcher-backed online search is roadmap work.
 - The MCP server uses newline-delimited JSON-RPC. Content-Length framing
