@@ -173,6 +173,21 @@ result's `launcher.error` and in the text output. The offline results are still
 returned, and the CLI exits 1 so a script cannot mistake the failure for
 success.
 
+Online project search is a separate opt-in: `--modrinth`, `--curseforge` or
+`--online` on the CLI, or `sources` on the MCP tool. It makes at most one
+request per source, asks for 10 results by default (`--online-limit`, maximum
+25) and never retries. Requests use HTTPS with TLS 1.3 or later, certificate
+validation on, no redirects and a 10 s timeout. A rate limit, HTTP error,
+invalid JSON or unrecognized shape is reported per source and the CLI exits 1,
+while the offline results are still printed. CurseForge needs
+`CURSEFORGE_API_KEY` in the environment. The key is sent only to CurseForge and
+is never printed. Modrinth needs no key. Only the query, a descriptive
+User-Agent and, for CurseForge, the API key are sent. Response bodies are never
+echoed, and results are not cached, matching the CurseForge terms. Modrinth
+results link to `https://modrinth.com/<type>/<slug>`, and CurseForge results
+use the `links.websiteUrl` the API returns
+[MODRINTH-API][MODRINTH-TERMS][CURSEFORGE-API][CURSEFORGE-API-TERMS].
+
 ## 4. Extract content
 
 ```sh

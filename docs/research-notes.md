@@ -76,6 +76,30 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   `LICENSES/GPL-3.0.txt` and `LICENSES/MIT.txt`. Verify before copying any
   Horizon file [HORIZON-LICENSE].
 
+## Mod hosting APIs
+
+- Modrinth's `GET https://api.modrinth.com/v2/search` needs no token, requires
+  an identifying `User-Agent` and is limited to 300 requests/minute per IP.
+  Its response is `{ hits[], offset, limit, total_hits }`. Hit field types are
+  not formally documented, so only the fields observed from a live response
+  are relied on, including `project_id`, `slug`, `title`, `description`,
+  `author`, `project_type`, `versions`, `categories` and `downloads`. The
+  permanent identifier is `project_id`, and the canonical page is
+  `https://modrinth.com/<project_type>/<slug>` [MODRINTH-API].
+- CurseForge's `GET https://api.curseforge.com/v1/mods/search` requires an
+  `x-api-key` header and a `gameId`. The official docs do not list Minecraft's
+  `gameId`. The values `432` for Minecraft and `6` for mods are used by
+  community clients and stay *(unverified)* until they are checked with a key
+  against `/v1/games` and `/v1/categories`. `pageSize` is capped at 50 and
+  results at 10,000 [CURSEFORGE-API].
+- No request rate limit is documented for the CurseForge API, only the
+  pagination caps. The 3rd-party terms forbid sharing the key, saving or
+  caching API data, competing products and hiding location behind a proxy,
+  and allow Overwolf to set quotas [CURSEFORGE-API-TERMS].
+- Modrinth's terms grant a revocable API-use licence, prohibit scraping
+  outside the API and prohibit using service data to train AI models
+  [MODRINTH-TERMS].
+
 ## Horizon-Translator and minecraft-modding-mcp
 
 - Horizon-Translator has 36 stars and last pushed 2026-11-24 per repository
@@ -254,3 +278,7 @@ These are tracked as roadmap issues under documentation and research:
 - Confirm the Horizon registry index 1 schema against a real generated index
   file. The toolkit now has a synthetic schema 1 fixture
   [HORIZON-REGISTRY-INDEX][HORIZON-MODS].
+- Confirm the CurseForge Minecraft `gameId` and mods `classId`, and measure
+  any request rate limit, with a key [CURSEFORGE-API].
+- Confirm the Modrinth search hit schema if it becomes formally documented
+  [MODRINTH-API].

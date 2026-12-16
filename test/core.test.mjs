@@ -27,6 +27,7 @@ import {
   renderReport,
   reportMod,
   searchRegistry,
+  searchRegistryOnline,
   searchRegistryToText,
   listApiMappings,
   listHookMappings,
@@ -1417,6 +1418,163 @@ process.stdout.write(JSON.stringify({ mods: [
   });
   assert.match(missing.launcher.error, /not found on PATH/);
   assert.match(searchRegistryToText(missing), /Launcher: horizon-launcher not found on PATH/);
+});
+
+test('searchRegistryOnline is opt-in and parses Modrinth and CurseForge JSON', async () => {
+  const calls = [];
+  const transport = async (url, options) => {
+    calls.push({ url, headers: options.headers, timeout: options.timeout });
+    if (url.startsWith('https://api.modrinth.com/v2/search')) {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          hits: [
+            {
+              project_id: 'AANobbMI',
+              slug: 'sodium',
+              title: 'Sodium',
+              description: 'Rendering',
+              author: 'jellysquid3',
+              project_type: 'mod',
+              downloads: 100,
+              categories: ['fabric'],
+              versions: ['1.21.1'],
+              license: 'LGPL-3.0-only',
+            },
+            { project_id: 'AANobbMI', slug: 'sodium', title: 'Sodium duplicate' },
+            { title: 'no id' },
+          ],
+        }),
+      };
+    }
+    if (url.startsWith('https://api.curseforge.com/v1/mods/search')) {
+      return {
+        status: 200,
+        body: JSON.stringify({
+          data: [
+            {
+              id: 238222,
+              slug: 'jei',
+              name: 'Just Enough Items',
+              summary: 'Items',
+              downloadCount: 500,
+              classId: 6,
+              authors: [{ name: 'mezz' }],
+              categories: [{ name: 'API and Library' }],
+              links: { websiteUrl: 'https://www.curseforge.com/minecraft/mc-mods/jei' },
+              licenseType: 'MIT',
+            },
+            { id: 238222, slug: 'jei', name: 'duplicate' },
+            { name: 'no id' },
+          ],
+        }),
+      };
+    }
+    throw new Error(`unexpected url ${url}`);
+  };
+
+  const offline = await searchRegistryOnline('sodium');
+  assert.equal(calls.length, 0);
+  assert.equal(offline.online, null);
+
+  const options = {
+    sources: ['modrinth', 'curseforge'],
+    curseforgeApiKey: 'test-key',
+    onlineTransport: transport,
+    onlineLimit: 5,
+  };
+  const online = await searchRegistryOnline('sodium', options);
+  assert.equal(calls.length, 2);
+  const modrinthCall = calls.find((call) => call.url.includes('modrinth'));
+  assert.match(modrinthCall.url, /query=sodium/);
+  assert.match(modrinthCall.url, /limit=5/);
+  assert.equal(modrinthCall.headers['x-api-key'], undefined);
+  const curseforgeCall = calls.find((call) => call.url.includes('curseforge'));
+  assert.equal(curseforgeCall.headers['x-api-key'], 'test-key');
+  assert.match(curseforgeCall.url, /gameId=432/);
+  assert.match(curseforgeCall.url, /pageSize=5/);
+  assert.equal(curseforgeCall.timeout, 10000);
+
+  assert.equal(online.online.sources.length, 2);
+  assert.equal(online.online.sources[0].source, 'modrinth');
+  assert.equal(online.online.sources[0].queried, true);
+  assert.equal(online.online.sources[0].entries, 3);
+  assert.equal(online.online.sources[0].skipped, 2);
+  assert.equal(online.online.sources[0].results, 1);
+  assert.equal(online.online.sources[1].source, 'curseforge');
+  assert.equal(online.online.sources[1].skipped, 2);
+  assert.equal(online.online.sources[1].results, 1);
+  assert.equal(online.summary.onlineMod, 2);
+
+  const modrinth = online.results.find((item) => item.platform === 'modrinth');
+  assert.equal(modrinth.id, 'AANobbMI');
+  assert.equal(modrinth.source, 'modrinth');
+  assert.equal(modrinth.url, 'https://modrinth.com/mod/sodium');
+  const curseforge = online.results.find((item) => item.platform === 'curseforge');
+  assert.equal(curseforge.id, '238222');
+  assert.equal(curseforge.source, 'curseforge');
+  assert.equal(curseforge.url, 'https://www.curseforge.com/minecraft/mc-mods/jei');
+  assert.equal(curseforge.author, 'mezz');
+  assert.equal(curseforge.license, 'MIT');
+
+  const text = searchRegistryToText(online);
+  assert.match(text, /Online modrinth: 1 result\(s\)/);
+  assert.match(text, /Online curseforge: 1 result\(s\)/);
+  assert.ok(!text.includes('test-key'));
+  assert.equal(text, searchRegistryToText(await searchRegistryOnline('sodium', options)));
+});
+
+test('searchRegistryOnline reports failures without retrying or leaking keys', async () => {
+  let calls = 0;
+  const respond = (response) => async () => {
+    calls += 1;
+    return response;
+  };
+
+  const limited = await searchRegistryOnline('x', {
+    sources: ['modrinth'],
+    onlineTransport: respond({ status: 429, retryAfter: '60', body: '' }),
+  });
+  assert.equal(calls, 1);
+  assert.match(limited.online.sources[0].error, /rate limited by modrinth \(retry after 60\)/);
+  assert.match(searchRegistryToText(limited), /Online modrinth: rate limited/);
+
+  const failed = await searchRegistryOnline('x', {
+    sources: ['modrinth'],
+    onlineTransport: respond({ status: 503, body: '' }),
+  });
+  assert.equal(failed.online.sources[0].error, 'modrinth returned HTTP 503');
+
+  const badJson = await searchRegistryOnline('x', {
+    sources: ['modrinth'],
+    onlineTransport: respond({ status: 200, body: 'not json' }),
+  });
+  assert.match(badJson.online.sources[0].error, /invalid JSON/);
+
+  const badShape = await searchRegistryOnline('x', {
+    sources: ['modrinth'],
+    onlineTransport: respond({ status: 200, body: '{"unexpected":true}' }),
+  });
+  assert.match(badShape.online.sources[0].error, /unrecognized JSON shape/);
+
+  const timedOut = await searchRegistryOnline('x', {
+    sources: ['modrinth'],
+    onlineTransport: respond({ error: 'request timed out after 100 ms' }),
+    onlineTimeout: 100,
+  });
+  assert.match(timedOut.online.sources[0].error, /timed out after 100 ms/);
+
+  calls = 0;
+  const noKey = await searchRegistryOnline('x', {
+    sources: ['curseforge'],
+    curseforgeApiKey: null,
+    onlineTransport: respond({ status: 200, body: '{"data":[]}' }),
+  });
+  assert.equal(calls, 0);
+  assert.equal(noKey.online.sources[0].error, 'CURSEFORGE_API_KEY is not set');
+
+  await assert.rejects(() => searchRegistryOnline('x', { sources: ['unknown'] }), /unknown online source/);
+  await assert.rejects(() => searchRegistryOnline('x', { sources: ['modrinth'], onlineLimit: 26 }), /online limit/);
 });
 
 test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains', (t) => {

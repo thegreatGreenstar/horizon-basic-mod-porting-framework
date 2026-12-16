@@ -65,8 +65,10 @@ parity phases can follow.
    their reason. Read the summary counts to see what was skipped instead of
    assuming the index was complete. `--limit <n>` caps local discovery and
    `--launcher` opts in to launcher-backed search, which may use the network.
-   Use the results to annotate the convert handoff. Open questions go to the
-   convert session as questions, not guesses.
+   `--modrinth` or `--curseforge` opts in to online project search, which sends
+   the query to that platform over TLS 1.3 or later and needs
+   `CURSEFORGE_API_KEY` for CurseForge. Use the results to annotate the convert
+   handoff. Open questions go to the convert session as questions, not guesses.
 
 ## Outputs
 

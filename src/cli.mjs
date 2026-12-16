@@ -16,6 +16,7 @@ import {
   compareParity,
   compareParityToText,
   searchRegistry,
+  searchRegistryOnline,
   searchRegistryToText,
   probeHorizonEnv,
   probeHorizonEnvToText,
@@ -41,9 +42,12 @@ Commands:
       Build a parity plan from inspection and API mapping.
   parity compare <plan.json> <evidence.txt> [--json]
       Compare a parity plan with a text or JSON evidence file.
-  search <query> [--root <dir>] [--index <index.json>] [--limit <n>] [--launcher] [--launcher-timeout <ms>] [--json]
+  search <query> [--root <dir>] [--index <index.json>] [--limit <n>] [--launcher] [--launcher-timeout <ms>]
+         [--modrinth] [--curseforge] [--online] [--online-limit <n>] [--json]
       Search the built-in API map, local mod roots and an optional registry index.
       --launcher opts in to horizon-launcher mods search, which may use the network.
+      --modrinth, --curseforge or --online opt in to online project search. That
+      uses TLS 1.3 or later and one request per source.
   env [--game <dir>] [--no-versions] [--json]
       Probe the local Horizon environment and toolchain.
   help
@@ -117,7 +121,7 @@ function readRequiredFile(file, label) {
   }
 }
 
-function run(argv) {
+async function run(argv) {
   if (!argv.length) {
     process.stdout.write(USAGE);
     return;
@@ -246,8 +250,8 @@ function run(argv) {
 
   if (command === 'search') {
     const { positional, values, flags } = parseOptions(rest, {
-      value: ['root', 'index', 'limit', 'launcher-timeout'],
-      boolean: ['json', 'launcher'],
+      value: ['root', 'index', 'limit', 'launcher-timeout', 'online-limit'],
+      boolean: ['json', 'launcher', 'modrinth', 'curseforge', 'online'],
     });
     const query = positional.join(' ');
     if (!positional.length) throw new UsageError('search: missing <query>');
@@ -263,16 +267,29 @@ function run(argv) {
         throw new UsageError('search: --launcher-timeout must be a positive integer');
       }
     }
-    const result = searchRegistry(query, {
+    let onlineLimit;
+    if (values['online-limit'] !== undefined) {
+      onlineLimit = Number(values['online-limit']);
+      if (!Number.isInteger(onlineLimit) || onlineLimit < 1 || onlineLimit > 25) {
+        throw new UsageError('search: --online-limit must be an integer from 1 to 25');
+      }
+    }
+    const sources = [];
+    if (flags.has('modrinth') || flags.has('online')) sources.push('modrinth');
+    if (flags.has('curseforge') || flags.has('online')) sources.push('curseforge');
+    const searchOptions = {
       roots: values.root ?? [],
       index: values.index ?? null,
       limit,
       launcher: flags.has('launcher'),
       launcherTimeout,
-    });
+    };
+    const result = sources.length
+      ? await searchRegistryOnline(query, { ...searchOptions, sources, onlineLimit })
+      : searchRegistry(query, searchOptions);
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(searchRegistryToText(result));
-    if (result.launcher?.error) process.exitCode = 1;
+    if (result.launcher?.error || result.online?.sources.some((source) => source.error)) process.exitCode = 1;
     return;
   }
 
@@ -292,7 +309,7 @@ function run(argv) {
 }
 
 try {
-  run(process.argv.slice(2));
+  await run(process.argv.slice(2));
 } catch (err) {
   if (err instanceof UsageError) {
     process.stderr.write(`horizon-port: ${err.message}\n\n${USAGE}`);

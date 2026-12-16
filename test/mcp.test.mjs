@@ -195,6 +195,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
   assert.equal(limitedJson.local.limit, 1);
   assert.equal(limitedJson.local.mods, 1);
   assert.equal(limitedJson.launcher, null);
+  assert.equal(limitedJson.online, null);
 
   const env = await server.request('tools/call', {
     name: 'env',
