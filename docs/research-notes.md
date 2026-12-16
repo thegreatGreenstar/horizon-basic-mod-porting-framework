@@ -34,12 +34,17 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   and settings stored under `horizon-mods/.horizon-mod-data/<id>/`. Rendering
   uses client hooks, entity renderers and render pipelines. Game tests use
   `register_game_tests` [HORIZON-HOOKS][HORIZON-HOOKS-DIR].
-- Java Mixin does not exist. Native mods may use `[[native.mixin]]` against an
-  exact Horizon commit and run unsandboxed. Observed kind names include `HEAD`,
-  `RETURN`, `BEFORE_CALL`, `AFTER_CALL`, `WRAP_OPERATION`, `MODIFY_ARG`,
-  `MODIFY_ARGS`, `MODIFY_VARIABLE`, `MODIFY_CONSTANT`, `OVERWRITE`, `GET`,
-  `SET` and `INVOKE` [HORIZON-NATIVE-MIXINS]. Exact native-route mixin field
-  names are *(unverified)*.
+- Java Mixin does not exist. Native mods may use `[[native.mixin]]` and run
+  unsandboxed with the player's rights. `[native]` pins `game`, `horizon` and
+  `mixins`, the last two as exact 40 hex commits. A mixin entry requires `id`,
+  `target`, `kind` and `helper`, plus `bindings` when the helper has parameters.
+  The pinned kinds are `HEAD`, `RETURN`, `OVERWRITE`, `BEFORE_CALL`,
+  `AFTER_CALL`, `AFTER_ASSIGN`, `MODIFY_ARG`, `MODIFY_ARGS`, `MODIFY_CONSTANT`,
+  `MODIFY_VARIABLE`, `MODIFY_EXPRESSION_VALUE` and `WRAP_OPERATION`
+  [HORIZON-NATIVE][HORIZON-NATIVE-MIXINS]. `GET`, `SET` and `INVOKE` were
+  recorded earlier but are not on the pinned pages, so they stay
+  *(unverified)*. The docs state no Java Mixin injector mapping, so matching
+  names are candidates only.
 - `cargo horizon-mod` commands: `new`, `build`, `check`, `run`, `hooks`,
   `sdk diff`, `fits`, `registry`, `use-jar`, `internals`, `update`,
   `wasm-std`. Output is `target/horizon-mod/<id>.hmod`. The crate dependency
@@ -233,9 +238,8 @@ Read for task 2.2.1 [HORIZON-HOOKS-DIR][HORIZON-NEOFORGE]:
 
 These are tracked as roadmap issues under documentation and research:
 
-- Read the native-route mixin pages and Part trait pages to verify exact field
-  names and method names [HORIZON-NATIVE][HORIZON-NATIVE-MIXINS]
-  [HORIZON-PARTS].
+- Read the Part trait pages to verify exact method names [HORIZON-PARTS]. The
+  native-route mixin fields and kinds are verified at the pinned commit.
 - Verify Windows and macOS Horizon game home defaults and launcher `--json`
   flag placement [HORIZON-LAUNCHER].
 - Verify Horizon licence files and update `THIRD_PARTY_NOTICES.md` if needed

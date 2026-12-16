@@ -143,13 +143,24 @@ These reference fields remain unsupported and are not guessed:
   hooks, entity renderer registration and render pipeline registration.
 - Game tests can be registered through `register_game_tests` and the
   `horizon-mod-api` testing helpers [HORIZON-HOOKS-DIR].
-- Java Mixin does not exist on Horizon. Native mods may use
-  `[[native.mixin]]` function replacement against an exact Horizon commit. The
-  observed mixin kind names are uppercase names such as `HEAD`, `RETURN`,
-  `BEFORE_CALL`, `AFTER_CALL`, `WRAP_OPERATION`, `MODIFY_ARG`, `MODIFY_ARGS`,
-  `MODIFY_VARIABLE`, `MODIFY_CONSTANT`, `OVERWRITE`, `GET`, `SET` and `INVOKE`
-  [HORIZON-NATIVE-MIXINS]. Exact native-route fields remain *(unverified)*
-  until the native-route pages are read fully.
+- Java Mixin does not exist on Horizon. Ports rewrite mixin behaviour as Hooks
+  listeners first. Only a native mod may use `[[native.mixin]]`, and only when
+  no hook fits. Native mods run unsandboxed with the player's rights, and the
+  `[native]` table pins `horizon` and `mixins` to exact 40 hex commits
+  [HORIZON-NATIVE][HORIZON-NATIVE-MIXINS].
+- `[[native.mixin]]` entries have required `id`, `target`, `kind` and `helper`
+  fields. `bindings` is required when the helper has parameters, one entry per
+  parameter in order. Optional fields are `cancellable`, `selector`, `require`,
+  `ordinal`, `variable`, `priority`, `result`, `slice` and `argument`
+  [HORIZON-NATIVE-MIXINS].
+- The pinned native mixin kinds are `HEAD`, `RETURN`, `OVERWRITE`,
+  `BEFORE_CALL`, `AFTER_CALL`, `AFTER_ASSIGN`, `MODIFY_ARG`, `MODIFY_ARGS`,
+  `MODIFY_CONSTANT`, `MODIFY_VARIABLE`, `MODIFY_EXPRESSION_VALUE` and
+  `WRAP_OPERATION` [HORIZON-NATIVE-MIXINS]. Earlier notes also listed `GET`,
+  `SET` and `INVOKE`, which do not appear on the pinned pages *(unverified)*.
+- Java injectors have no documented one-to-one native kind mapping. Treat
+  matching names such as `MODIFY_ARG` or `OVERWRITE` as candidates only, not as
+  proof of equivalent behaviour [MIXIN-WIKI][HORIZON-NATIVE-MIXINS].
 
 ## Triage classification rubric
 
@@ -235,3 +246,7 @@ Horizon-Translator has no licence file and is all rights reserved
   instead of the earlier "roughly 940" estimate, and the counterpart attribute
   is treated as the source of Java-to-Horizon hook mapping rather than
   inferring it from Fabric or NeoForge event names.
+- Native mixin guidance now uses the pinned native-route fields and kinds,
+  states that native code runs unsandboxed with the player's rights, and treats
+  Java injector names as unverified candidates rather than a mapping. Hooks
+  listeners come first and `[[native.mixin]]` is the fallback.

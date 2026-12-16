@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   materialize,
   inspectMod,
+  scanSource,
   readModMetadata,
   parseTomlLite,
   classifyMod,
@@ -763,11 +764,49 @@ test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets'
   assert.equal(mixin.status, 'partial');
   assert.ok(mixin.evidence.some((line) => line.includes('MixinPlayer')));
   assert.ok(mixin.evidence.some((line) => line.includes('samplecraft.mixins.json')));
+  assert.ok(mixin.evidence.some((line) => line.includes('@Inject method=tick at=HEAD')));
+  assert.ok(mixin.evidence.some((line) => line.includes('@Redirect method=render at=INVOKE')));
+  assert.ok(mixin.evidence.some((line) => line.includes('Hooks first') && line.includes('only if pinned')));
+  assert.deepEqual(mapping, mapJavaToHorizon(inspectMod(FIXTURE)));
   assert.equal(mapping.summary.blocking, 0);
   assert.equal(mapping.mod.id, 'samplecraft');
   const descriptors = listApiMappings();
   assert.ok(descriptors.length >= 10);
   assert.ok(descriptors.every((entry) => typeof entry.detect === 'undefined'));
+});
+
+test('scanSource summarizes mixin injector kinds and targets across lines', (t) => {
+  const dir = tempDir(t);
+  writeFile(dir, 'src/MixinA.java', [
+    'package demo;',
+    '@Mixin(Player.class)',
+    'public abstract class MixinA {',
+    '  @Inject(',
+    '    method = {"tick", "jump"},',
+    '    at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;tick()V")',
+    '  )',
+    '  private void injected() {}',
+    '  @Redirect(method = "render", at = @At("INVOKE"))',
+    '  private void redirected() {}',
+    '  @Overwrite',
+    '  private void overwritten() {}',
+    '}',
+  ].join('\n'));
+
+  const source = scanSource(dir);
+  assert.deepEqual(source.annotations.mixin, [{ target: 'Player', file: 'src/MixinA.java', line: 2 }]);
+  assert.deepEqual(source.annotations.injectors.map((i) => [i.kind, i.methods, i.at, i.atTarget]), [
+    ['Inject', ['tick', 'jump'], 'INVOKE', 'Lnet/minecraft/world/entity/player/Player;tick()V'],
+    ['Redirect', ['render'], 'INVOKE', null],
+    ['Overwrite', [], null, null],
+  ]);
+  assert.deepEqual(source.annotations.injectorSummary, {
+    total: 3,
+    byKind: { Inject: 1, Overwrite: 1, Redirect: 1 },
+    targets: ['jump', 'render', 'tick'],
+    at: ['INVOKE'],
+  });
+  assert.deepEqual(scanSource(dir), source);
 });
 
 function refKeys() {
