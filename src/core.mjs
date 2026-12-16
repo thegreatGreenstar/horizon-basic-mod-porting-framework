@@ -3612,6 +3612,11 @@ function launcherModsInfo(payload, roots) {
   };
 }
 
+// The environment probe JSON is a stable contract documented in
+// docs/env-probe.md. Additive optional fields keep version 1; renaming,
+// removing, retyping or changing the meaning of a field bumps it.
+export const ENV_PROBE_SCHEMA_VERSION = 1;
+
 export function probeHorizonEnv(options = {}) {
   const env = options.env ?? process.env;
   const home = env.HOME || env.USERPROFILE || os.homedir();
@@ -3797,7 +3802,7 @@ export function probeHorizonEnv(options = {}) {
   };
 
   return {
-    schemaVersion: 1,
+    schemaVersion: ENV_PROBE_SCHEMA_VERSION,
     kind: 'horizon-port-env-probe',
     platform: {
       os: process.platform,

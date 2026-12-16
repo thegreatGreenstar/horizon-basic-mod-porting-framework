@@ -118,6 +118,13 @@ test('CLI search and env commands work and usage errors exit 2', (t) => {
   assert.equal(envJson.kind, 'horizon-port-env-probe');
   assert.ok(Array.isArray(envJson.tools));
 
+  const envGame = runCli(['env', '--no-versions', '--json', '--game', FIXTURE]);
+  assert.equal(envGame.status, 0, envGame.stderr);
+  const envGameJson = JSON.parse(envGame.stdout);
+  assert.equal(envGameJson.paths.gameDir.path, FIXTURE);
+  assert.equal(envGameJson.paths.gameDir.source, 'option');
+  assert.equal(envGameJson.paths.contentModsDir.path, path.join(FIXTURE, 'horizon-mods'));
+
   const unknown = runCli(['frobnicate']);
   assert.equal(unknown.status, 2);
   assert.ok(unknown.stderr.includes('unknown command'));

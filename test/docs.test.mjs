@@ -40,6 +40,7 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   const requiredDocs = [
     'docs/porting-playbook.md',
     'docs/research-notes.md',
+    'docs/env-probe.md',
     'docs/policy.md',
     'docs/todo.md',
     'docs/refs.md',

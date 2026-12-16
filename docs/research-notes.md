@@ -50,12 +50,18 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   `wasm-std`. Output is `target/horizon-mod/<id>.hmod`. The crate dependency
   must use the local `.horizon/sdk/api/crates/horizon-mod-api` path or
   `E_SDK_SOURCE` is returned. `HORIZON_SDK_BASE` can set a mirror
-  [HORIZON-COMMANDS][HORIZON-MANIFEST].
+  [HORIZON-COMMANDS][HORIZON-MANIFEST]. `run` resolves the game with `--game`
+  first, then a nonempty `HORIZON_CLIENT`, then the SDK client
+  [HORIZON-COMMANDS]. The environment probe does not read `HORIZON_CLIENT`.
 - Installation uses the game folder containing `options.txt`. Content and wasm
   `.hmod` files go in `horizon-mods/` and native mod sources in
   `horizon-native-mods/`. Enable lines are `mod.<id>:true` in `horizon-mods.txt`
-  [HORIZON-INSTALL]. The game home defaults to `$HOME/.local/share/horizon` or
-  `HORIZON_HOME`. Windows and macOS layouts were not verified *(unverified)*.
+  [HORIZON-INSTALL]. The observed Linux home is `$HOME/.local/share/horizon`;
+  the toolkit lets `HORIZON_HOME` override it. [HORIZON-INSTALL] states no
+  default home for any platform, and [HORIZON-LAUNCHER] names `XDG_DATA_HOME`
+  only for the Linux desktop entry, so Windows (`%LOCALAPPDATA%\horizon`) and
+  macOS (`~/Library/Application Support/horizon`) remain *(unverified)*
+  platform conventions documented in `docs/env-probe.md`.
 - Launcher commands documented include `versions [--installed]`, `instance
   list`, `mods list`, `mods search [TEXT] [--kind] [--source]`, `mods check`,
   `mods install`, `mods enable`, `mods disable`, `mods remove`, `modpack
@@ -68,7 +74,8 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   accepts a list or common wrapper keys, sorts the results, and reduces machine
   paths to a label relative to a known root or to a bare file name. The
   `instance list --json` and `mods list --json` payload shapes are
-  *(unverified)* [HORIZON-LAUNCHER].
+  *(unverified)* [HORIZON-LAUNCHER]. The probe JSON contract is documented in
+  `docs/env-probe.md`.
 - Registry index schema 1 is documented in [HORIZON-REGISTRY-INDEX]. The
   registry repository `horizon-rust/horizon-mods` is MIT and accepts
   `mods/<id>.toml` pull requests [HORIZON-MODS]. Mod pages are browsable at
@@ -274,8 +281,8 @@ These are tracked as roadmap issues under documentation and research:
 
 - Read the Part trait pages to verify exact method names [HORIZON-PARTS]. The
   native-route mixin fields and kinds are verified at the pinned commit.
-- Verify Windows and macOS Horizon game home defaults and launcher `--json`
-  flag placement [HORIZON-LAUNCHER].
+- Verify Windows and macOS Horizon game home defaults on those platforms and
+  the launcher `--json` flag placement [HORIZON-INSTALL][HORIZON-LAUNCHER].
 - Verify Horizon licence files and update `THIRD_PARTY_NOTICES.md` if needed
   [HORIZON-LICENSE].
 - Inspect universal-modder and modporter only if a concrete feature needs them.

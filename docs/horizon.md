@@ -198,8 +198,17 @@ the count fields.
   Content and wasm `.hmod` files go in `horizon-mods/`. Native mod sources go
   in `horizon-native-mods/`. Enable lines of the form `mod.<id>:true` in
   `horizon-mods.txt` [HORIZON-INSTALL].
-- The game home defaults to `$HOME/.local/share/horizon` or `HORIZON_HOME`.
-  Windows and macOS defaults were not verified *(unverified)*.
+- Paths are derived from options and environment variables, never hardcoded.
+  `HORIZON_HOME` sets the home, otherwise it is `horizon` under the platform
+  data home. `HORIZON_GAME_DIR` and the `--game` option override the game
+  folder, which defaults to the home. Only the Linux layout
+  (`$HOME/.local/share/horizon`, observed on device) is verified. Horizon's
+  docs state no default home for any platform, so the Windows
+  (`%LOCALAPPDATA%\horizon`) and macOS
+  (`~/Library/Application Support/horizon`) layouts are platform conventions
+  marked *(unverified)* [HORIZON-INSTALL][HORIZON-LAUNCHER]. The probe reports
+  `HORIZON_SDK_BASE` but never resolves it. `docs/env-probe.md` has the full
+  resolution order and JSON contract.
 - Launcher commands observed include `versions [--installed]`,
   `instance list`, `mods list`, `mods search [TEXT] [--source horizon]`,
   `mods check`, `mods install`, `mods enable`, `mods disable`, `mods remove`,
