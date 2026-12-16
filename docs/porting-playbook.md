@@ -354,6 +354,15 @@ blocks, pending rows, invalid rows, empty PASS notes, parse errors, duplicate
 rows and unplanned evidence ids all produce `NOT ACHIEVED`. Only a complete
 match produces `PARITY ACHIEVED`.
 
+The plan carries a deterministic `planDigest` over its canonical content. Keep
+the plan file unchanged while collecting evidence, or regenerate the digest
+after editing it. `parity compare` reports the digest and returns
+`NOT ACHIEVED` with a plan validation error when the embedded digest no longer
+matches the plan content. A missing digest is accepted for older plan files.
+Binding evidence text to the digest is evidence format v2 and still roadmap
+work. The schema, digest rules and comparison fields are documented in
+`docs/parity-plan-schema.md`.
+
 Good evidence for a code mod combines:
 
 - `cargo horizon-mod check --json` output and the pinned Horizon commit;
@@ -376,8 +385,9 @@ commit changes, because native mixins and hooks target specific builds.
   Hooks trait and NeoForge counterparts is roadmap work.
 - Environment probing checks tool presence and basic versions. Launcher JSON
   queries and cross-platform paths are roadmap work.
-- Parity comparison is text and JSON evidence only. Authority tiers, artifact
-  digests bound to plans and stale-plan rejection are roadmap work.
+- Parity comparison is text and JSON evidence only. Authority tiers and
+  artifact digests bound to evidence are roadmap work. Plan content is protected
+  by an embedded digest, but evidence is not yet bound to it.
 - Registry search is offline by default over the built-in API map, local roots
   and an optional index file. Launcher-backed online search is roadmap work.
 - The MCP server uses newline-delimited JSON-RPC. Content-Length framing

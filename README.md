@@ -71,7 +71,7 @@ go to stderr.
 | `classify` | Classify a mod as Works, Partly or Doesn't-run. |
 | `report` | Return the deterministic Markdown port report. |
 | `extract` | Extract resources and metadata and write `extraction-report.txt`. |
-| `parity` | Action `plan` builds a parity plan. Action `compare` compares a plan with evidence. |
+| `parity` | Action `plan` builds a parity plan with a deterministic plan digest. Action `compare` compares a plan with evidence and rejects a stale or malformed plan. |
 | `search` | Search the built-in API map, local mod roots, an optional registry index, opt-in launcher results and opt-in Modrinth or CurseForge results. |
 | `env` | Probe the local Horizon environment and toolchain. Its JSON contract is documented in `docs/env-probe.md`. |
 
@@ -114,6 +114,7 @@ mod JARs. Read `docs/policy.md` for the full policy.
 | `docs/research-notes.md` | Research findings, URLs and open questions |
 | `docs/refs.md` | Stable reference keys for outside facts |
 | `docs/policy.md` | Licence, clean-room, evidence and dependency policy |
+| `docs/parity-plan-schema.md` | Parity plan and comparison schema, digest and stale-plan rules |
 | `docs/todo.md` | Issue roadmap contract and hierarchy |
 | `docs/testing.md` | Test rules and layout |
 | `docs/horizon.md` | Horizon mod best practice and sources |
