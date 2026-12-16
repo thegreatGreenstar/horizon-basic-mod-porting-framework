@@ -68,6 +68,9 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   assert.match(read('docs/todo.md'), /What an issue must contain/);
   assert.match(read('AGENTS.md'), /docs\/policy\.md/);
   assert.match(read('AGENTS.md'), /no third-party runtime dependencies|Do not add third-party/i);
+  assert.match(read('AGENTS.md'), /## Issue size/);
+  assert.match(flat('AGENTS.md'), /Combine fragments/);
+  assert.match(flat('AGENTS.md'), /Split what is too big/);
 });
 
 test('issue templates, PR contract and workflow carry the required contract', () => {
