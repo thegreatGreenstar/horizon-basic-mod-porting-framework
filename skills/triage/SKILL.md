@@ -63,8 +63,10 @@ parity phases can follow.
    [HORIZON-REGISTRY-INDEX]: a newer schema is refused, malformed projects and
    versions are skipped and counted, and revoked projects are labelled with
    their reason. Read the summary counts to see what was skipped instead of
-   assuming the index was complete. Use the results to annotate the convert
-   handoff. Open questions go to the convert session as questions, not guesses.
+   assuming the index was complete. `--limit <n>` caps local discovery and
+   `--launcher` opts in to launcher-backed search, which may use the network.
+   Use the results to annotate the convert handoff. Open questions go to the
+   convert session as questions, not guesses.
 
 ## Outputs
 

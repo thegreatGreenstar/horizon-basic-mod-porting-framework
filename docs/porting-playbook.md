@@ -154,6 +154,25 @@ registry index. The index is schema 1 of the Horizon registry `index.json`
 - Output is sorted and deterministic. It carries no `generated` timestamp and no
   absolute path.
 
+Local roots may be directories or `.jar`, `.zip`, `.hmod` or `.hpack` archives.
+Archives are unpacked for their manifest and labelled with their extension, for
+example `local hmod archive sample.hmod`. Discovery dedupes roots and copies by
+manifest SHA-256, falling back to the manifest path, and stops at 500 mods by
+default. Pass `--limit <n>` (MCP `limit`) to change the cap. The result's
+`local` object reports the root count, returned mods, duplicates and whether the
+cap truncated the walk.
+
+Launcher search is opt-in: `--launcher` on the CLI or `launcher: true` on the
+MCP tool runs `horizon-launcher mods search <query> --json` with a timeout
+(`--launcher-timeout <ms>`, default 10000). It may use the network, so it never
+runs without the flag, and an offline search never starts a process. The
+launcher's source labels are returned unchanged. The toolkit reads no
+credentials and prints no raw launcher output. A missing launcher, timeout,
+non-zero exit, invalid JSON or unrecognized JSON shape is reported in the
+result's `launcher.error` and in the text output. The offline results are still
+returned, and the CLI exits 1 so a script cannot mistake the failure for
+success.
+
 ## 4. Extract content
 
 ```sh

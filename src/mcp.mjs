@@ -108,13 +108,16 @@ const TOOLS = [
   },
   {
     name: 'search',
-    description: 'Search the built-in Java-to-Horizon API map, local mod roots and an optional Horizon registry index file.',
+    description: 'Search the built-in Java-to-Horizon API map, local mod roots and an optional Horizon registry index file. Launcher search is opt-in because it may use the network.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search text. Empty matches all entries.' },
         roots: { type: 'array', items: { type: 'string' }, description: 'Local mod roots to scan.' },
         index: { type: 'string', description: 'Optional registry index JSON path (Horizon index schema 1).' },
+        limit: { type: 'integer', minimum: 1, description: 'Maximum local mods to return. Defaults to 500.' },
+        launcher: { type: 'boolean', description: 'Opt in to horizon-launcher mods search. Off by default because it may use the network.', default: false },
+        launcherTimeout: { type: 'integer', minimum: 1, description: 'Launcher search timeout in milliseconds.' },
       },
       required: ['query'],
       additionalProperties: false,
@@ -195,6 +198,9 @@ async function callTool(name, args = {}) {
       return asText(searchRegistry(query, {
         roots: Array.isArray(args.roots) ? args.roots : [],
         index: typeof args.index === 'string' ? args.index : null,
+        limit: Number.isInteger(args.limit) ? args.limit : undefined,
+        launcher: args.launcher === true,
+        launcherTimeout: Number.isInteger(args.launcherTimeout) ? args.launcherTimeout : undefined,
       }));
     }
     case 'env': {

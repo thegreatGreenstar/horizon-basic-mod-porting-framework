@@ -187,6 +187,15 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
   });
   assert.ok(JSON.parse(parseToolText(search)).results.some((item) => item.id === 'registry'));
 
+  const limitedSearch = await server.request('tools/call', {
+    name: 'search',
+    arguments: { query: 'samplecraft', roots: [FIXTURE], limit: 1 },
+  });
+  const limitedJson = JSON.parse(parseToolText(limitedSearch));
+  assert.equal(limitedJson.local.limit, 1);
+  assert.equal(limitedJson.local.mods, 1);
+  assert.equal(limitedJson.launcher, null);
+
   const env = await server.request('tools/call', {
     name: 'env',
     arguments: { runVersions: false },

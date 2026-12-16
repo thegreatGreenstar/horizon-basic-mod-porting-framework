@@ -61,7 +61,8 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   `mods install`, `mods enable`, `mods disable`, `mods remove`, `modpack
   import`, `modpack port`, `native-build [--trust-native-code]`, `mcp` and
   `agent-config`. The launcher MCP note says each tool runs its command with
-  `--json`; exact global flag placement is *(unverified)* [HORIZON-LAUNCHER].
+  `--json`; exact global flag placement and the `mods search --json` payload
+  shape are *(unverified)* [HORIZON-LAUNCHER].
 - Registry index schema 1 is documented in [HORIZON-REGISTRY-INDEX]. The
   registry repository `horizon-rust/horizon-mods` is MIT and accepts
   `mods/<id>.toml` pull requests [HORIZON-MODS]. Mod pages are browsable at

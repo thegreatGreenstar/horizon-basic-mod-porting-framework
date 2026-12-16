@@ -2418,10 +2418,44 @@ function metadataFromManifestFile(file) {
   return meta;
 }
 
-function discoverLocalMods(roots) {
-  const found = [];
+// A local root can hold many mods, so discovery stops at a cap instead of
+// walking an unbounded tree. Duplicate roots and copies of the same manifest
+// collapse to one entry, keyed by manifest hash and falling back to a path.
+const LOCAL_MOD_LIMIT = 500;
+const MANIFEST_BASENAMES = new Set(MANIFEST_FILES.map((entry) => path.posix.basename(entry.path)));
+
+function localModKey(metadata, manifestPath, archivePath = null) {
+  if (metadata.manifestHash) return `hash:${metadata.manifestHash}`;
+  if (archivePath) return `archive:${path.resolve(archivePath)}:${manifestPath ?? ''}`;
+  return `path:${path.resolve(manifestPath)}`;
+}
+
+function discoverLocalMods(roots, { limit = LOCAL_MOD_LIMIT } = {}) {
+  const cap = limit === null ? Infinity : limit;
+  if (!(cap === Infinity || (Number.isInteger(cap) && cap > 0))) {
+    throw new Error('local mod limit must be a positive integer or null');
+  }
+  const mods = [];
   const seen = new Set();
+  let duplicates = 0;
+  let truncated = false;
+
+  const add = (metadata, { manifestPath, root, source, key }) => {
+    if (mods.length >= cap) {
+      truncated = true;
+      return false;
+    }
+    if (seen.has(key)) {
+      duplicates += 1;
+      return true;
+    }
+    seen.add(key);
+    mods.push({ ...metadata, manifestPath, root, source });
+    return true;
+  };
+
   for (const rawRoot of roots) {
+    if (truncated) break;
     const rootAbs = path.resolve(String(rawRoot));
     if (!fs.existsSync(rootAbs)) continue;
     const stat = fs.statSync(rootAbs);
@@ -2433,16 +2467,15 @@ function discoverLocalMods(roots) {
         const resRoot = resourceRoot(mat.root);
         const metadata = readModMetadata(resRoot);
         if (metadata.loader) {
-          const key = `${rootAbs}:${metadata.id}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            found.push({
-              ...metadata,
-              manifestPath: metadata.manifestPath ? relative(resRoot, metadata.manifestPath) : null,
-              root: path.basename(rootAbs),
-              source: `local archive ${path.basename(rootAbs)}`,
-            });
-          }
+          const manifestPath = metadata.manifestPath ? relative(resRoot, metadata.manifestPath) : null;
+          const manifestHash = metadata.manifestHash
+            ?? (metadata.manifestPath ? hashManifestFile(metadata.manifestPath) : null);
+          add({ ...metadata, manifestHash }, {
+            manifestPath,
+            root: path.basename(rootAbs),
+            source: `local ${ext.slice(1)} archive ${path.basename(rootAbs)}`,
+            key: localModKey({ ...metadata, manifestHash }, manifestPath, rootAbs),
+          });
         }
       } finally {
         mat.cleanup();
@@ -2450,22 +2483,20 @@ function discoverLocalMods(roots) {
       continue;
     }
     walkFiles(rootAbs, (file) => {
-      const base = path.basename(file);
-      if (!['horizon-mod.toml', 'fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml'].includes(base)) return;
-      const key = path.resolve(file);
-      if (seen.has(key)) return;
-      seen.add(key);
+      if (truncated) return false;
+      if (!MANIFEST_BASENAMES.has(path.basename(file))) return;
       const metadata = metadataFromManifestFile(file);
       if (!metadata.loader) return;
-      found.push({
-        ...metadata,
+      add(metadata, {
         manifestPath: relative(rootAbs, file),
         root: rootAbs,
         source: `local ${relative(rootAbs, file)}`,
+        key: localModKey(metadata, file),
       });
+      return !truncated;
     });
   }
-  return found;
+  return { mods, duplicates, truncated, limit: cap === Infinity ? null : cap };
 }
 
 function searchScore(query, tokens, fields, id) {
@@ -2695,7 +2726,128 @@ function registryProjectFields(project, versions) {
   return fields;
 }
 
-export function searchRegistry(query, { roots = [], index = null } = {}) {
+// Launcher search is opt-in: it may contact the registry over the network, so
+// the offline path never starts a process. The JSON shape is not pinned by the
+// launcher docs, so the parser accepts a list or the common wrapper keys and
+// reports an explicit error instead of guessing.
+const LAUNCHER_SEARCH_TIMEOUT = 10000;
+
+function launcherEntries(payload) {
+  const lists = [];
+  const collect = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    for (const key of ['mods', 'results', 'entries', 'items']) {
+      if (Array.isArray(value[key])) {
+        lists.push(value[key]);
+        return;
+      }
+    }
+  };
+  if (Array.isArray(payload)) lists.push(payload);
+  else if (payload && typeof payload === 'object') {
+    collect(payload);
+    collect(payload.data);
+    collect(payload.payload);
+  }
+  if (!lists.length) return null;
+  return lists[0].filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry));
+}
+
+function launcherSearch(query, { launcherPath = null, env = process.env, timeout = LAUNCHER_SEARCH_TIMEOUT } = {}) {
+  const info = {
+    requested: true,
+    queried: false,
+    command: null,
+    error: null,
+    entries: 0,
+    skipped: 0,
+    results: 0,
+    items: [],
+  };
+  const args = ['mods', 'search'];
+  if (query) args.push(query);
+  args.push('--json');
+  info.command = `horizon-launcher ${args.join(' ')}`;
+  const binary = launcherPath ? path.resolve(String(launcherPath)) : executableOnPath('horizon-launcher', env);
+  if (!binary) {
+    info.error = 'horizon-launcher not found on PATH';
+    return info;
+  }
+  const res = spawnSync(binary, args, {
+    encoding: 'utf8',
+    timeout,
+    env,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (res.error?.code === 'ETIMEDOUT') {
+    info.error = `horizon-launcher mods search timed out after ${timeout} ms`;
+    return info;
+  }
+  if (res.error) {
+    info.error = `horizon-launcher mods search failed (${res.error.code ?? 'spawn error'})`;
+    return info;
+  }
+  if (res.status !== 0) {
+    info.error = `horizon-launcher mods search exited with code ${res.status}`;
+    return info;
+  }
+  let payload;
+  try {
+    payload = JSON.parse((res.stdout ?? '').trim());
+  } catch {
+    info.error = 'horizon-launcher mods search returned invalid JSON';
+    return info;
+  }
+  const entries = launcherEntries(payload);
+  if (!entries) {
+    info.error = 'horizon-launcher mods search returned an unrecognized JSON shape';
+    return info;
+  }
+  info.queried = true;
+  info.entries = entries.length;
+  info.items = entries;
+  return info;
+}
+
+function launcherEntryResult(entry, query, tokens) {
+  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+  const id = text(entry.id) ?? text(entry.slug) ?? text(entry.name);
+  if (!id) return null;
+  const name = text(entry.name);
+  const version = text(entry.version);
+  const source = text(entry.source);
+  const kind = text(entry.kind);
+  const fields = [id, name, version, source, kind, entry.summary, entry.description, entry.license];
+  return {
+    kind: 'launcher-mod',
+    score: searchScore(query, tokens, fields, id) ?? 1,
+    id,
+    summary: [
+      name ?? id,
+      version ? `version=${version}` : null,
+      `source=${source ?? 'unknown'}`,
+      kind ? `kind=${kind}` : null,
+    ].filter(Boolean).join(' '),
+    status: entry.installed === true ? 'installed' : null,
+    category: 'launcher-mod',
+    blocking: false,
+    source: source ?? 'horizon-launcher',
+    launcherSource: source,
+  };
+}
+
+export function searchRegistry(query, {
+  roots = [],
+  index = null,
+  launcher = false,
+  launcherPath = null,
+  launcherTimeout,
+  limit,
+  env = process.env,
+} = {}) {
+  if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || limit < 1)) {
+    throw new Error('local mod limit must be a positive integer or null');
+  }
   const rawQuery = String(query ?? '').trim();
   const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
   const results = [];
@@ -2716,8 +2868,17 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
     });
   }
 
+  let localInfo = null;
   if (roots && roots.length) {
-    for (const mod of discoverLocalMods(roots)) {
+    const discovered = discoverLocalMods(roots, { limit });
+    localInfo = {
+      roots: roots.length,
+      mods: discovered.mods.length,
+      duplicates: discovered.duplicates,
+      truncated: discovered.truncated,
+      limit: discovered.limit,
+    };
+    for (const mod of discovered.mods) {
       const fields = [mod.id, mod.name, mod.version, mod.loader, mod.license, mod.source];
       const score = searchScore(rawQuery.toLowerCase(), tokens, fields, mod.id);
       if (score === null) continue;
@@ -2790,9 +2951,36 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
     }
   }
 
+  let launcherInfo = null;
+  if (launcher) {
+    const rawLauncher = launcherSearch(rawQuery, {
+      launcherPath,
+      env,
+      timeout: launcherTimeout ?? LAUNCHER_SEARCH_TIMEOUT,
+    });
+    const seenLauncher = new Set();
+    for (const entry of rawLauncher.items) {
+      const item = launcherEntryResult(entry, rawQuery.toLowerCase(), tokens);
+      if (!item) {
+        rawLauncher.skipped += 1;
+        continue;
+      }
+      const key = `${item.launcherSource ?? ''}:${item.id}`;
+      if (seenLauncher.has(key)) {
+        rawLauncher.skipped += 1;
+        continue;
+      }
+      seenLauncher.add(key);
+      results.push(item);
+    }
+    rawLauncher.results = results.filter((item) => item.kind === 'launcher-mod').length;
+    launcherInfo = { ...rawLauncher };
+    delete launcherInfo.items;
+  }
+
   results.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    const kindRank = { api: 0, mod: 1, 'registry-project': 2 };
+    const kindRank = { api: 0, mod: 1, 'launcher-mod': 2, 'registry-project': 3 };
     if ((kindRank[a.kind] ?? 9) !== (kindRank[b.kind] ?? 9)) return (kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9);
     return comparePaths(String(a.id), String(b.id));
   });
@@ -2801,10 +2989,13 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
     query: rawQuery,
     results: results.map(({ score, ...rest }) => rest),
     index: indexInfo,
+    local: localInfo,
+    launcher: launcherInfo,
     summary: {
       total: results.length,
       api: results.filter((r) => r.kind === 'api').length,
       mod: results.filter((r) => r.kind === 'mod').length,
+      launcherMod: results.filter((r) => r.kind === 'launcher-mod').length,
       registryProject: results.filter((r) => r.kind === 'registry-project' && !r.revoked).length,
       registryRevoked: results.filter((r) => r.kind === 'registry-project' && r.revoked).length,
       registrySkipped,
@@ -2815,9 +3006,16 @@ export function searchRegistry(query, { roots = [], index = null } = {}) {
 export function searchRegistryToText(result) {
   const lines = [
     `# Registry Search: ${result.query || '(all)'}`,
-    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
+    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} launcherMod=${result.summary.launcherMod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
   ];
   if (result.index?.error) lines.push(`Index: ${result.index.error}`);
+  if (result.local?.truncated) {
+    lines.push(`Local: truncated at ${result.local.limit} mods (${result.local.duplicates} duplicate root or manifest entries skipped)`);
+  } else if (result.local?.duplicates) {
+    lines.push(`Local: ${result.local.duplicates} duplicate root or manifest entries skipped`);
+  }
+  if (result.launcher?.error) lines.push(`Launcher: ${result.launcher.error}`);
+  else if (result.launcher) lines.push(`Launcher: ${result.launcher.results} from ${result.launcher.command}`);
   lines.push('');
   if (!result.results.length) {
     lines.push('No matches.');

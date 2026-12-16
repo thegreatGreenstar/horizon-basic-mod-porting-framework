@@ -10,10 +10,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'src', 'cli.mjs');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
 
-function runCli(args) {
+function runCli(args, env = null) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd: ROOT,
     encoding: 'utf8',
+    env: env ? { ...process.env, ...env } : undefined,
   });
 }
 
@@ -83,6 +84,25 @@ test('CLI search and env commands work and usage errors exit 2', (t) => {
   assert.ok(search.stdout.includes('[api] registry'));
   const searchJson = runCli(['search', 'samplecraft', '--root', FIXTURE, '--json']);
   assert.ok(JSON.parse(searchJson.stdout).results.some((item) => item.kind === 'mod' && item.id === 'samplecraft'));
+
+  if (process.platform !== 'win32') {
+    const launcherDir = tempDir(t);
+    const launcher = path.join(launcherDir, 'horizon-launcher');
+    fs.writeFileSync(
+      launcher,
+      `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({ results: [{ id: 'launchermod', name: 'Launcher Mod', source: 'modrinth' }] }));\n`,
+      { mode: 0o755 },
+    );
+    const launcherSearch = runCli(['search', 'launchermod', '--launcher', '--json'], { PATH: launcherDir });
+    assert.equal(launcherSearch.status, 0, launcherSearch.stderr);
+    const launcherJson = JSON.parse(launcherSearch.stdout);
+    assert.equal(launcherJson.launcher.queried, true);
+    assert.equal(launcherJson.results.find((item) => item.kind === 'launcher-mod').source, 'modrinth');
+
+    const missingLauncher = runCli(['search', 'launchermod', '--launcher'], { PATH: path.join(launcherDir, 'missing') });
+    assert.equal(missingLauncher.status, 1);
+    assert.match(missingLauncher.stdout, /Launcher: horizon-launcher not found on PATH/);
+  }
 
   const env = runCli(['env', '--no-versions', '--json']);
   assert.equal(env.status, 0, env.stderr);
