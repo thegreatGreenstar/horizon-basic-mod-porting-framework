@@ -83,6 +83,7 @@ const TOOLS = [
         input: { type: 'string', description: 'Path to a mod directory, .jar, .zip or .hmod archive.' },
         out: { type: 'string', description: 'Output directory for extracted content.' },
         force: { type: 'boolean', description: 'Replace an existing output directory.', default: false },
+        inventory: { type: 'boolean', description: 'Also write inventory-report.txt listing source and class paths, sizes and SHA-256 digests without copying file bodies.', default: false },
       },
       required: ['input', 'out'],
       additionalProperties: false,
@@ -157,13 +158,14 @@ async function callTool(name, args = {}) {
     case 'extract': {
       const input = requireString(args, 'input');
       const out = requireString(args, 'out');
-      const result = extractMod(input, out, { force: Boolean(args.force) });
+      const result = extractMod(input, out, { force: Boolean(args.force), inventory: Boolean(args.inventory) });
       return asText({
         outDir: result.outDir,
         reportPath: result.reportPath,
         files: result.files,
         mod: result.mod,
         report: result.report,
+        inventory: result.inventory,
       });
     }
     case 'parity': {

@@ -40,7 +40,7 @@ node test/run-tests.mjs
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
-| `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, hybrid Fabric+Forge and conflicting-id manifests for metadata coverage |
+| `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, hybrid Fabric+Forge, conflicting-id and Forge coremod manifests with loader source patterns for metadata and classification coverage |
 
 Archive tests in `test/core.test.mjs` build synthetic zips in temp directories.
 They cover valid extraction, `..` and absolute-path entries, symlink entries,
@@ -51,6 +51,12 @@ They check the inner manifest and class counts with the nested jar recorded as
 the class origin, skipping jars deeper than the depth limit with a recorded
 reason, entry and size limits on nested archives, and temp-directory cleanup
 after failure. None of them use a real mod JAR.
+
+Extraction tests also cover a `src/main/resources` source tree, binary byte and
+digest preservation, overlapping output refusal, `--force` replacement,
+portable path and case-collision rejection, extraction caps and the opt-in
+source/class inventory. Inventory reports contain relative paths, sizes and
+digests only, never file bodies or absolute temporary paths.
 
 ## Manual smoke checks
 

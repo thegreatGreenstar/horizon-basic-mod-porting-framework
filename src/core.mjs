@@ -207,6 +207,11 @@ export function exists(p) {
   }
 }
 
+// Locale-independent ordering, so reports are identical on every host.
+export function comparePaths(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function walkFiles(root, visit, { skipDirs = ['.git', 'build', 'target', '.gradle', 'node_modules'] } = {}) {
   let count = 0;
   const stack = [root];
@@ -218,7 +223,7 @@ export function walkFiles(root, visit, { skipDirs = ['.git', 'build', 'target', 
     } catch {
       continue;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => comparePaths(a.name, b.name));
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
@@ -555,6 +560,40 @@ function accessWidenerText(value) {
   return asText(value);
 }
 
+function entrypointEvidence(metadata) {
+  const evidence = [];
+  for (const [key, value] of sortedObjectEntries(metadata?.entrypoints)) {
+    for (const entry of Array.isArray(value) ? value : [value]) {
+      const text = typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object'
+          ? asText(entry.value ?? entry.class ?? entry.name)
+          : null;
+      if (text) evidence.push(`${metadata.manifestPath || metadata.loader || 'manifest'} entrypoints.${key}=${text}`);
+    }
+  }
+  return evidence;
+}
+
+// Forge-family coremods are declared outside mods.toml. Record only the
+// signatures that are actually present so a normal Forge mod is not blocked.
+const FORGE_COREMOD_SERVICE = 'META-INF/services/cpw.mods.modlauncher.api.ITransformationService';
+
+function readForgeCoreModSignals(resRoot) {
+  const signals = [];
+  const manifest = firstExisting(resRoot, ['META-INF/MANIFEST.MF']);
+  if (manifest) {
+    for (const line of (readText(manifest) || '').split(/\r?\n/)) {
+      const match = line.match(/^(FMLCorePlugin|FMLCorePluginContainsFMLMod)\s*:\s*(.+)$/i);
+      if (match) signals.push(`META-INF/MANIFEST.MF ${match[1]}=${match[2].trim()}`);
+    }
+  }
+  if (exists(path.join(resRoot, 'META-INF/coremods.json'))) signals.push('META-INF/coremods.json');
+  if (exists(path.join(resRoot, FORGE_COREMOD_SERVICE))) signals.push(FORGE_COREMOD_SERVICE);
+  if (exists(path.join(resRoot, 'coremods'))) signals.push('coremods/');
+  return signals.sort();
+}
+
 // Manifest files the toolkit recognizes. Loaders are ordered by how specific
 // their metadata is: a Horizon package first, then Fabric, Quilt, NeoForge and
 // Forge. Legacy Forge (mcmod.info) and LiteLoader (litemod.json) are not read:
@@ -590,6 +629,7 @@ function emptyModMetadata() {
     portedFrom: null,
     accessWidener: null,
     accessTransformer: null,
+    coreMods: [],
     capabilities: [],
   };
 }
@@ -653,7 +693,10 @@ function readOneManifest(resRoot, candidate) {
     meta.loaderVersion = asText(toml.top.loaderVersion);
     addForgeDependencies(meta, toml.dependencies);
     meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
-    meta.accessTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
+    const declaredTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
+    meta.accessTransformer = declaredTransformer
+      ?? (exists(path.join(resRoot, 'META-INF/accesstransformer.cfg')) ? 'META-INF/accesstransformer.cfg' : null);
+    meta.coreMods = readForgeCoreModSignals(resRoot);
   }
   return meta;
 }
@@ -705,6 +748,8 @@ export function readModMetadata(resRoot) {
   mergeIdentityField(parsed, resRoot, 'id', conflicts);
   mergeIdentityField(parsed, resRoot, 'version', conflicts);
   meta.mixinConfigs = [...new Set(parsed.flatMap((entry) => entry.mixinConfigs ?? []))].sort();
+  meta.coreMods = [...new Set(parsed.flatMap((entry) => entry.coreMods ?? []))].sort();
+  meta.accessTransformer = parsed.map((entry) => entry.accessTransformer).find(Boolean) ?? null;
   meta.manifests = parsed.map((entry) => ({
     loader: entry.loader,
     path: relativeManifestPath(resRoot, entry),
@@ -829,8 +874,9 @@ const EVENT_PATTERNS = [
   { kind: 'mixin', re: /@Mixin\s*\(\s*(?:value\s*=\s*)?([A-Za-z0-9_$.]+\.class)/ },
   { kind: 'inject', re: /@(Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|ModifyConstant|Overwrite|WrapOperation|WrapWithCondition)\b/ },
   { kind: 'fabric-event', re: /\b(ClientTickEvents|ServerTickEvents|HudRenderCallback|WorldRenderEvents|ScreenEvents|KeyBindingHelper|PayloadTypeRegistry|ServerPlayConnectionEvents|PlayerBlockBreakEvents)\b/ },
-  { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|ClientTickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent)\b/ },
-  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint)\b/ },
+  { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|EventBusSubscriber|ClientTickEvent|ServerTickEvent|TickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent|RegisterEvent|FMLCommonSetupEvent|FMLClientSetupEvent|BuildCreativeModeTabContentsEvent|RegisterCapabilitiesEvent|ModLifecycleEvent|PlayerEvent|LevelEvent)\b/ },
+  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer)\b/ },
+  { kind: 'entrypoint', re: /(@Mod\b|ModLoadingContext|FMLModContainer|net\.minecraftforge\.fml|net\.neoforged\.fml)/ },
   { kind: 'registry', re: /\b(Registry\.register|Registries\.|DeferredRegister|BlockEntityType|EntityType|Item\.Properties)\b/ },
   { kind: 'config', re: /\b(YACL|YetAnotherConfigLib|ConfigScreen|ClothConfig|ConfigBuilder|ConfigManager)\b/ },
   { kind: 'keybind', re: /\b(KeyMapping|KeyBinding)\b/ },
@@ -842,7 +888,7 @@ const EVENT_PATTERNS = [
 ];
 
 const RISK_PATTERNS = [
-  { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher)\b/ },
+  { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher|IFMLLoadingPlugin|ITransformationService|FMLCorePlugin)\b/ },
   { kind: 'jni-native', re: /\b(System\.loadLibrary|System\.load\(|JNIEnv|com\.sun\.jna|Native\.load)\b/ },
   { kind: 'jvm-internals', re: /\b(sun\.misc\.Unsafe|java\.lang\.instrument|URLClassLoader|defineClass)\b/ },
   { kind: 'reflection', re: /\b(java\.lang\.reflect|Class\.forName|getDeclaredField|setAccessible)\b/ },
@@ -1135,8 +1181,9 @@ const API_MAP = [
     notes: 'Entrypoint interfaces are JVM specific. Map lifecycle work to Horizon load phases: Packages, Registration, Setup, Config, World.',
     detect: (ins) => {
       const events = eventList(ins, 'entrypoint');
-      const imports = importMatches(ins, /\b(ModInitializer|ClientModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint)\b/);
-      const evidence = [...eventEvidence(events), ...importEvidence(imports)];
+      const imports = importMatches(ins, /\b(ModInitializer|ClientModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer|ModLoadingContext)\b/);
+      const manifest = entrypointEvidence(ins.metadata);
+      const evidence = [...manifest, ...eventEvidence(events), ...importEvidence(imports)];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
     },
@@ -1182,8 +1229,10 @@ const API_MAP = [
     notes: 'The Java event bus does not exist on Horizon. Forge/NeoForge event names map to Hooks by name, not by shared runtime.',
     detect: (ins) => {
       const events = eventList(ins, 'neoforge-event');
-      if (!events.length) return null;
-      return { count: events.length, evidence: eventEvidence(events) };
+      const imports = importMatches(ins, /\b(net\.minecraftforge\.event|net\.minecraftforge\.eventbus|net\.neoforged\.bus|net\.neoforged\.neoforge\.event)\b/);
+      const evidence = [...eventEvidence(events), ...importEvidence(imports)];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
     },
   },
   {
@@ -1292,15 +1341,18 @@ const API_MAP = [
   {
     id: 'access-widener',
     category: 'access',
-    java: 'Fabric access widener / access transformer',
-    horizon: 'Rewrite access through Hooks or pinned native mixin; no Java access widener is loaded',
+    java: 'Fabric / Quilt access widener or Forge / NeoForge access transformer',
+    horizon: 'Rewrite access through Hooks or pinned native mixin; no Java access widener or access transformer is loaded',
     status: 'partial',
     requirement: 'Replace widened or transformed access with public Horizon APIs, Hooks or a pinned native mixin.',
-    verification: 'Build the port and show the formerly widened behaviour working without a Java access widener.',
-    notes: 'Horizon does not load Fabric access widener files.',
+    verification: 'Build the port and show the formerly widened behaviour working without a Java access widener or access transformer.',
+    notes: 'Horizon does not load Fabric or Quilt access widener files or Forge and NeoForge access transformers.',
     detect: (ins) => {
       const events = eventList(ins, 'accesswidener');
-      const manifest = ins.metadata?.accessWidener ? [`metadata accessWidener=${ins.metadata.accessWidener}`] : [];
+      const manifest = [
+        ins.metadata?.accessWidener ? `metadata accessWidener=${ins.metadata.accessWidener}` : null,
+        ins.metadata?.accessTransformer ? `metadata accessTransformer=${ins.metadata.accessTransformer}` : null,
+      ].filter(Boolean);
       const evidence = [...eventEvidence(events), ...manifest];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
@@ -1345,11 +1397,12 @@ const API_MAP = [
     blocking: true,
     requirement: 'Replace JVM bytecode transformation with Hooks or a pinned native mixin, then verify the changed behaviour.',
     verification: 'Show the redesigned code and a scenario test covering every transformed target.',
-    notes: 'Blocking for baseline scaffolding: Horizon has no JVM bytecode transformation runtime.',
+    notes: 'Blocking for baseline scaffolding: Horizon has no JVM bytecode transformation runtime. Raised only when a coremod, ASM or ModLauncher signature is observed.',
     detect: (ins) => {
       const signals = signalList(ins, 'coremod-asm');
-      const imports = importMatches(ins, /\b(org\.objectweb\.asm|cpw\.mods\.modlauncher|IClassTransformer|ILaunchPluginService)\b/);
-      const evidence = [...signalEvidence(signals), ...importEvidence(imports)];
+      const imports = importMatches(ins, /\b(org\.objectweb\.asm|cpw\.mods\.modlauncher|IClassTransformer|ILaunchPluginService|ITransformationService|IFMLLoadingPlugin|FMLCorePlugin)\b/);
+      const metadata = (ins.metadata?.coreMods ?? []).map((entry) => `metadata coremod=${entry}`);
+      const evidence = [...signalEvidence(signals), ...importEvidence(imports), ...metadata];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
     },
@@ -1506,15 +1559,6 @@ export function classifyInspection(inspection, mapping = mapJavaToHorizon(inspec
   const supported = mappings.filter((m) => m.status === 'supported');
   const partial = mappings.filter((m) => m.status === 'partial');
   const unsupported = mappings.filter((m) => m.status === 'unsupported' && !m.blocking);
-  const reasons = [];
-
-  if (!hasManifest) reasons.push('No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.');
-  if (blockers.length) {
-    reasons.push(`Blocking runtime feature(s): ${blockers.map((m) => m.id).sort().join(', ')}.`);
-  }
-  if (!mappings.length) reasons.push('No recognized mod features or content were detected.');
-  if (partial.length) reasons.push(`Manual rewrite required for: ${partial.map((m) => m.id).sort().join(', ')}.`);
-  if (unsupported.length) reasons.push(`No direct mapping for: ${unsupported.map((m) => m.id).sort().join(', ')}.`);
 
   let classification;
   if (!hasManifest || blockers.length || !mappings.length) {
@@ -1527,11 +1571,21 @@ export function classifyInspection(inspection, mapping = mapJavaToHorizon(inspec
     classification = "Doesn't-run";
   }
 
+  // Fixed order so one inspection always yields the same reason list:
+  // cause reasons by severity, then the note that explains the label.
+  const reasons = [];
+  if (!hasManifest) reasons.push('No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.');
+  if (blockers.length) {
+    reasons.push(`Blocking runtime feature(s): ${blockers.map((m) => m.id).sort().join(', ')}.`);
+  }
+  if (!mappings.length) reasons.push('No recognized mod features or content were detected.');
+  if (partial.length) reasons.push(`Manual rewrite required for: ${partial.map((m) => m.id).sort().join(', ')}.`);
+  if (unsupported.length) reasons.push(`No direct mapping for: ${unsupported.map((m) => m.id).sort().join(', ')}.`);
   if (classification === 'Works') {
-    reasons.unshift('All detected features are supported for carry-over or direct scaffolding.');
+    reasons.push('All detected features are supported for carry-over or direct scaffolding.');
   }
   if (classification === "Doesn't-run" && !hasManifest) {
-    reasons.unshift('Static triage cannot start a baseline port without a recognized manifest.');
+    reasons.push('Static triage cannot start a baseline port without a recognized manifest.');
   }
 
   const total = mappings.length || 1;
@@ -1569,100 +1623,232 @@ function safeRelativeInside(root, file) {
   return rel;
 }
 
-function copyFileTracked(from, to, rel, records) {
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.copyFileSync(from, to);
-  records.push({ path: rel, sha256: sha256File(to) });
+function isPathInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
-export function extractMod(input, outDir, { force = false } = {}) {
+// Reject names that cannot be represented on common filesystems. A mod may be
+// extracted on Linux and copied to Windows or macOS later, so the check does
+// not depend on the current platform.
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+export function portablePathProblem(rel) {
+  if (typeof rel !== 'string' || rel === '') return 'path is empty';
+  if (rel.includes('\0')) return 'path contains a NUL byte';
+  if (rel.includes('\\')) return 'path contains a backslash separator';
+  if (path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) return 'path is absolute';
+  if (Buffer.byteLength(rel) > 1024) return 'path is longer than 1024 bytes';
+  for (const segment of rel.split('/')) {
+    if (!segment || segment === '.' || segment === '..') return `path segment ${JSON.stringify(segment)} is not allowed`;
+    if (/[\u0000-\u001f<>:"|?*]/.test(segment)) return 'path contains a character that is not portable across filesystems';
+    if (/[. ]$/.test(segment)) return 'path segment ends with a dot or space';
+    if (WINDOWS_RESERVED_NAME.test(segment)) return `path segment ${JSON.stringify(segment)} is reserved on Windows`;
+    if (Buffer.byteLength(segment) > 255) return 'path segment is longer than 255 bytes';
+  }
+  return null;
+}
+
+function assertPortablePath(rel, label) {
+  const problem = portablePathProblem(rel);
+  if (problem) throw new Error(`${label} ${JSON.stringify(rel)} is not portable: ${problem}`);
+}
+
+// Case-insensitive and Unicode-normalized collision detection, because two
+// paths that differ only by case or normalization are one file on Windows or
+// macOS.
+function createPathClaims() {
+  const exact = new Set();
+  const folded = new Map();
+  return {
+    add(rel) {
+      if (exact.has(rel)) return false;
+      const key = rel.normalize('NFC').toLowerCase();
+      const previous = folded.get(key);
+      if (previous !== undefined && previous !== rel) {
+        throw new Error(`Output paths collide on case-insensitive filesystems: ${JSON.stringify(previous)} and ${JSON.stringify(rel)}`);
+      }
+      exact.add(rel);
+      folded.set(key, rel);
+      return true;
+    },
+  };
+}
+
+function createExtractionBudget(limits) {
+  let entries = 0;
+  let total = 0;
+  return {
+    add(bytes, rel) {
+      entries += 1;
+      if (entries > limits.maxEntries) {
+        throw new Error(`Extraction has more than ${limits.maxEntries} files at ${JSON.stringify(rel)}`);
+      }
+      if (bytes > limits.maxEntryBytes) {
+        throw new Error(`Extraction file ${JSON.stringify(rel)} is ${formatBytes(bytes)}, over the ${formatBytes(limits.maxEntryBytes)} per-file limit`);
+      }
+      total += bytes;
+      if (total > limits.maxTotalBytes) {
+        throw new Error(`Extraction expands to more than the ${formatBytes(limits.maxTotalBytes)} total limit at ${JSON.stringify(rel)}`);
+      }
+    },
+  };
+}
+
+function resolveOutputPath(root, ...parts) {
+  const full = path.resolve(root, ...parts);
+  const rel = path.relative(root, full);
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`Refusing to write outside the extraction directory: ${JSON.stringify(parts.join('/'))}`);
+  }
+  return full;
+}
+
+function copyFileTracked(from, to, rel, records, budget) {
+  const stat = fs.statSync(from);
+  budget.add(stat.size, rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+  records.push({ path: rel, bytes: stat.size, sha256: sha256File(to) });
+}
+
+const INVENTORY_KINDS = new Map([
+  ['.java', 'java'],
+  ['.kt', 'kotlin'],
+  ['.kts', 'kotlin'],
+  ['.class', 'class'],
+]);
+
+// Opt-in clean-room inventory: file identity, size and digest only. Bodies are
+// never copied into the output or embedded in the report.
+export function buildSourceInventory(root, { limits = {} } = {}) {
+  const resolved = resolveArchiveLimits(limits);
+  const budget = createExtractionBudget(resolved);
+  const files = [];
+  walkFiles(root, (file) => {
+    const kind = INVENTORY_KINDS.get(path.extname(file).toLowerCase());
+    if (!kind) return;
+    const rel = relative(root, file);
+    assertPortablePath(rel, 'Inventory path');
+    const stat = fs.statSync(file);
+    budget.add(stat.size, rel);
+    files.push({ path: rel, kind, bytes: stat.size, sha256: sha256File(file) });
+  });
+  files.sort((a, b) => comparePaths(a.path, b.path));
+  const counts = { java: 0, kotlin: 0, class: 0 };
+  let bytes = 0;
+  for (const entry of files) {
+    counts[entry.kind] += 1;
+    bytes += entry.bytes;
+  }
+  return { files, counts, total: files.length, bytes };
+}
+
+function reportValue(value) {
+  const text = String(value ?? 'unknown').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  return text || 'unknown';
+}
+
+function inventoryReport(metadata, sourceType, inventory) {
+  return [
+    '# Horizon port kit source/class inventory',
+    '# Deterministic output: sorted relative paths, sizes and SHA-256 digests. File bodies are not copied.',
+    `mod: ${reportValue(metadata.id)} (${reportValue(metadata.name)}) version=${reportValue(metadata.version)} loader=${reportValue(metadata.loader)}`,
+    `source-type: ${sourceType}`,
+    `java: ${inventory.counts.java}`,
+    `kotlin: ${inventory.counts.kotlin}`,
+    `class: ${inventory.counts.class}`,
+    `files: ${inventory.total}`,
+    `bytes: ${inventory.bytes}`,
+    ...inventory.files.map((entry) => `sha256 ${entry.sha256}  ${entry.bytes}  ${entry.path}`),
+    '',
+  ].join('\n');
+}
+
+export function extractMod(input, outDir, { force = false, inventory = false, limits = {} } = {}) {
   if (!outDir) throw new Error('extractMod requires an output directory');
   const inputAbs = path.resolve(String(input));
   const outAbs = path.resolve(String(outDir));
   if (outAbs === path.parse(outAbs).root) throw new Error('Refusing to use a filesystem root as the output directory');
-  if (outAbs === inputAbs || inputAbs.startsWith(outAbs + path.sep)) {
+  if (outAbs === inputAbs || isPathInside(outAbs, inputAbs)) {
     throw new Error('Refusing to extract into a directory that contains the input');
   }
-  if (fs.existsSync(outAbs)) {
-    if (!force) throw new Error(`Output already exists: ${outAbs}. Use --force to replace it.`);
-    fs.rmSync(outAbs, { recursive: true, force: true });
+  if (isPathInside(inputAbs, outAbs)) {
+    throw new Error('Refusing to extract into a directory inside the input');
   }
-  fs.mkdirSync(outAbs, { recursive: true });
+  if (fs.existsSync(outAbs) && !force) {
+    throw new Error(`Output already exists: ${outAbs}. Use --force to replace it.`);
+  }
 
-  const mat = materialize(inputAbs);
+  const resolvedLimits = resolveArchiveLimits(limits);
+  const mat = materialize(inputAbs, resolvedLimits);
+  fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+  // Write into a sibling staging directory first, so a failure never leaves a
+  // half-written output or destroys an existing one that --force would replace.
+  const staging = fs.mkdtempSync(path.join(path.dirname(outAbs), `.${path.basename(outAbs)}.tmp-`));
+  let staged = true;
   try {
     const resRoot = resourceRoot(mat.root);
     const metadata = readModMetadata(resRoot);
     const mixins = readMixinConfigs(resRoot, metadata);
     const content = scanContent(resRoot);
     const records = [];
-    const seen = new Set();
+    const claims = createPathClaims();
+    const budget = createExtractionBudget(resolvedLimits);
+
+    const copyResource = (srcFile, rel) => {
+      assertPortablePath(rel, 'Resource path');
+      if (!claims.add(rel)) return;
+      copyFileTracked(srcFile, resolveOutputPath(staging, 'resources', rel), rel, records, budget);
+    };
 
     const addPath = (srcFile) => {
       if (!srcFile || !exists(srcFile)) return;
       const rel = safeRelativeInside(resRoot, srcFile);
-      if (!rel || seen.has(rel)) return;
-      seen.add(rel);
-      copyFileTracked(srcFile, path.join(outAbs, 'resources', rel), rel, records);
+      if (!rel || rel === '.') return;
+      copyResource(srcFile, rel);
     };
 
     const copyDir = (relDir) => {
       const srcDir = path.join(resRoot, relDir);
       if (!exists(srcDir)) return;
-      copyTree(srcDir, path.join(outAbs, 'resources', relDir), (rel) => {
-        const recordRel = `${relDir}/${rel}`;
-        if (!seen.has(recordRel)) {
-          seen.add(recordRel);
-          records.push({
-            path: recordRel,
-            sha256: sha256File(path.join(outAbs, 'resources', recordRel)),
-          });
-        }
+      walkFiles(srcDir, (file) => {
+        copyResource(file, `${relDir}/${relative(srcDir, file)}`);
       });
     };
 
     copyDir('assets');
     copyDir('data');
 
-    if (metadata.manifestPath) {
-      const manifestRel = safeRelativeInside(resRoot, metadata.manifestPath);
-      if (manifestRel) {
-        seen.add(manifestRel);
-        copyFileTracked(metadata.manifestPath, path.join(outAbs, 'resources', manifestRel), manifestRel, records);
-      }
-    }
+    addPath(metadata.manifestPath);
     for (const config of mixins) {
       const rel = String(config.path).replace(/^\/+/, '');
-      if (rel && !seen.has(rel)) {
-        const full = path.join(resRoot, rel);
-        if (exists(full)) {
-          seen.add(rel);
-          copyFileTracked(full, path.join(outAbs, 'resources', rel), rel, records);
-        }
-      }
+      if (!rel) continue;
+      const problem = portablePathProblem(rel);
+      if (problem) throw new Error(`Mixin config path ${JSON.stringify(rel)} is not safe: ${problem}`);
+      addPath(path.join(resRoot, rel));
     }
-    for (const rel of ['pack.mcmeta']) {
-      if (!seen.has(rel)) addPath(path.join(resRoot, rel));
-    }
+    addPath(path.join(resRoot, 'pack.mcmeta'));
     if (exists(resRoot)) {
       let rootEntries = [];
       try {
-        rootEntries = fs.readdirSync(resRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+        rootEntries = fs.readdirSync(resRoot, { withFileTypes: true }).sort((a, b) => comparePaths(a.name, b.name));
       } catch {
         rootEntries = [];
       }
       for (const entry of rootEntries) {
         if (!entry.isFile() || !/\.accesswidener$/i.test(entry.name)) continue;
-        if (!seen.has(entry.name)) addPath(path.join(resRoot, entry.name));
+        addPath(path.join(resRoot, entry.name));
       }
     }
 
-    records.sort((a, b) => a.path.localeCompare(b.path));
+    records.sort((a, b) => comparePaths(a.path, b.path));
+    const manifestRel = metadata.manifestPath ? safeRelativeInside(resRoot, metadata.manifestPath) : null;
     const reportLines = [
       '# Horizon port kit extraction report',
       '# Deterministic output: sorted relative paths and SHA-256 digests, no timestamps.',
-      `mod: ${metadata.id ?? 'unknown'} (${metadata.name ?? 'unknown'}) version=${metadata.version ?? 'unknown'} loader=${metadata.loader ?? 'unknown'}`,
-      `manifest: ${metadata.manifestPath ? relative(resRoot, metadata.manifestPath) : 'none'}`,
+      `mod: ${reportValue(metadata.id)} (${reportValue(metadata.name)}) version=${reportValue(metadata.version)} loader=${reportValue(metadata.loader)}`,
+      `manifest: ${manifestRel ?? 'none'}`,
       `assets: ${content.assets.total}`,
       `data: ${content.data.total}`,
       `files: ${records.length}`,
@@ -1670,8 +1856,25 @@ export function extractMod(input, outDir, { force = false } = {}) {
       '',
     ];
     const report = reportLines.join('\n');
-    fs.writeFileSync(path.join(outAbs, 'extraction-report.txt'), report, 'utf8');
-    return {
+    fs.writeFileSync(resolveOutputPath(staging, 'extraction-report.txt'), report, 'utf8');
+
+    let inventoryResult;
+    if (inventory) {
+      const sourceInventory = buildSourceInventory(mat.root, { limits: resolvedLimits });
+      const invReport = inventoryReport(metadata, mat.sourceType, sourceInventory);
+      fs.writeFileSync(resolveOutputPath(staging, 'inventory-report.txt'), invReport, 'utf8');
+      inventoryResult = {
+        reportPath: path.join(outAbs, 'inventory-report.txt'),
+        report: invReport,
+        ...sourceInventory,
+      };
+    }
+
+    if (fs.existsSync(outAbs)) fs.rmSync(outAbs, { recursive: true, force: true });
+    fs.renameSync(staging, outAbs);
+    staged = false;
+
+    const result = {
       outDir: outAbs,
       reportPath: path.join(outAbs, 'extraction-report.txt'),
       files: records.map((record) => record.path),
@@ -1684,7 +1887,10 @@ export function extractMod(input, outDir, { force = false } = {}) {
       },
       report,
     };
+    if (inventoryResult) result.inventory = inventoryResult;
+    return result;
   } finally {
+    if (staged) fs.rmSync(staging, { recursive: true, force: true });
     mat.cleanup();
   }
 }
@@ -2324,6 +2530,24 @@ function probeJsonCommand(binary, args, env, timeout) {
   }
 }
 
+// Pick the per-user data directory for the Horizon home. Windows uses the
+// local, non-roaming application data folder from the Known Folders API.
+// macOS uses Application Support, the per-user location for app data files.
+// Everywhere else follows the XDG base directory spec by convention, including
+// the BSDs, where an empty or relative XDG_DATA_HOME is ignored.
+export function resolveDataHome(env = process.env, home = env.HOME || env.USERPROFILE || os.homedir(), platform = process.platform) {
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA;
+    if (localAppData && path.win32.isAbsolute(localAppData)) return localAppData;
+    return path.win32.join(home, 'AppData', 'Local');
+  }
+  if (platform === 'darwin') {
+    return path.posix.join(home, 'Library', 'Application Support');
+  }
+  const xdg = env.XDG_DATA_HOME && path.posix.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : null;
+  return xdg || path.posix.join(home, '.local', 'share');
+}
+
 function directoryState(dir, exists) {
   let entries = null;
   if (exists) {
@@ -2427,7 +2651,8 @@ export function probeHorizonEnv(options = {}) {
     }
   }
 
-  const horizonHomePath = env.HORIZON_HOME || path.join(home, '.local', 'share', 'horizon');
+  const dataHome = resolveDataHome(env, home);
+  const horizonHomePath = env.HORIZON_HOME || path.join(dataHome, 'horizon');
   const horizonHomeSource = env.HORIZON_HOME ? 'HORIZON_HOME' : 'default';
   const gameDirPath = options.gameDir || env.HORIZON_GAME_DIR || horizonHomePath;
   const gameDirSource = options.gameDir ? 'option' : env.HORIZON_GAME_DIR ? 'HORIZON_GAME_DIR' : horizonHomeSource;

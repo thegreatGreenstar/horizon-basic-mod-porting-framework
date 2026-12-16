@@ -151,6 +151,28 @@ These reference fields remain unsupported and are not guessed:
   [HORIZON-NATIVE-MIXINS]. Exact native-route fields remain *(unverified)*
   until the native-route pages are read fully.
 
+## Triage classification rubric
+
+The toolkit's static triage uses three labels. They describe what a Horizon port
+needs, not whether the original JAR can run.
+
+- `Works`: every detected feature has a deterministic carry-over or scaffold
+  target. Content-only mods are the common case. Horizon loads Rust mods only,
+  so this never means Java code runs [HORIZON-MODPACKS].
+- `Partly`: at least one feature needs a manual Rust rewrite with Hooks, Parts or
+  client render hooks, but a baseline scaffold exists [HORIZON-HOOKS].
+- `Doesn't-run`: no baseline port can start without a redesign or missing
+  information, such as a missing manifest, JNI native library, JVM coremod or
+  ASM transformation, or JVM instrumentation. It is a triage result, not a ban
+  on porting [HORIZON-MODPACKS].
+
+The score is `round(100 * (supported + 0.5 * partial) / max(total, 1))`. It is
+mapping coverage, not a success probability. Reasons follow a fixed order:
+missing manifest, blocking features, no detected features, partial rewrite,
+non-blocking unsupported mappings, then the label note. Id lists are sorted.
+`docs/porting-playbook.md` has the full rule order, worked score examples and
+the count fields.
+
 ## Build, check, run and install
 
 - The `cargo horizon-mod` subcommands observed are `new` (content, native or

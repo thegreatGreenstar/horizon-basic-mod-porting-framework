@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   materialize,
@@ -19,6 +20,8 @@ import {
   compareParityToText,
   parseEvidenceText,
   extractMod,
+  buildSourceInventory,
+  portablePathProblem,
   buildReport,
   renderReport,
   reportMod,
@@ -29,6 +32,7 @@ import {
   hookMappingSource,
   probeHorizonEnv,
   probeHorizonEnvToText,
+  resolveDataHome,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -623,6 +627,117 @@ test('classifyMod identifies Partly, Works and Doesnt-run fixtures', (t) => {
   assert.ok(noManifest.reasons.some((reason) => reason.includes('manifest')));
 });
 
+function triageFixture(t, { id = 'rubricmod', manifest = true, files = {} } = {}) {
+  const dir = tempDir(t);
+  if (manifest) writeFile(dir, 'fabric.mod.json', makeFabricManifest(id, id));
+  for (const [rel, content] of Object.entries(files)) writeFile(dir, rel, content);
+  return dir;
+}
+
+function assertDeterministicTriage(result) {
+  assert.deepEqual(result.blockers, [...result.blockers].sort());
+  assert.deepEqual(result.partial, [...result.partial].sort());
+  assert.deepEqual(result.unsupported, [...result.unsupported].sort());
+  assert.deepEqual(result.reasons, [...new Set(result.reasons)]);
+}
+
+test('classification rubric covers each label path with deterministic reasons', (t) => {
+  const contentOnly = triageFixture(t, {
+    id: 'contentonly',
+    files: {
+      'assets/contentonly/lang/en_us.json': '{"item.contentonly.ruby":"Ruby"}\n',
+      'data/contentonly/recipes/ruby.json': '{"type":"minecraft:crafting_shapeless"}\n',
+    },
+  });
+  const works = classifyMod(contentOnly);
+  assert.equal(works.classification, 'Works');
+  assert.equal(works.score, 100);
+  assert.deepEqual(works.counts, { supported: 3, partial: 0, unsupported: 0, blocking: 0, total: 3 });
+  assert.deepEqual(works.reasons, ['All detected features are supported for carry-over or direct scaffolding.']);
+  assert.deepEqual(works.blockers, []);
+  assert.deepEqual(works.partial, []);
+  assert.deepEqual(works.unsupported, []);
+
+  const partialOnly = triageFixture(t, {
+    id: 'partialonly',
+    files: {
+      'src/main/java/dev/example/Init.java': 'package dev.example;\nimport net.fabricmc.api.ModInitializer;\npublic class Init implements ModInitializer {}\n',
+    },
+  });
+  const partly = classifyMod(partialOnly);
+  assert.equal(partly.classification, 'Partly');
+  assert.equal(partly.score, 67);
+  assert.deepEqual(partly.counts, { supported: 1, partial: 2, unsupported: 0, blocking: 0, total: 3 });
+  assert.deepEqual(partly.reasons, ['Manual rewrite required for: entrypoint, java-source.']);
+  assert.deepEqual(partly.partial, ['entrypoint', 'java-source']);
+
+  const reflection = triageFixture(t, {
+    id: 'reflectmod',
+    files: {
+      'src/main/java/dev/example/Reflect.java': 'package dev.example;\npublic class Reflect { Object o = Class.forName("java.lang.String"); }\n',
+    },
+  });
+  const nonBlocking = classifyMod(reflection);
+  assert.equal(nonBlocking.classification, 'Partly');
+  assert.equal(nonBlocking.score, 50);
+  assert.deepEqual(nonBlocking.counts, { supported: 1, partial: 1, unsupported: 1, blocking: 0, total: 3 });
+  assert.deepEqual(nonBlocking.reasons, ['Manual rewrite required for: java-source.', 'No direct mapping for: reflection.']);
+  assert.deepEqual(nonBlocking.blockers, []);
+  assert.deepEqual(nonBlocking.unsupported, ['reflection']);
+
+  const blocked = triageFixture(t, {
+    id: 'blockedmod',
+    files: {
+      'src/main/java/dev/example/Blocked.java': [
+        'package dev.example;',
+        'import org.objectweb.asm.ClassReader;',
+        'public class Blocked {',
+        '  Object unsafe = sun.misc.Unsafe.class;',
+        '  static { System.loadLibrary("blocked_native"); }',
+        '}',
+        '',
+      ].join('\n'),
+    },
+  });
+  const doesNotRun = classifyMod(blocked);
+  assert.equal(doesNotRun.classification, "Doesn't-run");
+  assert.equal(doesNotRun.score, 30);
+  assert.deepEqual(doesNotRun.counts, { supported: 1, partial: 1, unsupported: 0, blocking: 3, total: 5 });
+  assert.deepEqual(doesNotRun.reasons, [
+    'Blocking runtime feature(s): coremod-asm, jni-native, jvm-internals.',
+    'Manual rewrite required for: java-source.',
+  ]);
+  assert.deepEqual(doesNotRun.blockers, ['coremod-asm', 'jni-native', 'jvm-internals']);
+  assert.deepEqual(doesNotRun.unsupported, ['coremod-asm', 'jni-native', 'jvm-internals']);
+
+  const missing = triageFixture(t, {
+    manifest: false,
+    files: { 'Thing.java': 'public class Thing {}\n' },
+  });
+  const noManifest = classifyMod(missing);
+  assert.equal(noManifest.classification, "Doesn't-run");
+  assert.equal(noManifest.score, 50);
+  assert.deepEqual(noManifest.counts, { supported: 0, partial: 1, unsupported: 0, blocking: 0, total: 1 });
+  assert.deepEqual(noManifest.reasons, [
+    'No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.',
+    'Manual rewrite required for: java-source.',
+    'Static triage cannot start a baseline port without a recognized manifest.',
+  ]);
+
+  const unsupportedOnly = classifyInspection(
+    { metadata: { loader: 'fabric' } },
+    { mappings: [{ id: 'reflection', status: 'unsupported', blocking: false }] },
+  );
+  assert.equal(unsupportedOnly.classification, "Doesn't-run");
+  assert.equal(unsupportedOnly.score, 0);
+  assert.deepEqual(unsupportedOnly.reasons, ['No direct mapping for: reflection.']);
+
+  for (const [input, result] of [[contentOnly, works], [partialOnly, partly], [reflection, nonBlocking], [blocked, doesNotRun], [missing, noManifest]]) {
+    assertDeterministicTriage(result);
+    assert.deepEqual(classifyMod(input), result);
+  }
+});
+
 test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets', () => {
   const inspection = inspectMod(FIXTURE);
   const mapping = mapJavaToHorizon(inspection);
@@ -725,6 +840,48 @@ test('the report cites the pinned hook source and the counterparts doc', () => {
   assert.ok(report.includes('NeoForge counterparts: docs/design/mod-api/neoforge-extensions.md'));
 });
 
+test('per-loader heuristics map Quilt, Forge and NeoForge signals honestly', () => {
+  const quiltInspection = inspectMod(path.join(LOADERS, 'quilt-mod'));
+  const quilt = mapJavaToHorizon(quiltInspection);
+  const quiltIds = quilt.mappings.map((entry) => entry.id);
+  assert.ok(quiltIds.includes('loader-manifest'));
+  assert.ok(quiltIds.includes('entrypoint'));
+  assert.ok(quiltIds.includes('access-widener'));
+  const quiltEntry = quilt.mappings.find((entry) => entry.id === 'entrypoint');
+  assert.equal(quiltEntry.status, 'partial');
+  assert.ok(quiltEntry.evidence.some((line) => line.includes('entrypoints.main=org.example.quiltsample.QuiltSample')));
+  const quiltAccess = quilt.mappings.find((entry) => entry.id === 'access-widener');
+  assert.ok(quiltAccess.evidence.some((line) => line.includes('quiltsample.accesswidener')));
+
+  const forgeInspection = inspectMod(path.join(LOADERS, 'forge-mod'));
+  const forge = mapJavaToHorizon(forgeInspection);
+  const forgeIds = forge.mappings.map((entry) => entry.id);
+  assert.ok(forgeIds.includes('entrypoint'));
+  assert.ok(forgeIds.includes('neoforge-events'));
+  assert.ok(!forgeIds.includes('coremod-asm'));
+  assert.deepEqual(classifyInspection(forgeInspection, forge).blockers, []);
+
+  const neoInspection = inspectMod(path.join(LOADERS, 'neoforge-mod'));
+  const neo = mapJavaToHorizon(neoInspection);
+  const neoIds = neo.mappings.map((entry) => entry.id);
+  assert.ok(neoIds.includes('entrypoint'));
+  assert.ok(neoIds.includes('neoforge-events'));
+  assert.ok(neoIds.includes('access-widener'));
+  assert.ok(!neoIds.includes('coremod-asm'));
+  const neoAccess = neo.mappings.find((entry) => entry.id === 'access-widener');
+  assert.ok(neoAccess.evidence.some((line) => line.includes('META-INF/accesstransformer.cfg')));
+  assert.equal(classifyInspection(neoInspection, neo).classification, 'Partly');
+
+  const coremodInspection = inspectMod(path.join(LOADERS, 'forge-coremod-mod'));
+  const coremod = classifyInspection(coremodInspection, mapJavaToHorizon(coremodInspection));
+  assert.equal(coremod.classification, "Doesn't-run");
+  assert.deepEqual(coremod.blockers, ['coremod-asm']);
+  const coremodMapping = mapJavaToHorizon(coremodInspection).mappings.find((entry) => entry.id === 'coremod-asm');
+  assert.equal(coremodMapping.status, 'unsupported');
+  assert.equal(coremodMapping.blocking, true);
+  assert.ok(coremodMapping.evidence.some((line) => line.includes('FMLCorePlugin')));
+});
+
 test('extractMod writes deterministic resources, digests and report', (t) => {
   const outA = path.join(tempDir(t), 'a');
   const outB = path.join(tempDir(t), 'b');
@@ -750,6 +907,174 @@ test('extractMod writes deterministic resources, digests and report', (t) => {
   const jarExtract = extractMod(JAR, jarOut);
   assert.ok(jarExtract.files.includes('assets/samplecraft/lang/en_us.json'));
   assert.ok(jarExtract.files.includes('fabric.mod.json'));
+});
+
+test('extractMod reads a source-tree resource root, preserves binary bytes and stays deterministic', (t) => {
+  const dir = tempDir(t);
+  const mod = path.join(dir, 'mod');
+  writeFile(mod, 'src/main/resources/fabric.mod.json', makeFabricManifest('binarymod'));
+  writeFile(mod, 'src/main/resources/assets/binarymod/lang/en_us.json', '{"a":"b"}\n');
+  writeFile(mod, 'src/main/resources/data/binarymod/recipe/shaped.json', '{"type":"minecraft:crafting_shaped"}\n');
+  const binary = Buffer.from([0x00, 0xff, 0x10, 0x7f, 0x80, 0x0a, 0x0d, 0x1b]);
+  const binRel = 'assets/binarymod/textures/block/raw.bin';
+  const binPath = path.join(mod, 'src/main/resources', binRel);
+  fs.mkdirSync(path.dirname(binPath), { recursive: true });
+  fs.writeFileSync(binPath, binary);
+
+  const outA = path.join(dir, 'out-a');
+  const outB = path.join(dir, 'out-b');
+  const first = extractMod(mod, outA);
+  const second = extractMod(mod, outB);
+  assert.equal(first.report, second.report);
+  assert.deepEqual(first.files, second.files);
+  assert.deepEqual(fs.readFileSync(path.join(outA, 'resources', binRel)), binary);
+  assert.equal(first.digests[binRel], crypto.createHash('sha256').update(binary).digest('hex'));
+  assert.ok(first.files.includes('fabric.mod.json'));
+  assert.ok(first.files.includes('assets/binarymod/lang/en_us.json'));
+  assert.ok(first.files.includes('data/binarymod/recipe/shaped.json'));
+  for (const leak of [outA, outB, dir]) assert.ok(!first.report.includes(leak), `report leaked ${leak}`);
+});
+
+test('extractMod refuses overlapping paths and replaces existing output only with force', (t) => {
+  const dir = tempDir(t);
+  const out = path.join(dir, 'out');
+  const first = extractMod(FIXTURE, out);
+  const sentinel = path.join(out, 'sentinel.txt');
+  fs.writeFileSync(sentinel, 'keep');
+  assert.throws(() => extractMod(FIXTURE, out), /already exists/);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep');
+  const forced = extractMod(FIXTURE, out, { force: true });
+  assert.equal(forced.report, first.report);
+  assert.equal(fs.existsSync(sentinel), false);
+
+  assert.throws(() => extractMod(FIXTURE, path.join(FIXTURE, 'generated')), /inside the input/);
+  assert.equal(fs.existsSync(path.join(FIXTURE, 'generated')), false);
+
+  const outer = path.join(dir, 'outer');
+  const inner = path.join(outer, 'mods', 'inner');
+  writeFile(inner, 'fabric.mod.json', makeFabricManifest('innermod'));
+  fs.writeFileSync(path.join(outer, 'sentinel.txt'), 'keep');
+  assert.throws(() => extractMod(inner, outer), /contains the input/);
+  assert.equal(fs.readFileSync(path.join(outer, 'sentinel.txt'), 'utf8'), 'keep');
+
+  assert.throws(() => extractMod(FIXTURE, path.parse(dir).root), /filesystem root/);
+});
+
+test('extractMod rejects non-portable paths and case collisions without leaving output', (t) => {
+  const dir = tempDir(t);
+  const bad = path.join(dir, 'bad');
+  writeFile(bad, 'src/main/resources/fabric.mod.json', makeFabricManifest('badmod'));
+  if (process.platform !== 'win32') {
+    writeFile(bad, 'src/main/resources/assets/badmod/bad:name.txt', 'x');
+    assert.throws(() => extractMod(bad, path.join(dir, 'bad-out')), /not portable/);
+    assert.equal(fs.existsSync(path.join(dir, 'bad-out')), false);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['bad']);
+  }
+
+  const collide = path.join(dir, 'collide');
+  writeFile(collide, 'src/main/resources/fabric.mod.json', makeFabricManifest('collidemod'));
+  writeFile(collide, 'src/main/resources/assets/collidemod/Foo.txt', 'upper');
+  writeFile(collide, 'src/main/resources/assets/collidemod/foo.txt', 'lower');
+  const names = fs.readdirSync(path.join(collide, 'src/main/resources/assets/collidemod'));
+  if (names.length === 2) {
+    assert.throws(() => extractMod(collide, path.join(dir, 'collide-out')), /collide on case-insensitive/);
+    assert.equal(fs.existsSync(path.join(dir, 'collide-out')), false);
+  }
+});
+
+test('extractMod enforces extraction limits for directory sources and cleans staging', (t) => {
+  const dir = tempDir(t);
+  const mod = path.join(dir, 'mod');
+  writeFile(mod, 'fabric.mod.json', makeFabricManifest('limitedmod'));
+  writeFile(mod, 'assets/limitedmod/a.bin', Buffer.alloc(64));
+  writeFile(mod, 'assets/limitedmod/b.bin', Buffer.alloc(64));
+  const cases = [
+    [{ maxEntries: 1 }, /more than 1 files/],
+    [{ maxEntryBytes: 32 }, /per-file limit/],
+    [{ maxTotalBytes: 100 }, /total limit/],
+  ];
+  for (const [index, [limits, pattern]] of cases.entries()) {
+    const out = path.join(dir, `out-${index}`);
+    assert.throws(() => extractMod(mod, out, { limits }), pattern);
+    assert.equal(fs.existsSync(out), false);
+  }
+  assert.throws(() => buildSourceInventory(FIXTURE, { limits: { maxEntries: 2 } }), /more than 2 files/);
+  assert.deepEqual(fs.readdirSync(dir), ['mod']);
+});
+
+test('extractMod refuses mixin config paths outside the resource root', (t) => {
+  const dir = tempDir(t);
+  const mod = path.join(dir, 'mod');
+  const manifest = JSON.parse(makeFabricManifest('escapemod'));
+  manifest.mixins = ['../outside.mixins.json'];
+  writeFile(mod, 'src/main/resources/fabric.mod.json', JSON.stringify(manifest, null, 2));
+  writeFile(mod, 'src/main/outside.mixins.json', JSON.stringify({ required: true, package: 'x', mixins: [] }));
+  assert.throws(() => extractMod(mod, path.join(dir, 'out')), /Mixin config path .* is not safe/);
+  assert.equal(fs.existsSync(path.join(dir, 'out')), false);
+});
+
+test('extractMod writes an opt-in source/class inventory without copying code', (t) => {
+  const dir = tempDir(t);
+  const plainOut = path.join(dir, 'plain');
+  const plain = extractMod(FIXTURE, plainOut);
+  assert.equal(plain.inventory, undefined);
+  assert.equal(fs.existsSync(path.join(plainOut, 'inventory-report.txt')), false);
+
+  const out = path.join(dir, 'inventory');
+  const result = extractMod(FIXTURE, out, { inventory: true });
+  const inv = result.inventory;
+  assert.ok(inv);
+  assert.equal(inv.total, 6);
+  assert.deepEqual(inv.counts, { java: 6, kotlin: 0, class: 0 });
+  const sourcePath = 'src/main/java/dev/example/samplecraft/SampleCraft.java';
+  const entry = inv.files.find((file) => file.path === sourcePath);
+  const sourceBytes = fs.readFileSync(path.join(FIXTURE, sourcePath));
+  assert.ok(entry);
+  assert.equal(entry.bytes, sourceBytes.length);
+  assert.equal(entry.sha256, crypto.createHash('sha256').update(sourceBytes).digest('hex'));
+  assert.deepEqual(inv.files.map((file) => file.path), [...inv.files.map((file) => file.path)].sort());
+  const report = fs.readFileSync(path.join(out, 'inventory-report.txt'), 'utf8');
+  assert.equal(report, inv.report);
+  assert.match(report, /^sha256 [0-9a-f]{64}  \d+  src\/main\/java\/dev\/example\/samplecraft\/SampleCraft\.java$/m);
+  assert.ok(!report.includes('package dev.example'));
+  assert.ok(!report.includes('public class'));
+  assert.ok(!report.includes(dir));
+  assert.ok(!report.includes(os.tmpdir()));
+
+  const jarOut = path.join(dir, 'jar');
+  const jarInventory = extractMod(JAR, jarOut, { inventory: true }).inventory;
+  assert.equal(jarInventory.counts.class, 1);
+  assert.ok(jarInventory.files.every((file) => !path.isAbsolute(file.path)));
+});
+
+test('portablePathProblem rejects names that fail on common filesystems', () => {
+  assert.equal(portablePathProblem('assets/ok/en_us.json'), null);
+  for (const bad of ['', '/abs', 'C:/abs', 'a/../b', 'a\\b', 'a/bad:name', 'a/con.txt', 'a/trailing.', 'a/trailing ']) {
+    assert.ok(portablePathProblem(bad), `expected ${JSON.stringify(bad)} to be rejected`);
+  }
+});
+
+test('resolveDataHome follows the data directory rules of each platform', () => {
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: '/xdg/data' }, '/home/u', 'linux'), '/xdg/data');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: 'relative' }, '/home/u', 'linux'), '/home/u/.local/share');
+  assert.equal(resolveDataHome({}, '/home/u', 'linux'), '/home/u/.local/share');
+  assert.equal(
+    resolveDataHome({ LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }, 'C:\\Users\\u', 'win32'),
+    'C:\\Users\\u\\AppData\\Local',
+  );
+  assert.equal(resolveDataHome({ LOCALAPPDATA: 'relative' }, 'C:\\Users\\u', 'win32'), 'C:\\Users\\u\\AppData\\Local');
+  assert.equal(resolveDataHome({}, '/Users/u', 'darwin'), '/Users/u/Library/Application Support');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: '/xdg/data' }, '/home/u', 'freebsd'), '/xdg/data');
+  assert.equal(resolveDataHome({ XDG_DATA_HOME: 'relative' }, '/home/u', 'openbsd'), '/home/u/.local/share');
+  assert.equal(resolveDataHome({}, '/home/u', 'netbsd'), '/home/u/.local/share');
+});
+
+test('probeHorizonEnv follows the XDG data home on Linux', { skip: process.platform !== 'linux' }, (t) => {
+  const dir = tempDir(t);
+  const probe = probeHorizonEnv({ env: { HOME: dir, PATH: '', XDG_DATA_HOME: path.join(dir, 'xdg-data') }, runVersions: false });
+  assert.equal(probe.paths.horizonHome.path, path.join(dir, 'xdg-data', 'horizon'));
+  const fallback = probeHorizonEnv({ env: { HOME: dir, PATH: '', XDG_DATA_HOME: 'relative' }, runVersions: false });
+  assert.equal(fallback.paths.horizonHome.path, path.join(dir, '.local', 'share', 'horizon'));
 });
 
 test('createParityPlan and compareParity prove parity only with complete evidence', () => {

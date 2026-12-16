@@ -12,14 +12,38 @@ The toolkit reads these manifest shapes during inspection:
 - Fabric: `fabric.mod.json` with `id`, `version`, `name`, `license`,
   `environment`, `entrypoints`, `mixins`, `accessWidener`, `depends`,
   `recommends` and `breaks`. Reference docs: [FABRIC-DOCS].
-- Quilt: `quilt.mod.json` using `quilt_loader` for id, version, metadata and
-  dependencies. Reference docs: [QUILT-DOCS].
-- Forge: `META-INF/mods.toml` with `[[mods]]` and `[[dependencies]]` entries.
-  Reference docs: [FORGE-DOCS].
+- Quilt: `quilt.mod.json` using `quilt_loader` for id, version, metadata,
+  dependencies and `entrypoints`, with top-level `mixin`, `access_widener` and
+  `minecraft.environment`. Reference docs: [QUILT-DOCS].
+- Forge: `META-INF/mods.toml` with `[[mods]]` and `[[dependencies]]` entries,
+  optional `[[mixins]]`, and access transformers declared by
+  `[[accessTransformers]]` or `META-INF/accesstransformer.cfg`. Coremods are
+  declared outside `mods.toml`: `FMLCorePlugin` or
+  `FMLCorePluginContainsFMLMod` in `META-INF/MANIFEST.MF`,
+  `META-INF/coremods.json`,
+  `META-INF/services/cpw.mods.modlauncher.api.ITransformationService` or a
+  `coremods/` directory. Reference docs: [FORGE-DOCS].
 - NeoForge: `META-INF/neoforge.mods.toml`, usually the same table structure as
-  Forge. Reference docs: [NEOFORGE-DOCS].
+  Forge plus the `type` dependency enum, `[[mixins]]` and
+  `[[accessTransformers]]`. Reference docs: [NEOFORGE-DOCS].
 - Horizon: `horizon-mod.toml` at the package root. This is the target format,
   not an upstream Java loader.
+
+Static classification maps observed loader signals by semantics, never by
+assuming a shared runtime:
+
+- Entrypoints declared in a Fabric or Quilt manifest, and `@Mod`,
+  `ModLoadingContext` or loader FML imports in Forge or NeoForge source, map to
+  `entrypoint`. Quilt entrypoint phases map to the same lifecycle work as
+  Fabric's.
+- Forge and NeoForge event annotations and event-bus imports map to
+  `neoforge-events`.
+- Access transformers, like access wideners, map to `access-widener` and are a
+  manual rewrite.
+- A Forge coremod signature maps to the blocking `coremod-asm` mapping. The
+  blocker is raised only when one of the coremod signatures above, ASM or
+  ModLauncher is observed, so a plain Forge manifest still classifies as
+  `Works`.
 
 Only loaders that can target Minecraft 1.21 or newer are recognized. Horizon
 plays Java Edition 26.3 only [HORIZON-DOCS]. Its port pipeline lists Fabric,

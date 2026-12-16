@@ -53,6 +53,14 @@ test('CLI extract and parity commands work end to end', (t) => {
   assert.ok(extract.stdout.includes('# Horizon port kit extraction report'));
   assert.ok(fs.existsSync(path.join(out, 'resources', 'fabric.mod.json')));
 
+  const inventoryOut = path.join(dir, 'inventory');
+  const inventory = runCli(['extract', FIXTURE, '--out', inventoryOut, '--inventory', '--json']);
+  assert.equal(inventory.status, 0, inventory.stderr);
+  const inventoryJson = JSON.parse(inventory.stdout);
+  assert.ok(inventoryJson.inventory.total > 0);
+  assert.ok(inventoryJson.inventory.files.some((file) => file.path.endsWith('SampleCraft.java')));
+  assert.ok(fs.existsSync(path.join(inventoryOut, 'inventory-report.txt')));
+
   const planPath = path.join(dir, 'plan.json');
   const plan = runCli(['parity', 'plan', FIXTURE, '--out', planPath]);
   assert.equal(plan.status, 0, plan.stderr);

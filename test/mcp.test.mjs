@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +151,18 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const report = await server.request('tools/call', { name: 'report', arguments: { input: FIXTURE } });
   assert.ok(parseToolText(report).startsWith('# Horizon Port Report: SampleCraft'));
+
+  const extractParent = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-mcp-'));
+  const extractDir = path.join(extractParent, 'extracted');
+  t.after(() => fs.rmSync(extractParent, { recursive: true, force: true }));
+  const extract = await server.request('tools/call', {
+    name: 'extract',
+    arguments: { input: FIXTURE, out: extractDir, inventory: true },
+  });
+  const extracted = JSON.parse(parseToolText(extract));
+  assert.ok(extracted.inventory.total > 0);
+  assert.ok(fs.existsSync(path.join(extractDir, 'inventory-report.txt')));
+  assert.ok(!extracted.inventory.report.includes(extractDir));
 
   const planResponse = await server.request('tools/call', {
     name: 'parity',
