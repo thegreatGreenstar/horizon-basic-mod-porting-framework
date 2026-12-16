@@ -1,0 +1,618 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "docs/roadmap.json",
+  "issues": {
+    "roadmap": {
+      "number": 1,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/1",
+      "title": "Roadmap: Horizon mod-porting framework",
+      "kind": "roadmap",
+      "parentKey": null,
+      "children": [
+        2,
+        9,
+        16,
+        23,
+        30,
+        37,
+        44,
+        51,
+        58
+      ]
+    },
+    "sector-1": {
+      "number": 2,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/2",
+      "title": "Sector 1: Core inspection and content extraction",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        3,
+        6
+      ]
+    },
+    "sub-1-1": {
+      "number": 3,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/3",
+      "title": "Subsector 1.1: Archive and source inspection",
+      "kind": "subsector",
+      "parentKey": "sector-1",
+      "children": [
+        4,
+        5
+      ]
+    },
+    "task-1-1-1": {
+      "number": 4,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/4",
+      "title": "Task 1.1.1: Harden archive handling and diagnostics",
+      "kind": "leaf",
+      "parentKey": "sub-1-1",
+      "children": []
+    },
+    "task-1-1-2": {
+      "number": 5,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/5",
+      "title": "Task 1.1.2: Extend loader metadata coverage and fixtures",
+      "kind": "leaf",
+      "parentKey": "sub-1-1",
+      "children": []
+    },
+    "sub-1-2": {
+      "number": 6,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/6",
+      "title": "Subsector 1.2: Content extraction",
+      "kind": "subsector",
+      "parentKey": "sector-1",
+      "children": [
+        7,
+        8
+      ]
+    },
+    "task-1-2-1": {
+      "number": 7,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/7",
+      "title": "Task 1.2.1: Harden extraction semantics and determinism tests",
+      "kind": "leaf",
+      "parentKey": "sub-1-2",
+      "children": []
+    },
+    "task-1-2-2": {
+      "number": 8,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/8",
+      "title": "Task 1.2.2: Add optional source/class inventory extraction for clean-room planning",
+      "kind": "leaf",
+      "parentKey": "sub-1-2",
+      "children": []
+    },
+    "sector-2": {
+      "number": 9,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/9",
+      "title": "Sector 2: Classification and Java-to-Horizon API mapping",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        10,
+        13
+      ]
+    },
+    "sub-2-1": {
+      "number": 10,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/10",
+      "title": "Subsector 2.1: Classification rules",
+      "kind": "subsector",
+      "parentKey": "sector-2",
+      "children": [
+        11,
+        12
+      ]
+    },
+    "task-2-1-1": {
+      "number": 11,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/11",
+      "title": "Task 2.1.1: Calibrate classification rubric and scoring tests",
+      "kind": "leaf",
+      "parentKey": "sub-2-1",
+      "children": []
+    },
+    "task-2-1-2": {
+      "number": 12,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/12",
+      "title": "Task 2.1.2: Add per-loader heuristics for Quilt, Forge and NeoForge mods",
+      "kind": "leaf",
+      "parentKey": "sub-2-1",
+      "children": []
+    },
+    "sub-2-2": {
+      "number": 13,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/13",
+      "title": "Subsector 2.2: Java-to-Horizon API map",
+      "kind": "subsector",
+      "parentKey": "sector-2",
+      "children": [
+        14,
+        15
+      ]
+    },
+    "task-2-2-1": {
+      "number": 14,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/14",
+      "title": "Task 2.2.1: Expand Hooks mapping from Horizon and NeoForge counterpart docs",
+      "kind": "leaf",
+      "parentKey": "sub-2-2",
+      "children": []
+    },
+    "task-2-2-2": {
+      "number": 15,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/15",
+      "title": "Task 2.2.2: Add mixin injector mapping and native-mixin guidance",
+      "kind": "leaf",
+      "parentKey": "sub-2-2",
+      "children": []
+    },
+    "sector-3": {
+      "number": 16,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/16",
+      "title": "Sector 3: Registry search and environment probe",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        17,
+        20
+      ]
+    },
+    "sub-3-1": {
+      "number": 17,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/17",
+      "title": "Subsector 3.1: Registry search",
+      "kind": "subsector",
+      "parentKey": "sector-3",
+      "children": [
+        18,
+        19
+      ]
+    },
+    "task-3-1-1": {
+      "number": 18,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/18",
+      "title": "Task 3.1.1: Validate Horizon registry index schema 1 and add search tests",
+      "kind": "leaf",
+      "parentKey": "sub-3-1",
+      "children": []
+    },
+    "task-3-1-2": {
+      "number": 19,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/19",
+      "title": "Task 3.1.2: Improve local discovery and optional launcher-backed search",
+      "kind": "leaf",
+      "parentKey": "sub-3-1",
+      "children": []
+    },
+    "sub-3-2": {
+      "number": 20,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/20",
+      "title": "Subsector 3.2: Environment probe",
+      "kind": "subsector",
+      "parentKey": "sector-3",
+      "children": [
+        21,
+        22
+      ]
+    },
+    "task-3-2-1": {
+      "number": 21,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/21",
+      "title": "Task 3.2.1: Probe launcher instances and mod lists safely",
+      "kind": "leaf",
+      "parentKey": "sub-3-2",
+      "children": []
+    },
+    "task-3-2-2": {
+      "number": 22,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/22",
+      "title": "Task 3.2.2: Cross-platform paths and probe schema documentation",
+      "kind": "leaf",
+      "parentKey": "sub-3-2",
+      "children": []
+    },
+    "sector-4": {
+      "number": 23,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/23",
+      "title": "Sector 4: Parity planning, evidence and comparison",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        24,
+        27
+      ]
+    },
+    "sub-4-1": {
+      "number": 24,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/24",
+      "title": "Subsector 4.1: Plan generation",
+      "kind": "subsector",
+      "parentKey": "sector-4",
+      "children": [
+        25,
+        26
+      ]
+    },
+    "task-4-1-1": {
+      "number": 25,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/25",
+      "title": "Task 4.1.1: Expand parity rows for data migration, hook semantics and mechanics values",
+      "kind": "leaf",
+      "parentKey": "sub-4-1",
+      "children": []
+    },
+    "task-4-1-2": {
+      "number": 26,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/26",
+      "title": "Task 4.1.2: Add parity plan schema and deterministic plan digest",
+      "kind": "leaf",
+      "parentKey": "sub-4-1",
+      "children": []
+    },
+    "sub-4-2": {
+      "number": 27,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/27",
+      "title": "Subsector 4.2: Evidence and comparator",
+      "kind": "subsector",
+      "parentKey": "sector-4",
+      "children": [
+        28,
+        29
+      ]
+    },
+    "task-4-2-1": {
+      "number": 28,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/28",
+      "title": "Task 4.2.1: Implement evidence format v2 with authority tiers and artifact digests",
+      "kind": "leaf",
+      "parentKey": "sub-4-2",
+      "children": []
+    },
+    "task-4-2-2": {
+      "number": 29,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/29",
+      "title": "Task 4.2.2: Harden comparator edge cases and CLI/MCP parity tests",
+      "kind": "leaf",
+      "parentKey": "sub-4-2",
+      "children": []
+    },
+    "sector-5": {
+      "number": 30,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/30",
+      "title": "Sector 5: CLI and MCP interfaces",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        31,
+        34
+      ]
+    },
+    "sub-5-1": {
+      "number": 31,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/31",
+      "title": "Subsector 5.1: CLI",
+      "kind": "subsector",
+      "parentKey": "sector-5",
+      "children": [
+        32,
+        33
+      ]
+    },
+    "task-5-1-1": {
+      "number": 32,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/32",
+      "title": "Task 5.1.1: Document CLI output contracts and exit codes with tests",
+      "kind": "leaf",
+      "parentKey": "sub-5-1",
+      "children": []
+    },
+    "task-5-1-2": {
+      "number": 33,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/33",
+      "title": "Task 5.1.2: Add CLI edge-case tests for paths, quoting and temp cleanup",
+      "kind": "leaf",
+      "parentKey": "sub-5-1",
+      "children": []
+    },
+    "sub-5-2": {
+      "number": 34,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/34",
+      "title": "Subsector 5.2: MCP server",
+      "kind": "subsector",
+      "parentKey": "sector-5",
+      "children": [
+        35,
+        36
+      ]
+    },
+    "task-5-2-1": {
+      "number": 35,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/35",
+      "title": "Task 5.2.1: Add Content-Length framing compatibility and tests",
+      "kind": "leaf",
+      "parentKey": "sub-5-2",
+      "children": []
+    },
+    "task-5-2-2": {
+      "number": 36,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/36",
+      "title": "Task 5.2.2: MCP conformance tests and CLI/MCP result parity",
+      "kind": "leaf",
+      "parentKey": "sub-5-2",
+      "children": []
+    },
+    "sector-6": {
+      "number": 37,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/37",
+      "title": "Sector 6: Agent setup, skills and issue operations",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        38,
+        41
+      ]
+    },
+    "sub-6-1": {
+      "number": 38,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/38",
+      "title": "Subsector 6.1: Rules, skills and templates",
+      "kind": "subsector",
+      "parentKey": "sector-6",
+      "children": [
+        39,
+        40
+      ]
+    },
+    "task-6-1-1": {
+      "number": 39,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/39",
+      "title": "Task 6.1.1: Add docs, agent-rule and roadmap validation tests",
+      "kind": "leaf",
+      "parentKey": "sub-6-1",
+      "children": []
+    },
+    "task-6-1-2": {
+      "number": 40,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/40",
+      "title": "Task 6.1.2: Enforce PR sign-off contract in CI",
+      "kind": "leaf",
+      "parentKey": "sub-6-1",
+      "children": []
+    },
+    "sub-6-2": {
+      "number": 41,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/41",
+      "title": "Subsector 6.2: Issue operations and skill examples",
+      "kind": "subsector",
+      "parentKey": "sector-6",
+      "children": [
+        42,
+        43
+      ]
+    },
+    "task-6-2-1": {
+      "number": 42,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/42",
+      "title": "Task 6.2.1: Test and document roadmap issue sync operations",
+      "kind": "leaf",
+      "parentKey": "sub-6-2",
+      "children": []
+    },
+    "task-6-2-2": {
+      "number": 43,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/43",
+      "title": "Task 6.2.2: Add golden skill transcripts and licence-gate references",
+      "kind": "leaf",
+      "parentKey": "sub-6-2",
+      "children": []
+    },
+    "sector-7": {
+      "number": 44,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/44",
+      "title": "Sector 7: Documentation, research and licensing",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        45,
+        48
+      ]
+    },
+    "sub-7-1": {
+      "number": 45,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/45",
+      "title": "Subsector 7.1: Playbook and research",
+      "kind": "subsector",
+      "parentKey": "sector-7",
+      "children": [
+        46,
+        47
+      ]
+    },
+    "task-7-1-1": {
+      "number": 46,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/46",
+      "title": "Task 7.1.1: Add fixture-driven porting walkthrough to playbook",
+      "kind": "leaf",
+      "parentKey": "sub-7-1",
+      "children": []
+    },
+    "task-7-1-2": {
+      "number": 47,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/47",
+      "title": "Task 7.1.2: Resolve open research gaps and add reference link checks",
+      "kind": "leaf",
+      "parentKey": "sub-7-1",
+      "children": []
+    },
+    "sub-7-2": {
+      "number": 48,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/48",
+      "title": "Subsector 7.2: Licensing and clean-room tooling",
+      "kind": "subsector",
+      "parentKey": "sector-7",
+      "children": [
+        49,
+        50
+      ]
+    },
+    "task-7-2-1": {
+      "number": 49,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/49",
+      "title": "Task 7.2.1: Add license metadata classifier and policy mapping",
+      "kind": "leaf",
+      "parentKey": "sub-7-2",
+      "children": []
+    },
+    "task-7-2-2": {
+      "number": 50,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/50",
+      "title": "Task 7.2.2: Add ported_from and licence gate hints to report and plan",
+      "kind": "leaf",
+      "parentKey": "sub-7-2",
+      "children": []
+    },
+    "sector-8": {
+      "number": 51,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/51",
+      "title": "Sector 8: Fixtures, CI and release quality",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        52,
+        55
+      ]
+    },
+    "sub-8-1": {
+      "number": 52,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/52",
+      "title": "Subsector 8.1: Fixtures and tests",
+      "kind": "subsector",
+      "parentKey": "sector-8",
+      "children": [
+        53,
+        54
+      ]
+    },
+    "task-8-1-1": {
+      "number": 53,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/53",
+      "title": "Task 8.1.1: Add Quilt, Forge, NeoForge, Horizon .hmod and malformed fixtures",
+      "kind": "leaf",
+      "parentKey": "sub-8-1",
+      "children": []
+    },
+    "task-8-1-2": {
+      "number": 54,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/54",
+      "title": "Task 8.1.2: Add reproducible jar build script and exported-function coverage tests",
+      "kind": "leaf",
+      "parentKey": "sub-8-1",
+      "children": []
+    },
+    "sub-8-2": {
+      "number": 55,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/55",
+      "title": "Subsector 8.2: CI and release quality",
+      "kind": "subsector",
+      "parentKey": "sector-8",
+      "children": [
+        56,
+        57
+      ]
+    },
+    "task-8-2-1": {
+      "number": 56,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/56",
+      "title": "Task 8.2.1: Test CI workflow configuration and Node matrix",
+      "kind": "leaf",
+      "parentKey": "sub-8-2",
+      "children": []
+    },
+    "task-8-2-2": {
+      "number": 57,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/57",
+      "title": "Task 8.2.2: Add dependency guard, release checklist and bin metadata checks",
+      "kind": "leaf",
+      "parentKey": "sub-8-2",
+      "children": []
+    },
+    "sector-9": {
+      "number": 58,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/58",
+      "title": "Sector 9: Build verification and pilot ports",
+      "kind": "sector",
+      "parentKey": "roadmap",
+      "children": [
+        59,
+        62
+      ]
+    },
+    "sub-9-1": {
+      "number": 59,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/59",
+      "title": "Subsector 9.1: Build harness",
+      "kind": "subsector",
+      "parentKey": "sector-9",
+      "children": [
+        60,
+        61
+      ]
+    },
+    "task-9-1-1": {
+      "number": 60,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/60",
+      "title": "Task 9.1.1: Add blocked-aware cargo horizon-mod build/check wrapper",
+      "kind": "leaf",
+      "parentKey": "sub-9-1",
+      "children": []
+    },
+    "task-9-1-2": {
+      "number": 61,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/61",
+      "title": "Task 9.1.2: Validate .hmod layout, native trust flags and install locations with mock tests",
+      "kind": "leaf",
+      "parentKey": "sub-9-1",
+      "children": []
+    },
+    "sub-9-2": {
+      "number": 62,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/62",
+      "title": "Subsector 9.2: Pilot ports and universal workflow",
+      "kind": "subsector",
+      "parentKey": "sector-9",
+      "children": [
+        63,
+        64,
+        65
+      ]
+    },
+    "task-9-2-1": {
+      "number": 63,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/63",
+      "title": "Task 9.2.1: Select and brief three open-source pilot mods across tiers",
+      "kind": "leaf",
+      "parentKey": "sub-9-2",
+      "children": []
+    },
+    "task-9-2-2": {
+      "number": 64,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/64",
+      "title": "Task 9.2.2: Complete a content-only pilot port with parity evidence",
+      "kind": "leaf",
+      "parentKey": "sub-9-2",
+      "children": []
+    },
+    "task-9-2-3": {
+      "number": 65,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/65",
+      "title": "Task 9.2.3: Document black-box workflow for closed-source and unlicensed mods",
+      "kind": "leaf",
+      "parentKey": "sub-9-2",
+      "children": []
+    }
+  }
+}

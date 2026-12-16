@@ -59,10 +59,11 @@ child body also names its parent and sibling checklist as a fallback.
 
 ## Issue tree
 
-The live index with issue numbers is generated from `docs/roadmap.json` by the
-sync script into `docs/roadmap-links.json` and linked from the GitHub roadmap
-issue. Run `node scripts/sync-issues.mjs --dry-run` to validate and preview the
-issue bodies without calling GitHub. The sectors are:
+The roadmap root issue is
+https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/1
+and the generated issue index is in `docs/roadmap-links.json`. Run
+`node scripts/sync-issues.mjs --dry-run` to validate and preview the issue
+bodies without calling GitHub. The sectors are:
 
 1. Core inspection and content extraction
 2. Classification and Java-to-Horizon API mapping

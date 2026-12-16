@@ -115,6 +115,7 @@ mod JARs. Read `docs/policy.md` for the full policy.
 | `docs/horizon.md` | Horizon mod best practice and sources |
 | `docs/upstream.md` | Upstream Java mod behaviour notes |
 | `docs/roadmap.json` | Machine-readable issue tree |
+| `docs/roadmap-links.json` | Generated issue numbers and URLs for the roadmap tree |
 | `AGENTS.md` / `CLAUDE.md` | Agent rules and repository workflow |
 | `test/` | Fixtures, unit tests, CLI tests and MCP scripted test |
 
