@@ -1,0 +1,50 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "neoforgesample"
+version = "3.0.0"
+displayName = "NeoForge Sample"
+description = "A synthetic NeoForge fixture."
+
+[[mixins]]
+config = "neoforgesample.mixins.json"
+
+[[accessTransformers]]
+file = "META-INF/accesstransformer.cfg"
+
+[[dependencies.neoforgesample]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.neoforgesample]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.3,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.neoforgesample]]
+modId = "jei"
+type = "optional"
+versionRange = "[20,)"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.neoforgesample]]
+modId = "legacy_renderer"
+type = "incompatible"
+versionRange = "*"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.neoforgesample]]
+modId = "old_config"
+type = "discouraged"
+versionRange = "<2.0"
+ordering = "NONE"
+side = "BOTH"

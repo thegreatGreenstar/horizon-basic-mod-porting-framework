@@ -289,34 +289,258 @@ function firstExisting(root, candidates) {
   return null;
 }
 
-// Minimal TOML reader for the fields mods.toml / neoforge.mods.toml actually use.
+function stripTomlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\') { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '#') return line.slice(0, i);
+  }
+  return line;
+}
+
+function findTomlEquals(text) {
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\') { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '=') return i;
+  }
+  return -1;
+}
+
+function splitTomlInline(body) {
+  const parts = [];
+  let current = '';
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      current += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < body.length) { current += body[++i]; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
+    if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') depth--;
+    if (ch === ',' && depth === 0) { parts.push(current); current = ''; continue; }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current);
+  return parts;
+}
+
+function parseTomlBasicString(value) {
+  let out = '';
+  for (let i = 1; i < value.length; i++) {
+    const ch = value[i];
+    if (ch === '"') break;
+    if (ch === '\\' && i + 1 < value.length) {
+      const next = value[++i];
+      if (next === 'n') out += '\n';
+      else if (next === 't') out += '\t';
+      else if (next === 'r') out += '\r';
+      else if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(value.slice(i + 1, i + 5))) {
+        out += String.fromCharCode(parseInt(value.slice(i + 1, i + 5), 16));
+        i += 4;
+      } else out += next;
+    } else out += ch;
+  }
+  return out;
+}
+
+function unquoteTomlKey(raw) {
+  const key = String(raw).trim();
+  if (!key) return '';
+  if (key.startsWith('"')) return parseTomlBasicString(key);
+  if (key.startsWith("'")) {
+    const end = key.indexOf("'", 1);
+    return end > 0 ? key.slice(1, end) : key.slice(1);
+  }
+  return key;
+}
+
+function parseTomlValue(raw) {
+  const value = String(raw).trim();
+  if (!value) return '';
+  if ((value.startsWith('"""') && value.endsWith('"""')) || (value.startsWith("'''") && value.endsWith("'''"))) {
+    return value.length >= 6 ? value.slice(3, -3) : '';
+  }
+  if (value.startsWith('"')) return parseTomlBasicString(value);
+  if (value.startsWith("'")) {
+    const end = value.indexOf("'", 1);
+    return end > 0 ? value.slice(1, end) : value.slice(1);
+  }
+  if (value.startsWith('[')) {
+    const end = value.lastIndexOf(']');
+    const body = end > 0 ? value.slice(1, end) : value.slice(1);
+    return splitTomlInline(body).map((part) => parseTomlValue(part));
+  }
+  if (value.startsWith('{')) {
+    const end = value.lastIndexOf('}');
+    const body = end > 0 ? value.slice(1, end) : value.slice(1);
+    const table = {};
+    for (const part of splitTomlInline(body)) {
+      const eq = findTomlEquals(part);
+      if (eq < 0) continue;
+      const key = unquoteTomlKey(part.slice(0, eq));
+      if (!key) continue;
+      table[key] = parseTomlValue(part.slice(eq + 1));
+    }
+    return table;
+  }
+  return value;
+}
+
+// Minimal, lenient TOML reader for the fields mods.toml / neoforge.mods.toml /
+// horizon-mod.toml actually use. It never throws: unreadable lines are skipped.
+// Scalars stay text, arrays become arrays and inline tables become objects.
 export function parseTomlLite(text) {
-  const out = { top: {}, mods: [], dependencies: [] };
-  let section = null;
-  for (const raw of String(text).split(/\r?\n/)) {
-    const line = raw.replace(/(^|\s)#.*$/, '').trim();
+  const out = { top: {}, mods: [], dependencies: [], tables: {}, arrays: {} };
+  out.arrays.mods = out.mods;
+  out.arrays.dependencies = out.dependencies;
+  let target = out.top;
+
+  const lines = String(text ?? '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = stripTomlComment(lines[i]).trim();
     if (!line) continue;
     if (line.startsWith('[[')) {
-      section = line;
-      if (line.startsWith('[[mods]]')) out.mods.push({});
-      else if (line.startsWith('[[dependencies')) out.dependencies.push({});
+      const m = line.match(/^\[\[\s*([^\]]+?)\s*\]\]/);
+      if (!m) continue;
+      const name = m[1];
+      const entry = {};
+      let bucket;
+      if (name === 'mods') bucket = out.mods;
+      else if (name === 'dependencies' || name.startsWith('dependencies.')) bucket = out.dependencies;
+      else bucket = out.arrays[name] ??= [];
+      bucket.push(entry);
+      target = entry;
       continue;
     }
     if (line.startsWith('[')) {
-      section = line;
+      const m = line.match(/^\[\s*([^\]]+?)\s*\]/);
+      if (!m) continue;
+      target = out.tables[m[1]] ??= {};
       continue;
     }
-    const m = line.match(/^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/);
-    if (!m) continue;
-    let value = m[2].trim();
-    if (/^".*"$/.test(value)) value = value.slice(1, -1);
-    else if (/^'.*'$/.test(value)) value = value.slice(1, -1);
-    const key = m[1];
-    if (!section) out.top[key] = value;
-    else if (section.startsWith('[[mods]]')) out.mods.at(-1)[key] = value;
-    else if (section.startsWith('[[dependencies')) out.dependencies.at(-1)[key] = value;
+    const eq = findTomlEquals(line);
+    if (eq < 0) continue;
+    const key = unquoteTomlKey(line.slice(0, eq));
+    if (!key) continue;
+    let valueText = line.slice(eq + 1).trim();
+    if (!valueText) continue;
+    const multi = valueText.match(/^("""|''')/);
+    if (multi && valueText.indexOf(multi[1], multi[1].length) === -1) {
+      const delim = multi[1];
+      const chunks = [valueText.slice(delim.length)];
+      while (i + 1 < lines.length) {
+        const next = lines[++i];
+        const at = next.indexOf(delim);
+        if (at >= 0) {
+          chunks.push(next.slice(0, at));
+          break;
+        }
+        chunks.push(next);
+      }
+      valueText = `${delim}${chunks.join('\n')}${delim}`;
+    }
+    target[key] = parseTomlValue(valueText);
   }
   return out;
+}
+
+function asText(value) {
+  if (value == null) return null;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
+function asLicense(value) {
+  if (value == null) return null;
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    const parts = value.map(asLicense).filter(Boolean);
+    return parts.length ? parts.join(', ') : null;
+  }
+  if (typeof value === 'object') return asText(value.name ?? value.id ?? value.url);
+  return String(value);
+}
+
+function asVersionSpec(value) {
+  if (value == null) return '*';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(asVersionSpec).join(', ');
+  if (typeof value === 'object') {
+    if (Array.isArray(value.any)) return value.any.map(asVersionSpec).join(' || ');
+    if (Array.isArray(value.all)) return value.all.map(asVersionSpec).join(' && ');
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+function addLoaderDependencies(meta, entries, { target = 'depends', optionalToRecommends = false } = {}) {
+  for (const raw of Array.isArray(entries) ? entries : entries == null ? [] : [entries]) {
+    const entry = typeof raw === 'string' ? { id: raw } : raw;
+    if (!entry || typeof entry !== 'object') continue;
+    const id = asText(entry.id ?? entry.modId);
+    if (!id) continue;
+    const spec = asVersionSpec(entry.versions ?? entry.versionRange ?? entry.version) || '*';
+    if (optionalToRecommends && String(entry.optional).toLowerCase() === 'true') meta.recommends[id] = spec;
+    else meta[target][id] = spec;
+  }
+}
+
+function addForgeDependencies(meta, entries) {
+  for (const entry of entries ?? []) {
+    const id = asText(entry.modId ?? entry.id);
+    if (!id) continue;
+    const spec = asVersionSpec(entry.versionRange ?? entry.version) || '*';
+    const type = String(entry.type ?? '').toLowerCase()
+      || (String(entry.mandatory ?? '').toLowerCase() === 'false' ? 'optional' : 'required');
+    if (type === 'optional') meta.recommends[id] = spec;
+    else if (type === 'incompatible') meta.breaks[id] = spec;
+    else if (type === 'discouraged') meta.discouraged[id] = spec;
+    else meta.depends[id] = spec;
+  }
+}
+
+function addTableDependencies(meta, table, target = 'depends') {
+  for (const [id, raw] of Object.entries(table ?? {})) {
+    if (!id) continue;
+    const entry = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { version: raw };
+    const spec = asVersionSpec(entry.version) || '*';
+    if (target === 'depends' && String(entry.optional).toLowerCase() === 'true') meta.recommends[id] = spec;
+    else meta[target][id] = spec;
+  }
+}
+
+function mixinConfigs(value) {
+  const out = [];
+  for (const entry of Array.isArray(value) ? value : value == null ? [] : [value]) {
+    if (typeof entry === 'string') out.push(entry);
+    else if (entry && typeof entry === 'object' && entry.config) out.push(entry.config);
+  }
+  return out.filter(Boolean);
+}
+
+function accessWidenerText(value) {
+  if (value == null) return null;
+  if (Array.isArray(value)) return value.map(asText).filter(Boolean).join(', ') || null;
+  return asText(value);
 }
 
 export function readModMetadata(resRoot) {
@@ -331,12 +555,15 @@ export function readModMetadata(resRoot) {
     depends: {},
     recommends: {},
     breaks: {},
+    discouraged: {},
     mixinConfigs: [],
     manifestPath: null,
     api: null,
     side: null,
     portedFrom: null,
     accessWidener: null,
+    accessTransformer: null,
+    capabilities: [],
   };
 
   const fabric = path.join(resRoot, 'fabric.mod.json');
@@ -351,29 +578,33 @@ export function readModMetadata(resRoot) {
     const first = toml.mods[0] ?? {};
     meta.manifestPath = horizonManifest;
     meta.loader = 'horizon';
-    meta.id = toml.top.id ?? first.modId ?? null;
-    meta.name = toml.top.name ?? first.displayName ?? null;
-    meta.version = toml.top.version ?? first.version ?? null;
-    meta.license = toml.top.license ?? null;
-    meta.environment = toml.top.side ?? null;
-    meta.api = toml.top.api ?? null;
-    meta.side = toml.top.side ?? null;
-    meta.portedFrom = toml.top.ported_from ?? null;
-    meta.loaderVersion = toml.top.api ?? null;
+    meta.id = asText(toml.top.id ?? first.modId);
+    meta.name = asText(toml.top.name ?? first.displayName);
+    meta.version = asText(toml.top.version ?? first.version);
+    meta.license = asLicense(toml.top.license);
+    meta.environment = asText(toml.top.side);
+    meta.api = asText(toml.top.api);
+    meta.side = asText(toml.top.side);
+    meta.portedFrom = toml.top.ported_from ?? toml.tables.ported_from ?? null;
+    meta.loaderVersion = asText(toml.top.api);
+    meta.capabilities = Array.isArray(toml.top.capabilities) ? toml.top.capabilities.map(asText).filter(Boolean) : [];
+    addTableDependencies(meta, toml.tables.dependencies);
+    addTableDependencies(meta, toml.tables.incompatible, 'breaks');
+    addTableDependencies(meta, toml.tables.discouraged, 'discouraged');
   } else if (exists(fabric)) {
     const json = readJson(fabric) || {};
     meta.manifestPath = fabric;
     meta.loader = 'fabric';
-    meta.id = json.id ?? null;
-    meta.name = json.name ?? null;
-    meta.version = json.version ?? null;
-    meta.license = json.license ?? null;
-    meta.environment = json.environment ?? null;
+    meta.id = asText(json.id);
+    meta.name = asText(json.name);
+    meta.version = asText(json.version);
+    meta.license = asLicense(json.license);
+    meta.environment = asText(json.environment);
     meta.entrypoints = json.entrypoints ?? {};
     meta.depends = json.depends ?? {};
     meta.recommends = json.recommends ?? {};
     meta.breaks = json.breaks ?? {};
-    meta.accessWidener = json.accessWidener ?? null;
+    meta.accessWidener = accessWidenerText(json.accessWidener);
     for (const mixin of json.mixins ?? []) {
       meta.mixinConfigs.push(typeof mixin === 'string' ? mixin : mixin?.config);
     }
@@ -384,29 +615,31 @@ export function readModMetadata(resRoot) {
     const loader = json.quilt_loader ?? {};
     meta.manifestPath = quilt;
     meta.loader = 'quilt';
-    meta.id = loader.id ?? null;
-    meta.name = loader.metadata?.name ?? null;
-    meta.version = loader.version ?? null;
-    meta.license = loader.metadata?.license ?? null;
-    meta.environment = loader.metadata?.environment ?? null;
-    meta.depends = loader.depends ?? {};
+    meta.id = asText(loader.id);
+    meta.name = asText(loader.metadata?.name);
+    meta.version = asText(loader.version);
+    meta.license = asLicense(loader.metadata?.license);
+    meta.environment = asText(json.minecraft?.environment);
+    meta.entrypoints = loader.entrypoints ?? {};
+    meta.accessWidener = accessWidenerText(json.access_widener);
+    meta.mixinConfigs = mixinConfigs(json.mixin);
+    addLoaderDependencies(meta, loader.depends, { optionalToRecommends: true });
+    addLoaderDependencies(meta, loader.breaks, { target: 'breaks' });
+    meta.loaderVersion = meta.depends.quilt_loader ?? null;
   } else if (neoForge) {
     const toml = parseTomlLite(readText(neoForge) || '');
     meta.manifestPath = neoForge;
     meta.loader = neoForge.includes('neoforge') ? 'neoforge' : 'forge';
     const first = toml.mods[0] ?? {};
-    meta.id = first.modId ?? null;
-    meta.name = first.displayName ?? null;
-    meta.version = first.version ?? null;
-    meta.license = toml.top.license ?? null;
+    meta.id = asText(first.modId);
+    meta.name = asText(first.displayName);
+    meta.version = asText(first.version);
+    meta.license = asLicense(toml.top.license);
     meta.environment = null;
-    meta.loaderVersion = toml.top.loaderVersion ?? null;
-    for (const dep of toml.dependencies) {
-      if (!dep.modId) continue;
-      const key = dep.modId;
-      if (String(dep.mandatory).toLowerCase() === 'true') meta.depends[key] = dep.versionRange ?? '*';
-      else meta.recommends[key] = dep.versionRange ?? '*';
-    }
+    meta.loaderVersion = asText(toml.top.loaderVersion);
+    addForgeDependencies(meta, toml.dependencies);
+    meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
+    meta.accessTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
   } else if (exists(mcmodInfo)) {
     // Legacy Forge (1.12.2 and earlier) ships a JSON array in mcmod.info.
     const raw = readJson(mcmodInfo);
@@ -414,28 +647,28 @@ export function readModMetadata(resRoot) {
     const first = entries.find((entry) => entry && typeof entry === 'object') ?? {};
     meta.manifestPath = mcmodInfo;
     meta.loader = 'forge-legacy';
-    meta.id = first.modid ?? first.modId ?? null;
-    meta.name = first.name ?? null;
-    meta.version = first.version ?? null;
-    meta.license = Array.isArray(first.license) ? first.license.join(', ') : first.license ?? null;
-    meta.loaderVersion = first.mcversion ?? null;
+    meta.id = asText(first.modid ?? first.modId);
+    meta.name = asText(first.name);
+    meta.version = asText(first.version);
+    meta.license = asLicense(first.license);
+    meta.loaderVersion = asText(first.mcversion);
     for (const dep of Array.isArray(first.dependencies) ? first.dependencies : []) {
-      const id = typeof dep === 'string' ? dep : dep?.modId ?? dep?.id;
-      if (id) meta.depends[id] = dep?.versionRange ?? '*';
+      const id = asText(typeof dep === 'string' ? dep : dep?.modId ?? dep?.id);
+      if (id) meta.depends[id] = asText(dep?.versionRange) ?? '*';
     }
-    meta.mixinConfigs = Array.isArray(first.mixinConfigs) ? first.mixinConfigs.filter((c) => typeof c === 'string') : [];
+    meta.mixinConfigs = Array.isArray(first.mixinConfigs) ? first.mixinConfigs.map(asText).filter(Boolean) : [];
   } else if (exists(liteLoader)) {
     // LiteLoader (legacy, client-side) ships litemod.json. Field names are best effort.
     const json = readJson(liteLoader) || {};
     meta.manifestPath = liteLoader;
     meta.loader = 'liteloader';
-    meta.id = json.id ?? null;
-    meta.name = json.name ?? null;
-    meta.version = json.version ?? null;
-    meta.license = json.license ?? null;
-    meta.loaderVersion = json.mcversion ?? null;
-    meta.mixinConfigs = Array.isArray(json.mixinConfigs) ? json.mixinConfigs.filter((c) => typeof c === 'string') : [];
-    meta.accessWidener = typeof json.accessWidener === 'string' ? json.accessWidener : null;
+    meta.id = asText(json.id);
+    meta.name = asText(json.name);
+    meta.version = asText(json.version);
+    meta.license = asLicense(json.license);
+    meta.loaderVersion = asText(json.mcversion);
+    meta.mixinConfigs = Array.isArray(json.mixinConfigs) ? json.mixinConfigs.map(asText).filter(Boolean) : [];
+    meta.accessWidener = accessWidenerText(json.accessWidener);
   }
 
   // A few mods ship a META-INF/MANIFEST.MF with a license even without a loader file.

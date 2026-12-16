@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "quilt_loader": {
+    "group": "org.example",
+    "id": "quiltsample",
+    "version": "2.1.0",
+    "metadata": {
+      "name": "Quilt Sample",
+      "description": "Synthetic Quilt fixture for the metadata reader.",
+      "contributors": { "Example": "Author" },
+      "license": "Apache-2.0"
+    },
+    "entrypoints": {
+      "main": ["org.example.quiltsample.QuiltSample"]
+    },
+    "depends": [
+      { "id": "quilt_loader", "versions": ">=0.20.0" },
+      { "id": "minecraft", "versions": ">=1.20" },
+      { "id": "quilted_fabric_api", "versions": ">=7.0.0", "optional": true }
+    ],
+    "breaks": [
+      { "id": "oldlib", "versions": "<1.0.0" }
+    ]
+  },
+  "mixin": [
+    "quiltsample.mixins.json",
+    { "config": "quiltsample.client.mixins.json", "environment": "client" }
+  ],
+  "access_widener": "quiltsample.accesswidener",
+  "minecraft": { "environment": "client" }
+}

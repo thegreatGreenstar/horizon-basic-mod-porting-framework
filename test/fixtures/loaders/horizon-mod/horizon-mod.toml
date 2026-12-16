@@ -1,0 +1,24 @@
+id = "horizonsample"
+name = "Horizon Sample"
+version = "0.5.0"
+description = "A synthetic Horizon fixture."
+authors = ["Example Author"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+ported_from = { id = "originalsample", version = "1.0.0", license = "MIT", url = "https://example.invalid/originalsample" }
+
+[dependencies]
+horizon_api = "^0.2"
+shared_lib = { version = "^1.2", optional = true, side = "both", reason = "Shared helpers" }
+
+[incompatible]
+old_horizon = "<0.2"
+
+[discouraged]
+legacy_ui = { version = "<1.0", reason = "Use the new UI" }
+
+[properties]
+tier = 3

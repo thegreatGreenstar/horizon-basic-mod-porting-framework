@@ -51,6 +51,40 @@ Required and commonly used fields observed in the manifest reference
   `[discouraged]`, `[properties]` (at most 64 keys and 8 KiB).
 - Ports must record `ported_from = { id, version, license, url }`.
 
+### Manifest reader coverage
+
+`readModMetadata()` in `src/core.mjs` reads these manifest fields for
+inspection [QUILT-DOCS][FORGE-DOCS][NEOFORGE-DOCS][HORIZON-MANIFEST]:
+
+- Quilt: `quilt_loader.id`, `version`, `metadata.name`, `metadata.license`,
+  `entrypoints`, `depends`, `breaks`, top-level `mixin`, `access_widener` and
+  `minecraft.environment`.
+- Forge and NeoForge: the first `[[mods]]` entry, top-level `license` and
+  `loaderVersion`, `[[dependencies.<modid>]]`, NeoForge `[[mixins]]` and
+  `[[accessTransformers]]`.
+- Horizon: top-level `id`, `name`, `version`, `license`, `api`, `side`,
+  `capabilities` and `ported_from`, plus `[dependencies]`, `[incompatible]`
+  and `[discouraged]`.
+
+These reference fields remain unsupported and are not guessed:
+
+- Forge and NeoForge `[[mods]]` entries after the first, `features`,
+  `modproperties`, `displayTest`, `logoFile`, `updateJSONURL`, `authors`,
+  `credits` and `description` are not carried into metadata.
+- Version ranges are stored verbatim. They are not parsed or validated.
+- Quilt `provides`, `group`, `load_type`, `repositories`, `jars`, `plugins`,
+  `language_adapters` and a dependency's `unless` condition are not resolved.
+  A license given as an object is flattened to its name, id or URL.
+- Horizon `[native]`, `[wasm]`, `[[jar]]`, `load_before` and `namespaces` are
+  not interpreted, `[properties]` limits are not validated, and `side` is
+  reported as written without applying the documented `client` default.
+- Forge and NeoForge access transformers are recorded as a path only and
+  never applied. Java access wideners are recorded from Fabric and Quilt
+  manifests, but Horizon does not load them.
+- The TOML reader is a lenient subset. Dotted keys, dates and typed numbers
+  are not supported, scalar values stay text, and a duplicate key keeps the
+  last value.
+
 ## Hooks and APIs
 
 - The `Hooks` trait is defined under

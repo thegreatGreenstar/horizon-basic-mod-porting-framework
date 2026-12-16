@@ -40,7 +40,7 @@ node test/run-tests.mjs
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
-| `test/fixtures/loaders/` | Synthetic legacy Forge `mcmod.info` and LiteLoader `litemod.json` manifests |
+| `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, legacy Forge and LiteLoader manifests for metadata coverage |
 
 Archive tests in `test/core.test.mjs` build synthetic zips in temp directories.
 They cover valid extraction, `..` and absolute-path entries, symlink entries,
