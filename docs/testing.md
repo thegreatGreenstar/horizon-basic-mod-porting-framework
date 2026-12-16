@@ -62,7 +62,9 @@ and the result limit.
 Environment probe tests build the same kind of mock launcher. They cover
 versions, instance list and mods list parsing, sorted deterministic output,
 redaction of machine paths, malformed JSON, an unrecognized payload, timeout,
-a missing launcher and the `--no-versions` opt-out.
+a missing launcher and the `--no-versions` opt-out. Path tests cover `--game`,
+`HORIZON_HOME`, `HORIZON_GAME_DIR`, `HORIZON_SDK_BASE`, missing directories and
+the schema 1 key contract documented in `docs/env-probe.md`.
 
 Online search tests inject a fake transport into `searchRegistryOnline`.
 They cover URL construction, one request per source, response parsing, source

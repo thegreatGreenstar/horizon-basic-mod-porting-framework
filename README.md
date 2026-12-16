@@ -73,7 +73,7 @@ go to stderr.
 | `extract` | Extract resources and metadata and write `extraction-report.txt`. |
 | `parity` | Action `plan` builds a parity plan. Action `compare` compares a plan with evidence. |
 | `search` | Search the built-in API map, local mod roots, an optional registry index, opt-in launcher results and opt-in Modrinth or CurseForge results. |
-| `env` | Probe the local Horizon environment and toolchain. |
+| `env` | Probe the local Horizon environment and toolchain. Its JSON contract is documented in `docs/env-probe.md`. |
 
 ## Classification meanings
 

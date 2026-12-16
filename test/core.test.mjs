@@ -32,6 +32,7 @@ import {
   listApiMappings,
   listHookMappings,
   hookMappingSource,
+  ENV_PROBE_SCHEMA_VERSION,
   probeHorizonEnv,
   probeHorizonEnvToText,
   resolveDataHome,
@@ -1125,6 +1126,74 @@ test('probeHorizonEnv follows the XDG data home on Linux', { skip: process.platf
   assert.equal(fallback.paths.horizonHome.path, path.join(dir, '.local', 'share', 'horizon'));
 });
 
+test('probeHorizonEnv honors --game, HORIZON_HOME, HORIZON_GAME_DIR and HORIZON_SDK_BASE', (t) => {
+  const dir = tempDir(t);
+  const home = path.join(dir, 'home');
+  const game = path.join(dir, 'custom-game');
+  fs.mkdirSync(path.join(game, 'horizon-mods'), { recursive: true });
+  fs.writeFileSync(path.join(game, 'options.txt'), '');
+  fs.writeFileSync(path.join(game, 'horizon-mods.txt'), '');
+  const baseEnv = { PATH: '', HOME: home };
+  const ignoredHome = path.join(dir, 'ignored-home');
+  const ignoredGame = path.join(dir, 'ignored-game');
+
+  const byOption = probeHorizonEnv({
+    env: { ...baseEnv, HORIZON_HOME: ignoredHome, HORIZON_GAME_DIR: ignoredGame },
+    gameDir: game,
+    runVersions: false,
+  });
+  assert.equal(byOption.paths.gameDir.path, game);
+  assert.equal(byOption.paths.gameDir.source, 'option');
+  assert.equal(byOption.paths.gameDir.exists, true);
+  assert.equal(byOption.paths.gameDir.hasOptionsTxt, true);
+  assert.equal(byOption.paths.horizonHome.path, ignoredHome);
+  assert.equal(byOption.paths.contentModsDir.path, path.join(game, 'horizon-mods'));
+  assert.equal(byOption.paths.enabledModsFile.path, path.join(game, 'horizon-mods.txt'));
+  assert.equal(byOption.paths.enabledModsFile.exists, true);
+
+  const byHome = probeHorizonEnv({ env: { ...baseEnv, HORIZON_HOME: game }, runVersions: false });
+  assert.equal(byHome.paths.horizonHome.path, game);
+  assert.equal(byHome.paths.horizonHome.source, 'HORIZON_HOME');
+  assert.equal(byHome.paths.gameDir.path, game);
+  assert.equal(byHome.paths.gameDir.source, 'HORIZON_HOME');
+
+  const byGameEnv = probeHorizonEnv({
+    env: { ...baseEnv, HORIZON_HOME: path.join(dir, 'horizon-home'), HORIZON_GAME_DIR: game },
+    runVersions: false,
+  });
+  assert.equal(byGameEnv.paths.horizonHome.path, path.join(dir, 'horizon-home'));
+  assert.equal(byGameEnv.paths.gameDir.path, game);
+  assert.equal(byGameEnv.paths.gameDir.source, 'HORIZON_GAME_DIR');
+
+  const sdk = path.join(dir, 'sdk-mirror');
+  const withSdk = probeHorizonEnv({ env: { ...baseEnv, HORIZON_SDK_BASE: sdk }, runVersions: false });
+  assert.deepEqual(withSdk.paths.sdkBase, { configured: true, path: sdk });
+  const withoutSdk = probeHorizonEnv({ env: baseEnv, runVersions: false });
+  assert.deepEqual(withoutSdk.paths.sdkBase, { configured: false, path: null });
+});
+
+test('probeHorizonEnv reports missing directories as not ready', (t) => {
+  const home = path.join(tempDir(t), 'missing-home');
+  const game = path.join(home, 'missing-game');
+  const probe = probeHorizonEnv({ env: { PATH: '', HOME: home, HORIZON_GAME_DIR: game }, runVersions: false });
+  for (const key of ['horizonHome', 'gameDir', 'contentModsDir', 'nativeModsDir']) {
+    assert.equal(probe.paths[key].exists, false, `${key} should be missing`);
+    assert.equal(probe.paths[key].entryCount, 0, `${key} should have no entries`);
+  }
+  assert.equal(probe.paths.gameDir.hasOptionsTxt, false);
+  assert.equal(probe.paths.enabledModsFile.exists, false);
+  assert.deepEqual(probe.readiness.inspect, { ready: false, missing: ['unzip'] });
+  assert.deepEqual(probe.readiness.build, { ready: false, missing: ['cargo', 'rustc', 'cargo-horizon-mod'] });
+  assert.deepEqual(probe.readiness.launch, { ready: false, missing: ['horizon-launcher', 'Horizon game directory'] });
+  assert.deepEqual(probe.summary, {
+    inspectReady: false,
+    buildReady: false,
+    launchReady: false,
+    installedContentMods: 0,
+    installedNativeMods: 0,
+  });
+});
+
 test('createParityPlan and compareParity prove parity only with complete evidence', () => {
   const inspection = inspectMod(FIXTURE);
   const mapping = mapJavaToHorizon(inspection);
@@ -1744,4 +1813,51 @@ else process.exit(1);
   assert.match(probe.horizon.launcher.mods.error, /timed out after 1000 ms/);
   assert.deepEqual(probe.horizon.launcher.installedVersions, ['v1']);
   assert.equal(probe.horizon.launcher.instances.count, 0);
+});
+
+test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
+  const home = tempDir(t);
+  const env = { PATH: '', HOME: home };
+  const probe = probeHorizonEnv({ env, runVersions: false });
+  assert.equal(probe.schemaVersion, ENV_PROBE_SCHEMA_VERSION);
+  assert.equal(probe.schemaVersion, 1);
+  assert.equal(probe.kind, 'horizon-port-env-probe');
+  assert.deepEqual(Object.keys(probe).sort(), [
+    'cargoHorizonMod', 'horizon', 'kind', 'paths', 'platform', 'readiness', 'schemaVersion', 'summary', 'tools',
+  ]);
+  assert.deepEqual(Object.keys(probe.platform).sort(), ['arch', 'node', 'os']);
+  assert.ok(probe.tools.length > 0);
+  for (const tool of probe.tools) {
+    assert.deepEqual(Object.keys(tool).sort(), ['found', 'name', 'path', 'purpose', 'version']);
+  }
+  assert.deepEqual(Object.keys(probe.cargoHorizonMod).sort(), ['available', 'detail', 'firstLine']);
+  assert.deepEqual(Object.keys(probe.horizon).sort(), ['launcher', 'rust']);
+  assert.deepEqual(Object.keys(probe.horizon.launcher).sort(), [
+    'error', 'installedVersions', 'instances', 'mods', 'queried', 'selectedVersion',
+  ]);
+  assert.deepEqual(Object.keys(probe.horizon.launcher.instances).sort(), ['count', 'error', 'labels', 'queried', 'selected']);
+  assert.deepEqual(Object.keys(probe.horizon.launcher.mods).sort(), [
+    'count', 'disabled', 'enabled', 'error', 'items', 'queried', 'sources', 'unknownEnabled',
+  ]);
+  assert.deepEqual(Object.keys(probe.horizon.rust).sort(), [
+    'available', 'error', 'host', 'installPath', 'pinned', 'queried', 'version',
+  ]);
+  assert.deepEqual(Object.keys(probe.paths).sort(), [
+    'contentModsDir', 'enabledModsFile', 'gameDir', 'horizonHome', 'nativeModsDir', 'sdkBase',
+  ]);
+  assert.deepEqual(Object.keys(probe.paths.horizonHome).sort(), ['entryCount', 'exists', 'path', 'source']);
+  assert.deepEqual(Object.keys(probe.paths.gameDir).sort(), ['entryCount', 'exists', 'hasOptionsTxt', 'path', 'source']);
+  assert.deepEqual(Object.keys(probe.paths.contentModsDir).sort(), ['entryCount', 'exists', 'path']);
+  assert.deepEqual(Object.keys(probe.paths.nativeModsDir).sort(), ['entryCount', 'exists', 'path']);
+  assert.deepEqual(Object.keys(probe.paths.enabledModsFile).sort(), ['exists', 'path']);
+  assert.deepEqual(Object.keys(probe.paths.sdkBase).sort(), ['configured', 'path']);
+  assert.deepEqual(Object.keys(probe.readiness).sort(), ['build', 'inspect', 'launch']);
+  for (const key of ['inspect', 'build', 'launch']) {
+    assert.deepEqual(Object.keys(probe.readiness[key]).sort(), ['missing', 'ready']);
+  }
+  assert.deepEqual(Object.keys(probe.summary).sort(), [
+    'buildReady', 'inspectReady', 'installedContentMods', 'installedNativeMods', 'launchReady',
+  ]);
+  assert.equal(JSON.stringify(probe), JSON.stringify(probeHorizonEnv({ env, runVersions: false })));
+  assert.ok(!/\d{4}-\d{2}-\d{2}T/.test(JSON.stringify(probe)));
 });
