@@ -53,6 +53,16 @@ before making changes.
 - Record lessons once they are proven. Mark checks that did not run as
   "not run", never as "passed".
 
+## Issue size
+
+An issue meant for an agent is sized to one session: one agent can do the work, with its checks, in a single run. Size is fixed by changing the issue tree, not by stretching a session.
+
+* **Combine fragments.** When several small issues cover the same overall thing, fold them into one issue until it is about one session's size. A short list of one-line fixes under one feature is one issue, not five.
+* **Split what is too big.** When an issue is larger than one session, replace it with a parent issue that states the overall goal, and add sub-issues until every leaf is one session's size. Split a sub-issue again if it is still too big. The parent tracks the tree and is not itself an implementation session.
+* **Stop when a session outgrows its issue.** If a session finds the work is bigger than one run, it splits the remainder into sub-issues and says so, instead of pushing on.
+
+Every leaf stays a complete brief under [What an issue must contain](docs/todo.md#what-an-issue-must-contain). The parent carries the shared references and plan, and each child adds what only it needs.
+
 ## Where things are
 
 | Area | Path |
