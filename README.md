@@ -72,7 +72,7 @@ go to stderr.
 | `report` | Return the deterministic Markdown port report. |
 | `extract` | Extract resources and metadata and write `extraction-report.txt`. |
 | `parity` | Action `plan` builds a parity plan. Action `compare` compares a plan with evidence. |
-| `search` | Search the built-in API map, local mod roots, an optional registry index and opt-in launcher results. |
+| `search` | Search the built-in API map, local mod roots, an optional registry index, opt-in launcher results and opt-in Modrinth or CurseForge results. |
 | `env` | Probe the local Horizon environment and toolchain. |
 
 ## Classification meanings

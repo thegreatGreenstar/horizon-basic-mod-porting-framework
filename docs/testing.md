@@ -60,6 +60,14 @@ launcher, and they assert that an offline search never starts the process.
 Local discovery tests cover duplicate roots, `.jar` and `.hmod` archive labels
 and the result limit.
 
+Online search tests inject a fake transport into `searchRegistryOnline`.
+They cover URL construction, one request per source, response parsing, source
+labels, deduplication, rate-limit and error reporting, a missing CurseForge key
+and the opt-in default, without opening a socket. The TLS 1.3 floor,
+certificate validation and real Modrinth or CurseForge responses are not
+exercised by the suite. The TLS option negotiation was checked manually once
+against a public host, and the live API responses remain unverified.
+
 Extraction tests also cover a `src/main/resources` source tree, binary byte and
 digest preservation, overlapping output refusal, `--force` replacement,
 portable path and case-collision rejection, extraction caps and the opt-in

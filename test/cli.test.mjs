@@ -104,6 +104,14 @@ test('CLI search and env commands work and usage errors exit 2', (t) => {
     assert.match(missingLauncher.stdout, /Launcher: horizon-launcher not found on PATH/);
   }
 
+  const noOnlineKey = runCli(['search', 'x', '--curseforge', '--json'], { CURSEFORGE_API_KEY: '' });
+  assert.equal(noOnlineKey.status, 1);
+  assert.equal(JSON.parse(noOnlineKey.stdout).online.sources[0].error, 'CURSEFORGE_API_KEY is not set');
+
+  const badOnlineLimit = runCli(['search', 'x', '--modrinth', '--online-limit', '0']);
+  assert.equal(badOnlineLimit.status, 2);
+  assert.match(badOnlineLimit.stderr, /--online-limit must be an integer from 1 to 25/);
+
   const env = runCli(['env', '--no-versions', '--json']);
   assert.equal(env.status, 0, env.stderr);
   const envJson = JSON.parse(env.stdout);

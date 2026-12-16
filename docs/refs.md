@@ -42,6 +42,10 @@ licence file and must be checked before reusing anything.
 * **[FORGE-LEGACY-DOCS]** MinecraftForge 1.12.x documentation, "Structuring Your Mod", accessed 2026-12-16. Licence: docs site, not verified. It documents the `mcmod.info` format used before 1.13. URL: https://docs.minecraftforge.net/en/1.12.x/gettingstarted/structuring
 * **[LITELOADER]** LiteLoader download page, accessed 2026-12-16. Licence: not verified. It lists 1.12.2 as the newest Minecraft version with a LiteLoader build. URL: https://www.liteloader.com/download
 * **[MIXIN-WIKI]** SpongePowered Mixin wiki, accessed 2026-12-16. Licence: docs site, not verified. URL: https://github.com/SpongePowered/Mixin/wiki
+* **[MODRINTH-API]** Modrinth API v2 documentation, "Search projects" operation, accessed 2026-12-16. Licence: API docs CC0-1.0 per the docs repository licence file, and the Modrinth Terms of Use apply to API use. It documents `GET https://api.modrinth.com/v2/search`, a mandatory identifying `User-Agent` and a 300 requests/minute rate limit. URL: https://docs.modrinth.com/api/operations/searchprojects
+* **[MODRINTH-TERMS]** Modrinth Terms of Use, accessed 2026-12-16. Licence: terms of service, not a code licence. URL: https://modrinth.com/legal/terms
+* **[CURSEFORGE-API]** CurseForge Core API documentation, accessed 2026-12-16. Licence: docs site, not verified. It documents `GET https://api.curseforge.com/v1/mods/search` with an `x-api-key` header, a required `gameId`, a `pageSize` cap of 50 and a 10,000 result cap. URL: https://docs.curseforge.com/rest-api
+* **[CURSEFORGE-API-TERMS]** CurseForge 3rd Party API Terms and Conditions, accessed 2026-12-16. Licence: terms, not a code licence. URL: https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions
 
 ## Filesystem and platform references
 

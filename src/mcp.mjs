@@ -16,6 +16,7 @@ import {
   planToJson,
   compareParity,
   searchRegistry,
+  searchRegistryOnline,
   probeHorizonEnv,
 } from './core.mjs';
 
@@ -118,6 +119,12 @@ const TOOLS = [
         limit: { type: 'integer', minimum: 1, description: 'Maximum local mods to return. Defaults to 500.' },
         launcher: { type: 'boolean', description: 'Opt in to horizon-launcher mods search. Off by default because it may use the network.', default: false },
         launcherTimeout: { type: 'integer', minimum: 1, description: 'Launcher search timeout in milliseconds.' },
+        sources: {
+          type: 'array',
+          items: { enum: ['modrinth', 'curseforge'] },
+          description: 'Opt in to online project search. One request per source over TLS 1.3 or later.',
+        },
+        onlineLimit: { type: 'integer', minimum: 1, maximum: 25, description: 'Results requested per online source. Defaults to 10.' },
       },
       required: ['query'],
       additionalProperties: false,
@@ -195,13 +202,22 @@ async function callTool(name, args = {}) {
     }
     case 'search': {
       const query = typeof args.query === 'string' ? args.query : '';
-      return asText(searchRegistry(query, {
+      const sources = Array.isArray(args.sources) ? args.sources : [];
+      const searchOptions = {
         roots: Array.isArray(args.roots) ? args.roots : [],
         index: typeof args.index === 'string' ? args.index : null,
         limit: Number.isInteger(args.limit) ? args.limit : undefined,
         launcher: args.launcher === true,
         launcherTimeout: Number.isInteger(args.launcherTimeout) ? args.launcherTimeout : undefined,
-      }));
+      };
+      const result = sources.length
+        ? await searchRegistryOnline(query, {
+          ...searchOptions,
+          sources,
+          onlineLimit: Number.isInteger(args.onlineLimit) ? args.onlineLimit : undefined,
+        })
+        : searchRegistry(query, searchOptions);
+      return asText(result);
     }
     case 'env': {
       return asText(probeHorizonEnv({

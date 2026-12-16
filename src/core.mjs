@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import https from 'node:https';
 import { spawnSync } from 'node:child_process';
 import { HOOK_GROUPS, HOOK_SOURCE, HOOK_SUMMARY } from './horizon-hooks.mjs';
 
@@ -210,6 +211,10 @@ export function exists(p) {
 // Locale-independent ordering, so reports are identical on every host.
 export function comparePaths(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function textField(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 export function walkFiles(root, visit, { skipDirs = ['.git', 'build', 'target', '.gradle', 'node_modules'] } = {}) {
@@ -2726,6 +2731,102 @@ function registryProjectFields(project, versions) {
   return fields;
 }
 
+// Online sources use Node's https client directly so the TLS floor is enforced
+// on the socket, certificate checks stay on and redirects are never followed.
+// Tests inject `onlineTransport` and never open a socket.
+const ONLINE_TIMEOUT = 10000;
+const ONLINE_MAX_BYTES = 2 * 1024 * 1024;
+const ONLINE_USER_AGENT = 'horizon-port-kit/0.1.0 (+https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework)';
+// One socket per origin serializes concurrent searches instead of bursting an
+// API, and the agent itself refuses a handshake below TLS 1.3.
+const ONLINE_AGENT = new https.Agent({
+  minVersion: 'TLSv1.3',
+  keepAlive: true,
+  maxSockets: 1,
+});
+
+function tlsAtLeast13(protocol) {
+  const match = /^TLSv(\d+)\.(\d+)$/.exec(String(protocol ?? ''));
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major > 1 || (major === 1 && minor >= 3);
+}
+
+function httpsJson(urlString, { headers = {}, timeout = ONLINE_TIMEOUT } = {}) {
+  return new Promise((resolve) => {
+    let url;
+    try {
+      url = new URL(urlString);
+    } catch {
+      resolve({ error: 'invalid request URL' });
+      return;
+    }
+    if (url.protocol !== 'https:') {
+      resolve({ error: `refusing non-HTTPS URL (${url.protocol})` });
+      return;
+    }
+    const req = https.request(url, {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+        'user-agent': ONLINE_USER_AGENT,
+        ...headers,
+      },
+      agent: ONLINE_AGENT,
+      minVersion: 'TLSv1.3',
+      rejectUnauthorized: true,
+      timeout,
+    }, (res) => {
+      const protocol = typeof res.socket?.getProtocol === 'function' ? res.socket.getProtocol() : null;
+      if (!tlsAtLeast13(protocol)) {
+        res.resume();
+        req.destroy();
+        resolve({ error: `refusing TLS below 1.3 (${protocol ?? 'unknown'})` });
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      let settled = false;
+      res.on('data', (chunk) => {
+        if (settled) return;
+        size += chunk.length;
+        if (size > ONLINE_MAX_BYTES) {
+          settled = true;
+          req.destroy();
+          resolve({ error: `response exceeded ${ONLINE_MAX_BYTES} bytes` });
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          status: res.statusCode ?? null,
+          retryAfter: res.headers['retry-after'] ?? null,
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+      });
+      res.on('error', () => {
+        if (settled) return;
+        settled = true;
+        resolve({ error: 'response stream failed' });
+      });
+    });
+    req.on('timeout', () => {
+      const err = new Error('timeout');
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+    });
+    req.on('error', (err) => {
+      const code = err?.code ?? 'network error';
+      resolve({ error: code === 'ETIMEDOUT' ? `request timed out after ${timeout} ms` : `request failed (${code})` });
+    });
+    req.end();
+  });
+}
+
 // Launcher search is opt-in: it may contact the registry over the network, so
 // the offline path never starts a process. The JSON shape is not pinned by the
 // launcher docs, so the parser accepts a list or the common wrapper keys and
@@ -2810,13 +2911,12 @@ function launcherSearch(query, { launcherPath = null, env = process.env, timeout
 }
 
 function launcherEntryResult(entry, query, tokens) {
-  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
-  const id = text(entry.id) ?? text(entry.slug) ?? text(entry.name);
+  const id = textField(entry.id) ?? textField(entry.slug) ?? textField(entry.name);
   if (!id) return null;
-  const name = text(entry.name);
-  const version = text(entry.version);
-  const source = text(entry.source);
-  const kind = text(entry.kind);
+  const name = textField(entry.name);
+  const version = textField(entry.version);
+  const source = textField(entry.source);
+  const kind = textField(entry.kind);
   const fields = [id, name, version, source, kind, entry.summary, entry.description, entry.license];
   return {
     kind: 'launcher-mod',
@@ -2836,6 +2936,252 @@ function launcherEntryResult(entry, query, tokens) {
   };
 }
 
+const SEARCH_KIND_RANK = { api: 0, mod: 1, 'launcher-mod': 2, 'online-mod': 3, 'registry-project': 4 };
+
+function compareSearchResults(a, b) {
+  if (b.score !== a.score) return b.score - a.score;
+  const rankA = SEARCH_KIND_RANK[a.kind] ?? 9;
+  const rankB = SEARCH_KIND_RANK[b.kind] ?? 9;
+  if (rankA !== rankB) return rankA - rankB;
+  return comparePaths(String(a.id), String(b.id));
+}
+
+function summarizeSearchResults(results, { registrySkipped = 0 } = {}) {
+  return {
+    total: results.length,
+    api: results.filter((r) => r.kind === 'api').length,
+    mod: results.filter((r) => r.kind === 'mod').length,
+    launcherMod: results.filter((r) => r.kind === 'launcher-mod').length,
+    onlineMod: results.filter((r) => r.kind === 'online-mod').length,
+    registryProject: results.filter((r) => r.kind === 'registry-project' && !r.revoked).length,
+    registryRevoked: results.filter((r) => r.kind === 'registry-project' && r.revoked).length,
+    registrySkipped,
+  };
+}
+
+// Online project search is opt-in and makes at most one request per source per
+// call. There are no automatic retries, so a rate limit is reported, never
+// hammered. TLS, redirects and response size are handled by httpsJson.
+export const ONLINE_SOURCES = Object.freeze(['modrinth', 'curseforge']);
+const ONLINE_DEFAULT_LIMIT = 10;
+const ONLINE_MAX_LIMIT = 25;
+
+function onlineLimitValue(limit) {
+  if (limit === undefined) return ONLINE_DEFAULT_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > ONLINE_MAX_LIMIT) {
+    throw new Error(`online limit must be an integer from 1 to ${ONLINE_MAX_LIMIT}`);
+  }
+  return limit;
+}
+
+function modrinthUrl(query, limit) {
+  const url = new URL('https://api.modrinth.com/v2/search');
+  url.searchParams.set('query', query);
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('offset', '0');
+  url.searchParams.set('index', 'relevance');
+  return url.toString();
+}
+
+function curseforgeUrl(query, limit, { gameId = 432, classId = null } = {}) {
+  const url = new URL('https://api.curseforge.com/v1/mods/search');
+  url.searchParams.set('gameId', String(gameId));
+  if (classId !== null) url.searchParams.set('classId', String(classId));
+  url.searchParams.set('searchFilter', query);
+  url.searchParams.set('sortField', '13');
+  url.searchParams.set('sortOrder', 'desc');
+  url.searchParams.set('index', '0');
+  url.searchParams.set('pageSize', String(limit));
+  return url.toString();
+}
+
+function modrinthHits(payload) {
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.hits)) return null;
+  return payload.hits;
+}
+
+function curseforgeMods(payload) {
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.data)) return null;
+  return payload.data;
+}
+
+function modrinthResult(entry, query, tokens) {
+  const projectId = textField(entry.project_id);
+  const slug = textField(entry.slug);
+  const title = textField(entry.title);
+  const id = projectId ?? slug;
+  if (!id) return null;
+  const description = textField(entry.description);
+  const author = textField(entry.author);
+  const projectType = textField(entry.project_type);
+  const license = textField(entry.license);
+  const categories = Array.isArray(entry.categories) ? entry.categories.filter((v) => typeof v === 'string') : [];
+  const versions = Array.isArray(entry.versions) ? entry.versions.filter((v) => typeof v === 'string') : [];
+  const downloads = Number.isInteger(entry.downloads) ? entry.downloads : null;
+  const fields = [id, slug, title, description, author, projectType, license, ...categories, ...versions];
+  return {
+    kind: 'online-mod',
+    platform: 'modrinth',
+    score: searchScore(query, tokens, fields, id) ?? 1,
+    id,
+    summary: [
+      title ?? id,
+      projectType ? `type=${projectType}` : null,
+      downloads === null ? null : `downloads=${downloads}`,
+      author ? `author=${author}` : null,
+    ].filter(Boolean).join(' '),
+    status: null,
+    category: projectType ?? 'mod',
+    blocking: false,
+    source: 'modrinth',
+    url: slug && projectType ? `https://modrinth.com/${projectType}/${slug}` : null,
+    downloads,
+    author,
+    license,
+  };
+}
+
+function curseforgeResult(entry, query, tokens) {
+  const numericId = Number.isInteger(entry.id) ? String(entry.id) : null;
+  const slug = textField(entry.slug);
+  const name = textField(entry.name);
+  const id = numericId ?? slug;
+  if (!id) return null;
+  const summaryText = textField(entry.summary);
+  const authors = Array.isArray(entry.authors)
+    ? entry.authors.map((author) => textField(author?.name)).filter(Boolean)
+    : [];
+  const categories = Array.isArray(entry.categories)
+    ? entry.categories.map((category) => textField(category?.name)).filter(Boolean)
+    : [];
+  const website = textField(entry.links?.websiteUrl);
+  const downloads = Number.isInteger(entry.downloadCount) ? entry.downloadCount : null;
+  const classId = Number.isInteger(entry.classId) ? entry.classId : null;
+  const fields = [id, slug, name, summaryText, ...authors, ...categories];
+  return {
+    kind: 'online-mod',
+    platform: 'curseforge',
+    score: searchScore(query, tokens, fields, id) ?? 1,
+    id,
+    summary: [
+      name ?? id,
+      classId === null ? null : `class=${classId}`,
+      downloads === null ? null : `downloads=${downloads}`,
+      authors.length ? `authors=${authors.join(',')}` : null,
+    ].filter(Boolean).join(' '),
+    status: null,
+    category: 'mod',
+    blocking: false,
+    source: 'curseforge',
+    url: website,
+    downloads,
+    author: authors[0] ?? null,
+    license: textField(entry.licenseType),
+  };
+}
+
+async function collectOnlineSource(source, query, tokens, {
+  transport,
+  timeout,
+  limit,
+  curseforgeApiKey,
+  curseforgeGameId,
+  curseforgeClassId,
+}) {
+  const info = { source, queried: false, error: null, entries: 0, skipped: 0, results: 0 };
+  const headers = {};
+  let url;
+  if (source === 'modrinth') {
+    url = modrinthUrl(query, limit);
+  } else {
+    if (!curseforgeApiKey) {
+      info.error = 'CURSEFORGE_API_KEY is not set';
+      return { info, items: [] };
+    }
+    url = curseforgeUrl(query, limit, { gameId: curseforgeGameId, classId: curseforgeClassId });
+    headers['x-api-key'] = curseforgeApiKey;
+  }
+  const response = await transport(url, { headers, timeout });
+  if (response.error) {
+    info.error = response.error;
+    return { info, items: [] };
+  }
+  if (response.status === 429) {
+    info.error = `rate limited by ${source}${response.retryAfter ? ` (retry after ${response.retryAfter})` : ''}`;
+    return { info, items: [] };
+  }
+  if (response.status !== 200) {
+    info.error = `${source} returned HTTP ${response.status}`;
+    return { info, items: [] };
+  }
+  let payload;
+  try {
+    payload = JSON.parse(response.body);
+  } catch {
+    info.error = `${source} returned invalid JSON`;
+    return { info, items: [] };
+  }
+  const entries = source === 'modrinth' ? modrinthHits(payload) : curseforgeMods(payload);
+  if (!entries) {
+    info.error = `${source} returned an unrecognized JSON shape`;
+    return { info, items: [] };
+  }
+  info.queried = true;
+  info.entries = entries.length;
+  const seen = new Set();
+  const items = [];
+  for (const entry of entries) {
+    const item = source === 'modrinth'
+      ? modrinthResult(entry, query, tokens)
+      : curseforgeResult(entry, query, tokens);
+    if (!item || seen.has(item.id)) {
+      info.skipped += 1;
+      continue;
+    }
+    seen.add(item.id);
+    items.push(item);
+  }
+  info.results = items.length;
+  return { info, items };
+}
+
+export async function searchRegistryOnline(query, {
+  sources = [],
+  onlineTransport = httpsJson,
+  onlineTimeout = ONLINE_TIMEOUT,
+  onlineLimit,
+  curseforgeApiKey = process.env.CURSEFORGE_API_KEY ?? null,
+  curseforgeGameId = 432,
+  curseforgeClassId = null,
+  ...searchOptions
+} = {}) {
+  const requested = [...new Set((Array.isArray(sources) ? sources : [sources]).map(String))];
+  const unknown = requested.filter((source) => !ONLINE_SOURCES.includes(source));
+  if (unknown.length) throw new Error(`unknown online source: ${unknown.join(', ')}`);
+  if (!requested.length) return searchRegistry(query, searchOptions);
+  const limit = onlineLimitValue(onlineLimit);
+  const rawQuery = String(query ?? '').trim();
+  const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const sourceInfos = [];
+  const items = [];
+  for (const source of requested) {
+    const collected = await collectOnlineSource(source, rawQuery, tokens, {
+      transport: onlineTransport,
+      timeout: onlineTimeout,
+      limit,
+      curseforgeApiKey,
+      curseforgeGameId,
+      curseforgeClassId,
+    });
+    sourceInfos.push(collected.info);
+    items.push(...collected.items);
+  }
+  return searchRegistry(query, {
+    ...searchOptions,
+    online: { limit, sources: sourceInfos, items },
+  });
+}
+
 export function searchRegistry(query, {
   roots = [],
   index = null,
@@ -2844,6 +3190,7 @@ export function searchRegistry(query, {
   launcherTimeout,
   limit,
   env = process.env,
+  online = null,
 } = {}) {
   if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || limit < 1)) {
     throw new Error('local mod limit must be a positive integer or null');
@@ -2978,12 +3325,17 @@ export function searchRegistry(query, {
     delete launcherInfo.items;
   }
 
-  results.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    const kindRank = { api: 0, mod: 1, 'launcher-mod': 2, 'registry-project': 3 };
-    if ((kindRank[a.kind] ?? 9) !== (kindRank[b.kind] ?? 9)) return (kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9);
-    return comparePaths(String(a.id), String(b.id));
-  });
+  let onlineInfo = null;
+  if (online) {
+    for (const item of online.items ?? []) results.push(item);
+    onlineInfo = {
+      requested: true,
+      limit: online.limit ?? null,
+      sources: online.sources ?? [],
+    };
+  }
+
+  results.sort(compareSearchResults);
 
   return {
     query: rawQuery,
@@ -2991,22 +3343,15 @@ export function searchRegistry(query, {
     index: indexInfo,
     local: localInfo,
     launcher: launcherInfo,
-    summary: {
-      total: results.length,
-      api: results.filter((r) => r.kind === 'api').length,
-      mod: results.filter((r) => r.kind === 'mod').length,
-      launcherMod: results.filter((r) => r.kind === 'launcher-mod').length,
-      registryProject: results.filter((r) => r.kind === 'registry-project' && !r.revoked).length,
-      registryRevoked: results.filter((r) => r.kind === 'registry-project' && r.revoked).length,
-      registrySkipped,
-    },
+    online: onlineInfo,
+    summary: summarizeSearchResults(results, { registrySkipped }),
   };
 }
 
 export function searchRegistryToText(result) {
   const lines = [
     `# Registry Search: ${result.query || '(all)'}`,
-    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} launcherMod=${result.summary.launcherMod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
+    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} launcherMod=${result.summary.launcherMod} onlineMod=${result.summary.onlineMod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
   ];
   if (result.index?.error) lines.push(`Index: ${result.index.error}`);
   if (result.local?.truncated) {
@@ -3016,6 +3361,12 @@ export function searchRegistryToText(result) {
   }
   if (result.launcher?.error) lines.push(`Launcher: ${result.launcher.error}`);
   else if (result.launcher) lines.push(`Launcher: ${result.launcher.results} from ${result.launcher.command}`);
+  if (result.online) {
+    for (const source of result.online.sources) {
+      if (source.error) lines.push(`Online ${source.source}: ${source.error}`);
+      else lines.push(`Online ${source.source}: ${source.results} result(s)`);
+    }
+  }
   lines.push('');
   if (!result.results.length) {
     lines.push('No matches.');
