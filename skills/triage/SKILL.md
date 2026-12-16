@@ -47,7 +47,10 @@ parity phases can follow.
 
 6. Extract content with `horizon-port extract <path> --out <work-dir>/extracted`
    or MCP `extract`. Read `extraction-report.txt` and check that the sorted file
-   list and SHA-256 digests match the inspection counts.
+   list and SHA-256 digests match the inspection counts. For source or bytecode
+   planning add `--inventory` (MCP `inventory: true`). It writes
+   `inventory-report.txt` with relative Java, Kotlin and class paths, sizes and
+   digests only, so coverage is recorded without copying code bodies.
 
 7. Create the parity plan with `horizon-port parity plan <path> --out
    <work-dir>/parity-plan.json` or MCP `parity` with action `plan`. Review every

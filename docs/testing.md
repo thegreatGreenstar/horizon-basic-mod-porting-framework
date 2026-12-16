@@ -47,6 +47,12 @@ They cover valid extraction, `..` and absolute-path entries, symlink entries,
 entry-count and size limits, a missing `unzip` binary and temp-directory
 cleanup after each failure. None of them use a real mod JAR.
 
+Extraction tests also cover a `src/main/resources` source tree, binary byte and
+digest preservation, overlapping output refusal, `--force` replacement,
+portable path and case-collision rejection, extraction caps and the opt-in
+source/class inventory. Inventory reports contain relative paths, sizes and
+digests only, never file bodies or absolute temporary paths.
+
 ## Manual smoke checks
 
 These supplement the suite and do not replace it:

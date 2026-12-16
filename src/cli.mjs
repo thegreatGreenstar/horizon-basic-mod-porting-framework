@@ -33,8 +33,10 @@ Commands:
       Classify a mod as Works, Partly or Doesn't-run.
   report <path> [--json]
       Print a deterministic Horizon port report (Markdown by default).
-  extract <path> --out <dir> [--force] [--json]
+  extract <path> --out <dir> [--force] [--inventory] [--json]
       Extract resource content and write extraction-report.txt.
+      --inventory also writes inventory-report.txt with source and class paths,
+      sizes and SHA-256 digests, without copying file bodies.
   parity plan <path> [--out <plan.json>] [--json]
       Build a parity plan from inspection and API mapping.
   parity compare <plan.json> <evidence.txt> [--json]
@@ -189,16 +191,17 @@ function run(argv) {
   }
 
   if (command === 'extract') {
-    const { positional, values, flags } = parseOptions(rest, { value: ['out'], boolean: ['force', 'json'] });
+    const { positional, values, flags } = parseOptions(rest, { value: ['out'], boolean: ['force', 'inventory', 'json'] });
     const input = requireInput(positional, 'extract');
     if (positional.length > 1) throw new UsageError('extract: expected one input path');
     if (!values.out) throw new UsageError('extract: missing --out <dir>');
-    const result = extractMod(input, values.out, { force: flags.has('force') });
+    const result = extractMod(input, values.out, { force: flags.has('force'), inventory: flags.has('inventory') });
     if (flags.has('json')) {
       emitJson(result);
       return;
     }
     process.stdout.write(result.report);
+    if (result.inventory) process.stdout.write(result.inventory.report);
     return;
   }
 

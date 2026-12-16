@@ -42,6 +42,10 @@ licence file and must be checked before reusing anything.
 * **[LITELOADER]** LiteLoader download page, accessed 2026-12-16. Licence: not verified. It lists 1.12.2 as the newest Minecraft version with a LiteLoader build. URL: https://www.liteloader.com/download
 * **[MIXIN-WIKI]** SpongePowered Mixin wiki, accessed 2026-12-16. Licence: docs site, not verified. URL: https://github.com/SpongePowered/Mixin/wiki
 
+## Filesystem and platform references
+
+* **[XDG-BASEDIR]** freedesktop.org, "XDG Base Directory Specification", accessed 2026-12-16. Licence: specification, not verified. It defines `XDG_DATA_HOME` and says a relative value is invalid and must be ignored. URL: https://specifications.freedesktop.org/basedir-spec/latest/
+
 ## Agent setup and methodology references
 
 * **[ULTRAKILL]** thegreatGreenstar/ULTRAKILL-my-crafting, accessed 2026-12-16. Licence: not verified during setup, reference only, no code copied. URL: https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting
