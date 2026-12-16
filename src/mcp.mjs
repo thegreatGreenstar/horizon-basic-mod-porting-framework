@@ -92,7 +92,7 @@ const TOOLS = [
   },
   {
     name: 'parity',
-    description: 'Create a parity plan or compare a parity plan with evidence. Action "plan" returns plan JSON. Action "compare" returns a comparison result object.',
+    description: 'Create a parity plan or compare a parity plan with evidence. Action "plan" returns plan JSON with a deterministic planDigest. Action "compare" returns a comparison result object with planDigest and planErrors; a stale or malformed plan can never achieve parity.',
     inputSchema: {
       type: 'object',
       properties: {

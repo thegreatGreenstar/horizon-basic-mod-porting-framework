@@ -174,6 +174,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
   });
   const plan = JSON.parse(parseToolText(planResponse));
   assert.equal(plan.kind, 'horizon-port-parity-plan');
+  assert.match(plan.planDigest, /^sha256:[0-9a-f]{64}$/);
   assert.ok(plan.rows.length > 0);
   assert.ok(plan.rows.some((row) => row.category === 'mechanics' && row.mechanics.name === 'hud_margin'));
 
@@ -185,6 +186,8 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
   const compared = JSON.parse(parseToolText(compareResponse));
   assert.equal(compared.achieved, true);
   assert.equal(compared.result, 'PARITY ACHIEVED');
+  assert.equal(compared.planDigest, plan.planDigest);
+  assert.deepEqual(compared.planErrors, []);
 
   const search = await server.request('tools/call', {
     name: 'search',

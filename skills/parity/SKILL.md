@@ -17,7 +17,9 @@ this framework repository.
 1. Load the parity plan produced by triage: `horizon-port parity plan <input>
    --out <plan.json>`. Confirm it still matches the current mod files and
    Horizon commit. If the Horizon pin changed, regenerate the plan and refresh
-   native mixin rows before collecting evidence [HORIZON-NATIVE-MIXINS].
+   native mixin rows before collecting evidence [HORIZON-NATIVE-MIXINS]. Record
+   the plan's `planDigest` with the evidence so the proof names the exact plan
+   revision it was written against.
 
 2. For each row id such as `PAR-001`, collect concrete evidence using the
    verification method in that row. Good evidence includes:
@@ -71,10 +73,13 @@ this framework repository.
    use the same core function.
 
 5. Interpret the result fail-closed. `PARITY ACHIEVED` requires every plan row
-   to be `pass`, no parse errors, no duplicate rows, no empty PASS notes and no
-   unplanned evidence ids. Any missing row, fail, block, pending row, invalid
-   row or unplanned id produces `NOT ACHIEVED`. Fix the evidence or the port
-   instead of deleting the row or weakening the check.
+   to be `pass`, no parse errors, no duplicate rows, no empty PASS notes, no
+   unplanned evidence ids and no plan validation errors. Any missing row, fail,
+   block, pending row, invalid row, unplanned id or stale plan digest produces
+   `NOT ACHIEVED`. Fix the evidence, regenerate the plan digest or fix the port
+   instead of deleting the row or weakening the check. The comparison result
+   carries the `planDigest` it computed and a `planErrors` list. The plan schema
+   is in `docs/parity-plan-schema.md`.
 
 6. Report the exact result, counts, commands and files referenced. State what
    was not run. Keep reports text based and deterministic with no timestamps.

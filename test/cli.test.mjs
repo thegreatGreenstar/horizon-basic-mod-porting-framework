@@ -68,6 +68,8 @@ test('CLI extract and parity commands work end to end', (t) => {
   assert.ok(plan.stdout.startsWith('# Parity Plan:'));
   const planObject = JSON.parse(fs.readFileSync(planPath, 'utf8'));
   assert.equal(planObject.kind, 'horizon-port-parity-plan');
+  assert.match(planObject.planDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.ok(plan.stdout.includes(`- Plan digest: ${planObject.planDigest}`));
 
   const mechanicsPath = path.join(dir, 'mechanics.json');
   fs.writeFileSync(mechanicsPath, JSON.stringify([
@@ -90,8 +92,21 @@ test('CLI extract and parity commands work end to end', (t) => {
   const compare = runCli(['parity', 'compare', planPath, evidencePath]);
   assert.equal(compare.status, 0, compare.stderr);
   assert.ok(compare.stdout.includes('Result: PARITY ACHIEVED'));
+  assert.ok(compare.stdout.includes(`Plan digest: ${planObject.planDigest}`));
   const compareJson = runCli(['parity', 'compare', planPath, evidencePath, '--json']);
   assert.equal(JSON.parse(compareJson.stdout).achieved, true);
+  assert.equal(JSON.parse(compareJson.stdout).planDigest, planObject.planDigest);
+  assert.deepEqual(JSON.parse(compareJson.stdout).planErrors, []);
+
+  const staleObject = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+  staleObject.rows[0].requirement = `${staleObject.rows[0].requirement} changed`;
+  const stalePath = path.join(dir, 'stale-plan.json');
+  fs.writeFileSync(stalePath, JSON.stringify(staleObject, null, 2));
+  const stale = runCli(['parity', 'compare', stalePath, evidencePath]);
+  assert.equal(stale.status, 0, stale.stderr);
+  assert.ok(stale.stdout.includes('Result: NOT ACHIEVED'));
+  assert.ok(stale.stdout.includes('Plan validation errors:'));
+  assert.ok(stale.stdout.includes('stale or modified plan'));
 });
 
 test('CLI search and env commands work and usage errors exit 2', (t) => {
