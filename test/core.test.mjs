@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import {
   materialize,
   inspectMod,
+  readModMetadata,
+  parseTomlLite,
   classifyMod,
   classifyInspection,
   mapJavaToHorizon,
@@ -30,6 +32,7 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
 const JAR = path.join(ROOT, 'test', 'fixtures', 'samplecraft-1.2.3.jar');
+const LOADERS = path.join(ROOT, 'test', 'fixtures', 'loaders');
 
 function tempDir(t, prefix = 'hzk-test-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -234,6 +237,148 @@ test('materialize reports a missing unzip binary and cleans up', (t) => {
   withPath(t, emptyBin);
   assert.throws(() => materialize(JAR), /unzip is required/);
   assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('readModMetadata covers Quilt, Forge, NeoForge and Horizon manifests', () => {
+  const quilt = inspectMod(path.join(LOADERS, 'quilt-mod')).metadata;
+  assert.equal(quilt.loader, 'quilt');
+  assert.equal(quilt.manifestPath, 'quilt.mod.json');
+  assert.equal(quilt.id, 'quiltsample');
+  assert.equal(quilt.name, 'Quilt Sample');
+  assert.equal(quilt.version, '2.1.0');
+  assert.equal(quilt.license, 'Apache-2.0');
+  assert.equal(quilt.environment, 'client');
+  assert.equal(quilt.accessWidener, 'quiltsample.accesswidener');
+  assert.deepEqual(quilt.mixinConfigs, ['quiltsample.mixins.json', 'quiltsample.client.mixins.json']);
+  assert.deepEqual(quilt.entrypoints.main, ['org.example.quiltsample.QuiltSample']);
+  assert.equal(quilt.depends.quilt_loader, '>=0.20.0');
+  assert.equal(quilt.depends.minecraft, '>=1.20');
+  assert.equal(quilt.recommends.quilted_fabric_api, '>=7.0.0');
+  assert.equal(quilt.breaks.oldlib, '<1.0.0');
+  assert.equal(quilt.loaderVersion, '>=0.20.0');
+
+  const forge = inspectMod(path.join(LOADERS, 'forge-mod')).metadata;
+  assert.equal(forge.loader, 'forge');
+  assert.equal(forge.manifestPath, 'META-INF/mods.toml');
+  assert.equal(forge.id, 'forgesample');
+  assert.equal(forge.name, 'Forge Sample');
+  assert.equal(forge.version, '1.4.2');
+  assert.equal(forge.license, 'MIT');
+  assert.equal(forge.loaderVersion, '[47,)');
+  assert.equal(forge.depends.forge, '[47,)');
+  assert.equal(forge.depends.minecraft, '[1.20,1.21)');
+  assert.equal(forge.recommends.jei, '[15,)');
+  assert.deepEqual(forge.mixinConfigs, []);
+
+  const neo = inspectMod(path.join(LOADERS, 'neoforge-mod')).metadata;
+  assert.equal(neo.loader, 'neoforge');
+  assert.equal(neo.manifestPath, 'META-INF/neoforge.mods.toml');
+  assert.equal(neo.id, 'neoforgesample');
+  assert.equal(neo.name, 'NeoForge Sample');
+  assert.equal(neo.version, '3.0.0');
+  assert.equal(neo.license, 'LGPL-3.0-only');
+  assert.equal(neo.depends.neoforge, '[26.1,)');
+  assert.equal(neo.depends.minecraft, '[26.3,)');
+  assert.equal(neo.recommends.jei, '[20,)');
+  assert.equal(neo.breaks.legacy_renderer, '*');
+  assert.equal(neo.discouraged.old_config, '<2.0');
+  assert.deepEqual(neo.mixinConfigs, ['neoforgesample.mixins.json']);
+  assert.equal(neo.accessTransformer, 'META-INF/accesstransformer.cfg');
+
+  const horizon = inspectMod(path.join(LOADERS, 'horizon-mod')).metadata;
+  assert.equal(horizon.loader, 'horizon');
+  assert.equal(horizon.manifestPath, 'horizon-mod.toml');
+  assert.equal(horizon.id, 'horizonsample');
+  assert.equal(horizon.name, 'Horizon Sample');
+  assert.equal(horizon.version, '0.5.0');
+  assert.equal(horizon.license, 'MIT');
+  assert.equal(horizon.side, 'both');
+  assert.equal(horizon.environment, 'both');
+  assert.equal(horizon.api, '0.2');
+  assert.deepEqual(horizon.capabilities, ['registries']);
+  assert.deepEqual(horizon.portedFrom, {
+    id: 'originalsample',
+    version: '1.0.0',
+    license: 'MIT',
+    url: 'https://example.invalid/originalsample',
+  });
+  assert.equal(horizon.depends.horizon_api, '^0.2');
+  assert.equal(horizon.recommends.shared_lib, '^1.2');
+  assert.equal(horizon.breaks.old_horizon, '<0.2');
+  assert.equal(horizon.discouraged.legacy_ui, '<1.0');
+});
+
+test('parseTomlLite handles quoted comments, arrays, inline tables, duplicates and multiline strings', () => {
+  const toml = parseTomlLite([
+    '# leading comment',
+    'title = "hash # stays"',
+    "literal = 'single # stays'",
+    'list = ["a", "b", "c"]',
+    'nested = { any = [">=1", "<2"], flag = true }',
+    'quoted = "escaped \\" quote"',
+    'dupe = "first"',
+    'dupe = "second"',
+    'bare = 1.5',
+    '[[mods]]',
+    'modId = "one"',
+    '[[mods]]',
+    'modId = "two"',
+    '[[dependencies.one]]',
+    'modId = "minecraft"',
+    'mandatory = true',
+    '[dependencies]',
+    'lib = "^1"',
+    '[properties]',
+    'tier = 3',
+  ].join('\n'));
+  assert.equal(toml.top.title, 'hash # stays');
+  assert.equal(toml.top.literal, 'single # stays');
+  assert.deepEqual(toml.top.list, ['a', 'b', 'c']);
+  assert.deepEqual(toml.top.nested, { any: ['>=1', '<2'], flag: 'true' });
+  assert.equal(toml.top.quoted, 'escaped " quote');
+  assert.equal(toml.top.dupe, 'second');
+  assert.equal(toml.top.bare, '1.5');
+  assert.deepEqual(toml.mods.map((entry) => entry.modId), ['one', 'two']);
+  assert.equal(toml.dependencies[0].mandatory, 'true');
+  assert.equal(toml.tables.dependencies.lib, '^1');
+  assert.equal(toml.tables.properties.tier, '3');
+
+  const multi = parseTomlLite("description = '''line one\nline # two\nline three'''\nafter = \"ok\"\n");
+  assert.equal(multi.top.description, 'line one\nline # two\nline three');
+  assert.equal(multi.top.after, 'ok');
+});
+
+test('readModMetadata returns nulls for malformed manifests instead of crashing', (t) => {
+  const brokenQuilt = tempDir(t);
+  writeFile(brokenQuilt, 'quilt.mod.json', '{ this is not json');
+  const quilt = readModMetadata(brokenQuilt);
+  assert.equal(quilt.loader, 'quilt');
+  assert.equal(quilt.id, null);
+  assert.equal(quilt.name, null);
+  assert.equal(quilt.version, null);
+  assert.equal(quilt.license, null);
+
+  const brokenForge = tempDir(t);
+  writeFile(brokenForge, 'META-INF/mods.toml', '[[mods]]\nmodId =\nnot toml at all\n[[dependencies.x]]\n');
+  const forge = readModMetadata(brokenForge);
+  assert.equal(forge.loader, 'forge');
+  assert.equal(forge.id, null);
+  assert.equal(forge.version, null);
+  assert.deepEqual(forge.depends, {});
+
+  const brokenHorizon = tempDir(t);
+  writeFile(brokenHorizon, 'horizon-mod.toml', 'id = "still-readable"\nname = [unterminated\nversion\nside = { broken\n');
+  const horizon = readModMetadata(brokenHorizon);
+  assert.equal(horizon.loader, 'horizon');
+  assert.equal(horizon.id, 'still-readable');
+  assert.equal(horizon.name, null);
+  assert.equal(horizon.version, null);
+  assert.equal(horizon.side, null);
+
+  const empty = readModMetadata(tempDir(t));
+  assert.equal(empty.loader, null);
+  assert.equal(empty.id, null);
+  assert.equal(empty.manifestPath, null);
 });
 
 test('classifyMod identifies Partly, Works and Doesnt-run fixtures', (t) => {
