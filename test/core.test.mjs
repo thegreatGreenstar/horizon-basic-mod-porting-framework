@@ -55,6 +55,13 @@ function writeFile(root, rel, content) {
   return full;
 }
 
+function writeMockLauncher(dir, body) {
+  const file = path.join(dir, 'horizon-launcher');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
 function makeFabricManifest(id, name = id) {
   return JSON.stringify({
     schemaVersion: 1,
@@ -1296,6 +1303,120 @@ test('searchRegistry refuses newer registry schemas and skips duplicate or unrea
   const unreadable = searchRegistry('anything', { index: broken });
   assert.match(unreadable.index.error, /broken\.json is missing or not valid JSON/);
   assert.equal(unreadable.summary.registrySkipped, 0);
+});
+
+test('searchRegistry dedupes local roots and labels hmod and jar archives', (t) => {
+  const dir = tempDir(t);
+  const jar = path.join(dir, 'samplecraft.jar');
+  const hmod = path.join(dir, 'samplecraft.hmod');
+  fs.copyFileSync(JAR, jar);
+  fs.copyFileSync(JAR, hmod);
+
+  const result = searchRegistry('samplecraft', { roots: [FIXTURE, FIXTURE, jar, hmod] });
+  const mods = result.results.filter((item) => item.kind === 'mod');
+  assert.equal(mods.length, 1);
+  assert.equal(mods[0].id, 'samplecraft');
+  assert.equal(result.local.roots, 4);
+  assert.equal(result.local.mods, 1);
+  assert.equal(result.local.duplicates, 3);
+  assert.equal(result.local.truncated, false);
+  assert.match(searchRegistryToText(result), /Local: 3 duplicate root or manifest entries skipped/);
+
+  const jarOnly = searchRegistry('samplecraft', { roots: [jar] });
+  assert.equal(jarOnly.results.find((item) => item.kind === 'mod').source, 'local jar archive samplecraft.jar');
+  const hmodOnly = searchRegistry('samplecraft', { roots: [hmod] });
+  assert.equal(hmodOnly.results.find((item) => item.kind === 'mod').source, 'local hmod archive samplecraft.hmod');
+
+  const horizon = searchRegistry('horizon', { roots: [path.join(LOADERS, 'horizon-mod')] });
+  const horizonMod = horizon.results.find((item) => item.kind === 'mod');
+  assert.equal(horizonMod.source, 'local horizon-mod.toml');
+});
+
+test('searchRegistry limits local discovery and reports truncation', (t) => {
+  const root = tempDir(t);
+  for (const id of ['alpha_mod', 'beta_mod', 'gamma_mod']) {
+    writeFile(root, path.join(id, 'fabric.mod.json'), JSON.stringify({
+      id, name: id, version: '1.0.0', license: 'MIT',
+    }));
+  }
+  const limited = searchRegistry('_mod', { roots: [root], limit: 2 });
+  assert.equal(limited.results.filter((item) => item.kind === 'mod').length, 2);
+  assert.equal(limited.local.limit, 2);
+  assert.equal(limited.local.truncated, true);
+  assert.match(searchRegistryToText(limited), /Local: truncated at 2 mods/);
+
+  const all = searchRegistry('_mod', { roots: [root] });
+  assert.equal(all.results.filter((item) => item.kind === 'mod').length, 3);
+  assert.equal(all.local.truncated, false);
+  assert.throws(() => searchRegistry('x', { roots: [root], limit: 0 }), /positive integer/);
+});
+
+test('searchRegistry launcher search is opt-in, parses JSON and reports failures', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock launcher scripts use a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const marker = path.join(dir, 'called-marker');
+  const env = { ...process.env, PATH: dir };
+  writeMockLauncher(dir, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args.join(' ') !== 'mods search samplelib --json') {
+  process.stderr.write('unexpected args: ' + args.join(' '));
+  process.exit(9);
+}
+fs.writeFileSync(${JSON.stringify(marker)}, 'called');
+process.stdout.write(JSON.stringify({ mods: [
+  { id: 'samplelib', name: 'Sample Lib', version: '1.0.0', source: 'horizon', kind: 'native-mod' },
+  { id: 'samplelib', name: 'Sample Lib', version: '1.0.0', source: 'horizon' },
+  { version: '9.9.9' },
+] }));
+`);
+
+  const offline = searchRegistry('samplelib', { env });
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(offline.launcher, null);
+
+  const online = searchRegistry('samplelib', { launcher: true, env });
+  assert.equal(fs.existsSync(marker), true);
+  assert.equal(online.launcher.queried, true);
+  assert.equal(online.launcher.error, null);
+  assert.equal(online.launcher.entries, 3);
+  assert.equal(online.launcher.results, 1);
+  assert.equal(online.launcher.skipped, 2);
+  assert.equal(online.summary.launcherMod, 1);
+  const entry = online.results.find((item) => item.kind === 'launcher-mod');
+  assert.equal(entry.id, 'samplelib');
+  assert.equal(entry.source, 'horizon');
+  assert.equal(entry.launcherSource, 'horizon');
+  const onlineText = searchRegistryToText(online);
+  assert.match(onlineText, /Launcher: 1 from horizon-launcher mods search samplelib --json/);
+  assert.ok(!onlineText.includes(dir));
+
+  writeMockLauncher(dir, 'process.exit(3);');
+  const failed = searchRegistry('samplelib', { launcher: true, env });
+  assert.match(failed.launcher.error, /exited with code 3/);
+  assert.match(searchRegistryToText(failed), /Launcher: horizon-launcher mods search exited with code 3/);
+
+  writeMockLauncher(dir, 'setTimeout(() => {}, 5000);');
+  const timedOut = searchRegistry('samplelib', { launcher: true, env, launcherTimeout: 100 });
+  assert.match(timedOut.launcher.error, /timed out after 100 ms/);
+
+  writeMockLauncher(dir, "process.stdout.write('not json');");
+  const invalid = searchRegistry('samplelib', { launcher: true, env });
+  assert.match(invalid.launcher.error, /invalid JSON/);
+
+  writeMockLauncher(dir, 'process.stdout.write(JSON.stringify({ unexpected: true }));');
+  const shape = searchRegistry('samplelib', { launcher: true, env });
+  assert.match(shape.launcher.error, /unrecognized JSON shape/);
+
+  const missing = searchRegistry('samplelib', {
+    launcher: true,
+    env: { ...process.env, PATH: path.join(dir, 'missing') },
+  });
+  assert.match(missing.launcher.error, /not found on PATH/);
+  assert.match(searchRegistryToText(missing), /Launcher: horizon-launcher not found on PATH/);
 });
 
 test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains', (t) => {

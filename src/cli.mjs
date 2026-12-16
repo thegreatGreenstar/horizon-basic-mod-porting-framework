@@ -41,8 +41,9 @@ Commands:
       Build a parity plan from inspection and API mapping.
   parity compare <plan.json> <evidence.txt> [--json]
       Compare a parity plan with a text or JSON evidence file.
-  search <query> [--root <dir>] [--index <index.json>] [--json]
+  search <query> [--root <dir>] [--index <index.json>] [--limit <n>] [--launcher] [--launcher-timeout <ms>] [--json]
       Search the built-in API map, local mod roots and an optional registry index.
+      --launcher opts in to horizon-launcher mods search, which may use the network.
   env [--game <dir>] [--no-versions] [--json]
       Probe the local Horizon environment and toolchain.
   help
@@ -244,15 +245,34 @@ function run(argv) {
   }
 
   if (command === 'search') {
-    const { positional, values, flags } = parseOptions(rest, { value: ['root', 'index'], boolean: ['json'] });
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['root', 'index', 'limit', 'launcher-timeout'],
+      boolean: ['json', 'launcher'],
+    });
     const query = positional.join(' ');
     if (!positional.length) throw new UsageError('search: missing <query>');
+    let limit;
+    if (values.limit !== undefined) {
+      limit = Number(values.limit);
+      if (!Number.isInteger(limit) || limit < 1) throw new UsageError('search: --limit must be a positive integer');
+    }
+    let launcherTimeout;
+    if (values['launcher-timeout'] !== undefined) {
+      launcherTimeout = Number(values['launcher-timeout']);
+      if (!Number.isInteger(launcherTimeout) || launcherTimeout < 1) {
+        throw new UsageError('search: --launcher-timeout must be a positive integer');
+      }
+    }
     const result = searchRegistry(query, {
       roots: values.root ?? [],
       index: values.index ?? null,
+      limit,
+      launcher: flags.has('launcher'),
+      launcherTimeout,
     });
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(searchRegistryToText(result));
+    if (result.launcher?.error) process.exitCode = 1;
     return;
   }
 

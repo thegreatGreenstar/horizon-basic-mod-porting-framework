@@ -53,6 +53,13 @@ the class origin, skipping jars deeper than the depth limit with a recorded
 reason, entry and size limits on nested archives, and temp-directory cleanup
 after failure. None of them use a real mod JAR.
 
+Search tests build a mock `horizon-launcher` script in a temporary directory.
+They cover opt-in launcher JSON parsing, raw source labels, deduplication,
+timeout, non-zero exit, invalid JSON, an unrecognized shape and a missing
+launcher, and they assert that an offline search never starts the process.
+Local discovery tests cover duplicate roots, `.jar` and `.hmod` archive labels
+and the result limit.
+
 Extraction tests also cover a `src/main/resources` source tree, binary byte and
 digest preservation, overlapping output refusal, `--force` replacement,
 portable path and case-collision rejection, extraction caps and the opt-in
@@ -67,6 +74,7 @@ These supplement the suite and do not replace it:
 node src/cli.mjs inspect test/fixtures/sample-mod
 node src/cli.mjs classify test/fixtures/sample-mod
 node src/cli.mjs report test/fixtures/sample-mod
+node src/cli.mjs search registry --root test/fixtures/sample-mod
 node src/cli.mjs env --no-versions
 node test/run-tests.mjs
 ```
