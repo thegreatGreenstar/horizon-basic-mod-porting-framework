@@ -3,8 +3,10 @@
 The roadmap is tracked as a tree of GitHub issues. The root is the roadmap
 issue. Sector issues are its children, subsector issues are children of
 sectors and leaf issues are children of subsectors. Every issue that has no
-children must be sized for one agent session. The machine-readable source of
-truth is `docs/roadmap.json`.
+children must be sized for one agent session. Issue size follows the rule in
+`AGENTS.md` under Issue size: combine fragments, split what is too big, and
+stop when a session outgrows its issue. The machine-readable source of truth
+is `docs/roadmap.json`.
 
 This repository contains only the toolkit, skills, docs and synthetic tests.
 Ported mods and their `.hmod` outputs, assets and port crates are always

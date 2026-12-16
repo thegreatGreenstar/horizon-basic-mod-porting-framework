@@ -990,12 +990,12 @@
               {
                 "key": "task-7-1-2",
                 "title": "Task 7.1.2: Resolve open research gaps and add reference link checks",
-                "kind": "leaf",
+                "kind": "subsector",
                 "labels": [
-                  "kind:leaf",
+                  "kind:subsector",
                   "area:docs"
                 ],
-                "summary": "Read unresolved sources (NeoForge counterparts, native mixin fields, Parts, platform paths, launcher JSON, Horizon licence files), update research notes and refs, and add a docs link/key check.",
+                "summary": "Resolve the open research questions in small verified reads, update the research notes and refs, and keep notices consistent.",
                 "references": [
                   "[HORIZON-NEOFORGE] counterpart docs, not yet read.",
                   "[HORIZON-NATIVE-MIXINS] native mixin fields.",
@@ -1006,10 +1006,72 @@
                 ],
                 "research": "`docs/research-notes.md` lists open gaps: NeoForge counterparts not read, native-route mixin fields and Part methods unverified, Windows and macOS paths unverified, launcher `--json` placement unverified, Horizon licence files need checking and registry index lacks a real fixture. `docs/refs.md` keys are referenced across docs and roadmap data but not automatically checked for existence.",
                 "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
-                "plan": "1. Read each open source at a pinned commit and record the exact path, commit, licence and finding in `docs/refs.md` and `docs/research-notes.md`.\n2. Update `docs/horizon.md` and `docs/upstream.md` where facts become verified. Keep uncertain facts marked.\n3. Add a dependency-free checker in `test/docs.test.mjs` that every `[KEY]` cited in docs and roadmap data exists in `docs/refs.md` and ref keys are unique.\n4. Update `THIRD_PARTY_NOTICES.md` if licence findings require it.",
-                "proof": "`node test/run-tests.mjs` passes. Every cited key resolves, open questions are either resolved with source evidence or remain labelled with the next source to read, and notices match verified licences.",
+                "plan": "Read each open source at a pinned commit and record the exact path, commit, licence and finding in `docs/refs.md` and `docs/research-notes.md`. Update `docs/horizon.md` and `docs/upstream.md` where facts become verified and keep uncertain facts marked. The `[KEY]` checker is covered by Task 6.1.1, so this tree does not duplicate it. Update `THIRD_PARTY_NOTICES.md` if licence findings require it.",
+                "proof": "Every open question is either resolved with source evidence or remains labelled with the next source to read, and notices match the verified licences.",
                 "sourceChecks": "Checked against all listed Horizon sources and [HORIZON-LICENSE]. The plan marks facts observed from real files as verified and removes unverified labels only when a source was read.",
-                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                "children": [
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-7-1-2-1",
+                    "title": "Task 7.1.2.1: Verify NeoForge counterparts and Part trait methods at pinned commits",
+                    "labels": [
+                      "kind:leaf",
+                      "area:docs"
+                    ],
+                    "summary": "Read the NeoForge counterpart docs and Horizon Part trait methods at pinned commits and record verified facts in the research notes and refs.",
+                    "references": [
+                      "[HORIZON-NEOFORGE] counterpart docs, not yet read.",
+                      "[HORIZON-PARTS] Part trait methods."
+                    ],
+                    "research": "`docs/research-notes.md` lists NeoForge counterparts as not read and Part trait methods as unverified. `docs/upstream.md` and `docs/horizon.md` carry the related facts with *(unverified)* labels.",
+                    "plan": "1. Read the [HORIZON-NEOFORGE] counterpart docs and [HORIZON-PARTS] Part methods at a pinned commit and record the exact path, commit, licence and finding in `docs/refs.md` and `docs/research-notes.md`.\n2. Update `docs/upstream.md` and `docs/horizon.md` where the facts become verified. Keep anything not read marked *(unverified)*.",
+                    "proof": "`node test/run-tests.mjs` passes. Every touched fact is either verified with a source path and commit or still marked *(unverified)* with the next source named.",
+                    "sourceChecks": "Checked against all listed Horizon sources and [HORIZON-LICENSE]. The plan marks facts observed from real files as verified and removes unverified labels only when a source was read."
+                  },
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-7-1-2-2",
+                    "title": "Task 7.1.2.2: Verify native-mixin fields, Horizon licence files and notices",
+                    "labels": [
+                      "kind:leaf",
+                      "area:docs"
+                    ],
+                    "summary": "Read the native mixin fields and Horizon licence files at pinned commits, update the docs and keep THIRD_PARTY_NOTICES.md consistent with the verified licences.",
+                    "references": [
+                      "[HORIZON-NATIVE-MIXINS] native mixin fields.",
+                      "[HORIZON-LICENSE] licence file discrepancy.",
+                      "[HORIZON-TRANSLATOR] unlicensed status."
+                    ],
+                    "research": "`docs/research-notes.md` lists native-route mixin fields as unverified and says the Horizon licence files need checking. The unlicensed translator is a licensing edge case that the notices must describe accurately.",
+                    "plan": "1. Read [HORIZON-NATIVE-MIXINS], [HORIZON-LICENSE] and [HORIZON-TRANSLATOR] at a pinned commit and record the exact path, commit, licence and finding in `docs/refs.md` and `docs/research-notes.md`.\n2. Update `docs/horizon.md` and `docs/upstream.md` where facts become verified.\n3. Update `THIRD_PARTY_NOTICES.md` if the licence findings require it.",
+                    "proof": "`node test/run-tests.mjs` passes. The mixin facts are verified or labelled, and notices match the verified licences including the unlicensed translator.",
+                    "sourceChecks": "Checked against all listed Horizon sources and [HORIZON-LICENSE]. The plan marks facts observed from real files as verified and removes unverified labels only when a source was read."
+                  },
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-7-1-2-3",
+                    "title": "Task 7.1.2.3: Verify Windows and macOS paths and launcher JSON placement",
+                    "labels": [
+                      "kind:leaf",
+                      "area:docs"
+                    ],
+                    "summary": "Verify the documented Windows and macOS path handling and where the launcher writes its JSON output, then update the docs with source-backed facts.",
+                    "references": [
+                      "[HORIZON-LAUNCHER] launcher JSON notes."
+                    ],
+                    "research": "`docs/research-notes.md` lists Windows and macOS paths as unverified and the launcher `--json` placement as unverified. The probe implementation side of cross-platform paths is Task 3.2.2; this leaf checks the documented facts.",
+                    "plan": "1. Read [HORIZON-LAUNCHER] at a pinned commit and check where the JSON output is placed and how Windows and macOS paths are handled.\n2. Record the exact path, commit, licence and finding in `docs/refs.md` and `docs/research-notes.md`, and update `docs/horizon.md`.",
+                    "proof": "`node test/run-tests.mjs` passes. Each path or JSON fact is verified with a source path and commit, or remains marked *(unverified)* with the next source named.",
+                    "sourceChecks": "Checked against all listed Horizon sources and [HORIZON-LICENSE]. The plan marks facts observed from real files as verified and removes unverified labels only when a source was read."
+                  }
+                ]
               }
             ],
             "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
@@ -1186,42 +1248,24 @@
             "children": [
               {
                 "key": "task-8-2-1",
-                "title": "Task 8.2.1: Test CI workflow configuration and Node matrix",
+                "title": "Task 8.2.1: Guard CI, dependencies, bins and release steps with tests",
                 "kind": "leaf",
                 "labels": [
                   "kind:leaf",
                   "area:ci"
                 ],
-                "summary": "Add a test that checks the GitHub Actions workflow runs the test wrapper on Node 20, 22 and 24 with read-only permissions and no dependency install.",
+                "summary": "Add tests that guard the GitHub Actions workflow, the dependency-free import rule, package bin metadata and the release checklist.",
                 "references": [
                   "[ULTRAKILL-AGENTS] workflow configuration testing idea.",
-                  "[XSPE-AGENTS] careful CI contracts."
-                ],
-                "research": "`.github/workflows/test.yml` exists with a Node 20, 22, 24 matrix and `node test/run-tests.mjs`. It has not run on GitHub yet and there is no test guarding its configuration or dependency-free install steps.",
-                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
-                "plan": "1. Add `test/workflows.test.mjs` or extend `test/docs.test.mjs` to read `.github/workflows/test.yml` and assert trigger, matrix versions, test command and permissions.\n2. Assert no `npm install` or third-party action beyond checkout/setup-node is introduced without review.\n3. Document CI behavior in `README.md` and `docs/testing.md`.\n4. Push a branch and confirm the workflow result when maintainer allows.",
-                "proof": "`node test/run-tests.mjs` passes. Removing a Node version or adding an install step fails the test, and the workflow passes on GitHub for all matrix versions.",
-                "sourceChecks": "Checked against [ULTRAKILL-AGENTS] and [XSPE-AGENTS]. The plan guards the CI configuration in tests because workflow files are easy to weaken silently.",
-                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
-              },
-              {
-                "key": "task-8-2-2",
-                "title": "Task 8.2.2: Add dependency guard, release checklist and bin metadata checks",
-                "kind": "leaf",
-                "labels": [
-                  "kind:leaf",
-                  "area:ci"
-                ],
-                "summary": "Enforce no third-party imports, check package bin permissions, and document release/versioning steps.",
-                "references": [
+                  "[XSPE-AGENTS] careful CI contracts.",
                   "[REA-READINESS] deterministic readiness and CLI/MCP checks.",
                   "[XSPE-AGENTS] no package installs."
                 ],
-                "research": "`package.json` has no dependencies, uses `src/cli.mjs` and `src/mcp.mjs` as bins, and scripts start/test. There is no automated import guard or bin executable/permission test. README has no release checklist.",
+                "research": "`.github/workflows/test.yml` runs `node test/run-tests.mjs` on a Node 20, 22, 24 matrix but has not run on GitHub yet, and no test guards its trigger, matrix, permissions or install steps. `package.json` has no dependencies, uses `src/cli.mjs` and `src/mcp.mjs` as bins, and scripts start/test, but there is no import guard or bin executable/permission test. README has no release checklist.",
                 "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
-                "plan": "1. Add a test that scans `src/`, `test/` and scripts for bare module imports and fails on anything not `node:` or relative.\n2. Assert package.json has no dependencies/devDependencies, bins point to existing files and shebang lines are present.\n3. Add a short release checklist in `README.md` or `docs/release.md` covering version bump, tests, docs/refs, licence notices and tag steps.\n4. Set executable bits on CLI and MCP scripts if needed and test the mode or shebang behavior.",
-                "proof": "`node test/run-tests.mjs` passes. Adding a bare import or dependency fails tests, bin paths resolve, and release steps are documented.",
-                "sourceChecks": "Checked against [REA-READINESS] and [XSPE-AGENTS]. The plan keeps enforcement dependency-free in tests rather than adding lint packages.",
+                "plan": "1. Add `test/workflows.test.mjs` or extend `test/docs.test.mjs` to read `.github/workflows/test.yml` and assert trigger, matrix versions, test command and read-only permissions, and that no `npm install` or third-party action beyond checkout/setup-node appears.\n2. Add a test that scans `src/`, `test/` and scripts for bare module imports and fails on anything not `node:` or relative.\n3. Assert package.json has no dependencies/devDependencies, bins point to existing files and shebang lines are present, and set executable bits on CLI and MCP scripts if needed.\n4. Document CI behavior in `README.md` and `docs/testing.md`, and add a short release checklist (version bump, tests, docs/refs, licence notices, tag) in `README.md` or `docs/release.md`.\n5. Push a branch and confirm the workflow result when maintainer allows.",
+                "proof": "`node test/run-tests.mjs` passes. Removing a Node version, adding an install step, adding a bare import or dependency, or breaking a bin path fails a test, and the workflow passes on GitHub for all matrix versions.",
+                "sourceChecks": "Checked against [ULTRAKILL-AGENTS], [XSPE-AGENTS] and [REA-READINESS]. The plan keeps CI, import and release guards dependency-free in tests rather than adding lint packages, and guards the workflow because it is easy to weaken silently.",
                 "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
               }
             ],
@@ -1337,9 +1381,9 @@
               {
                 "key": "task-9-2-1",
                 "title": "Task 9.2.1: Select and brief three open-source pilot mods across tiers",
-                "kind": "leaf",
+                "kind": "subsector",
                 "labels": [
-                  "kind:leaf",
+                  "kind:subsector",
                   "area:pilots"
                 ],
                 "summary": "Choose three open-source mods covering data, logic and machine or deep tiers, run triage, record licence decisions and open pilot issues.",
@@ -1349,17 +1393,59 @@
                 ],
                 "research": "The toolkit has only synthetic fixtures. No real open-source mod has been triaged through the current CLI. Pilots should validate that classification, extraction and parity plans handle real mod shapes.",
                 "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
-                "plan": "1. Pick three open-source mods with clear licences and different tiers (for example data/content, Java logic, and block entity or machine behavior). Record versions, source URL, licence and allowed evidence sources.\n2. Run `horizon-port inspect`, `classify`, `report`, `extract` and `parity plan` on each in a workspace outside the repo.\n3. Open separate issue briefs with complete references, research, plan and proof using the roadmap contract.\n4. Record any toolkit bug found as a new issue under the matching sector.",
-                "proof": "Three pilot issues exist with licence decisions and real triage artifacts. No real mod files are committed. Findings are linked back to the roadmap and tests cover any toolkit fixes. No real mod files are committed to the framework repository.",
+                "plan": "Select three open-source pilot mods across tiers with recorded licence decisions, triage each one, write the three pilot briefs and file toolkit bugs under the matching sector. Keep real mod binaries, extracted assets and port workspaces outside this repository.",
+                "proof": "Three pilot issues exist with licence decisions and real triage artifacts, and any toolkit bug has an issue under its sector. No real mod files are committed to the framework repository.",
                 "sourceChecks": "Checked against [HORIZON-MODPACKS] tiers and licence rules. The plan keeps real mod binaries and extracted assets outside git and uses only permitted evidence per licence.",
-                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                "children": [
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-9-2-1-1",
+                    "title": "Task 9.2.1.1: Select three pilot mods across tiers and record licence decisions",
+                    "labels": [
+                      "kind:leaf",
+                      "area:pilots"
+                    ],
+                    "summary": "Choose three open-source mods covering data, logic and machine or deep tiers and record versions, source URLs, licences and allowed evidence sources.",
+                    "references": [
+                      "[HORIZON-MODPACKS] data, logic, machines, deep and client tiers.",
+                      "[FABRIC-DOCS] [NEOFORGE-DOCS] loader docs for the chosen mods."
+                    ],
+                    "research": "The toolkit has only synthetic fixtures. No real open-source mod has been triaged through the current CLI. Pilots should validate that classification, extraction and parity plans handle real mod shapes.",
+                    "plan": "1. Pick three open-source mods with clear licences and different tiers (for example data/content, Java logic, and block entity or machine behavior).\n2. Record versions, source URL, licence and allowed evidence sources for each in the pilot issue.\n3. Confirm each mod and its assets stay in an external workspace, never in this repository.",
+                    "proof": "A pilot selection record names three mods across tiers with licence decisions and allowed evidence sources, and no mod files are committed to the framework repository.",
+                    "sourceChecks": "Checked against [HORIZON-MODPACKS] tiers and licence rules. The plan keeps real mod binaries and extracted assets outside git and uses only permitted evidence per licence."
+                  },
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-9-2-1-2",
+                    "title": "Task 9.2.1.2: Triage the three pilots, write their briefs and file toolkit bugs",
+                    "labels": [
+                      "kind:leaf",
+                      "area:pilots"
+                    ],
+                    "summary": "Run the toolkit on the three selected pilots, open a complete brief for each and file any toolkit bug under the matching sector.",
+                    "references": [
+                      "[HORIZON-MODPACKS] data, logic, machines, deep and client tiers.",
+                      "[FABRIC-DOCS] [NEOFORGE-DOCS] loader docs for the chosen mods."
+                    ],
+                    "research": "The toolkit has only synthetic fixtures. No real open-source mod has been triaged through the current CLI. Pilots should validate that classification, extraction and parity plans handle real mod shapes.",
+                    "plan": "1. Run `horizon-port inspect`, `classify`, `report`, `extract` and `parity plan` on each pilot in a workspace outside the repo.\n2. Open separate issue briefs with complete references, research, plan and proof using the roadmap contract.\n3. Record any toolkit bug found as a new issue under the matching sector.",
+                    "proof": "Three pilot issues exist with real triage artifacts and complete briefs, toolkit bugs are filed under their sectors, and no real mod files are committed to the framework repository.",
+                    "sourceChecks": "Checked against [HORIZON-MODPACKS] tiers and licence rules. The plan keeps real mod binaries and extracted assets outside git and uses only permitted evidence per licence."
+                  }
+                ]
               },
               {
                 "key": "task-9-2-2",
                 "title": "Task 9.2.2: Complete a content-only pilot port with parity evidence",
-                "kind": "leaf",
+                "kind": "subsector",
                 "labels": [
-                  "kind:leaf",
+                  "kind:subsector",
                   "area:pilots"
                 ],
                 "summary": "Port one content-only open-source pilot to a valid `.hmod` content package and prove parity on a host with Horizon build tooling.",
@@ -1371,10 +1457,54 @@
                 ],
                 "research": "No end-to-end real port has been checked. The content-only classification path and extraction are tested on synthetic fixtures. The scaffold host lacks `cargo horizon-mod`, so this task needs a host where build checks work or mock validation plus manual check instructions.",
                 "onDeviceData": "Scaffold host probe observed `cargo horizon-mod` unavailable while `horizon-launcher` and the default Horizon home existed. Run `horizon-port env` on the build host and pass any non-default game path via `--game` or environment variables. Do not record user names or absolute home paths.",
-                "plan": "1. Use the content-only pilot from Task 9.2.1 and its parity plan.\n2. Build a `.hmod` scaffold with `horizon-mod.toml`, `ported_from`, `license`, assets and migrated data under `data/<id>/horizon/` in a workspace outside the repository.\n3. Run `cargo horizon-mod check <file.hmod> --json`, install in a controlled game folder if permitted and exercise content in Horizon.\n4. Write evidence lines for every plan row, compare with `horizon-port parity compare`, and record commands, commit pins and outputs in the pilot issue.\n5. File follow-up issues for any toolkit or schema gap.\n6. Keep the port workspace outside this repository. Never copy the ported mod, extracted assets or built .hmod into the framework repository.",
-                "proof": "Pilot issue shows `PARITY ACHIEVED` only after every plan row has concrete PASS evidence, including build check JSON and content scenario observation. No real mod files are in this repository. The framework repository contains no ported mod files or built .hmod.",
+                "plan": "Build one content-only pilot `.hmod` in an external workspace, validate it, exercise it in Horizon and prove parity for every plan row with recorded commands, commit pins and outputs.",
+                "proof": "The pilot issue shows a validated package and `PARITY ACHIEVED` only after every plan row has concrete PASS evidence, or records the failing rows and follow-ups. No ported mod files or built `.hmod` are in this repository.",
                 "sourceChecks": "Checked against [HORIZON-CONTENT], [HORIZON-MANIFEST], [HORIZON-COMMANDS] and [HORIZON-INSTALL]. The plan requires a build check and real content observation rather than treating extraction as parity.",
-                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                "children": [
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "Scaffold host probe observed `cargo horizon-mod` unavailable while `horizon-launcher` and the default Horizon home existed. Run `horizon-port env` on the build host and pass any non-default game path via `--game` or environment variables. Do not record user names or absolute home paths.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-9-2-2-1",
+                    "title": "Task 9.2.2.1: Build and validate the content-only pilot .hmod package",
+                    "labels": [
+                      "kind:leaf",
+                      "area:pilots"
+                    ],
+                    "summary": "Build a content-only pilot `.hmod` scaffold in an external workspace and validate it with a real build check or documented mock validation.",
+                    "references": [
+                      "[HORIZON-CONTENT] content mod manifest and data paths.",
+                      "[HORIZON-MANIFEST] package manifest and `ported_from`.",
+                      "[HORIZON-COMMANDS] `cargo horizon-mod check`."
+                    ],
+                    "research": "No end-to-end real port has been checked. The content-only classification path and extraction are tested on synthetic fixtures. The scaffold host lacks `cargo horizon-mod`, so this task needs a host where build checks work or mock validation plus manual check instructions.",
+                    "plan": "1. Use the content-only pilot from Task 9.2.1 and its parity plan.\n2. Build a `.hmod` scaffold with `horizon-mod.toml`, `ported_from`, `license`, assets and migrated data under `data/<id>/horizon/` in a workspace outside the repository.\n3. Run `cargo horizon-mod check <file.hmod> --json` on a host with build tooling, or record mock validation plus the exact manual check command.\n4. Keep the port workspace outside this repository. Never copy the ported mod, extracted assets or built .hmod into the framework repository.",
+                    "proof": "The package has a manifest with `ported_from` and licence, migrated content data and a passing `cargo horizon-mod check --json` (or documented mock validation with the exact manual command). No ported mod files or built `.hmod` are in this repository.",
+                    "sourceChecks": "Checked against [HORIZON-CONTENT], [HORIZON-MANIFEST], [HORIZON-COMMANDS] and [HORIZON-INSTALL]. The plan requires a build check and real content observation rather than treating extraction as parity."
+                  },
+                  {
+                    "kind": "leaf",
+                    "onDeviceData": "Scaffold host probe observed `horizon-launcher` and the default Horizon home. Run `horizon-port env` on the play host and pass any non-default game path via `--game` or environment variables. Do not record user names or absolute home paths.",
+                    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work.",
+                    "key": "task-9-2-2-2",
+                    "title": "Task 9.2.2.2: Exercise the pilot in Horizon and prove parity for every plan row",
+                    "labels": [
+                      "kind:leaf",
+                      "area:pilots"
+                    ],
+                    "summary": "Install the validated pilot package in a controlled game folder, exercise the content in Horizon and record PASS evidence for every parity plan row.",
+                    "references": [
+                      "[HORIZON-INSTALL] installing content mods.",
+                      "[HORIZON-COMMANDS] `cargo horizon-mod check`.",
+                      "[HORIZON-CONTENT] content mod manifest and data paths."
+                    ],
+                    "research": "No end-to-end real port has been checked. Content behavior needs in-game observation, and a parity claim is only valid when every plan row has evidence from a command or observation that actually ran.",
+                    "plan": "1. Install the validated package in a controlled game folder if permitted and exercise the content in Horizon.\n2. Write evidence lines for every plan row, compare with `horizon-port parity compare`, and record commands, commit pins and outputs in the pilot issue.\n3. File follow-up issues for any toolkit or schema gap.",
+                    "proof": "Pilot issue shows `PARITY ACHIEVED` only after every plan row has concrete PASS evidence including content scenario observation, or records the failing rows with follow-up issues. No real mod files are in this repository.",
+                    "sourceChecks": "Checked against [HORIZON-CONTENT], [HORIZON-MANIFEST], [HORIZON-COMMANDS] and [HORIZON-INSTALL]. The plan requires a build check and real content observation rather than treating extraction as parity."
+                  }
+                ]
               },
               {
                 "key": "task-9-2-3",
