@@ -782,6 +782,24 @@ test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets'
   const descriptors = listApiMappings();
   assert.ok(descriptors.length >= 10);
   assert.ok(descriptors.every((entry) => typeof entry.detect === 'undefined'));
+  const byId = new Map(descriptors.map((entry) => [entry.id, entry]));
+  assert.deepEqual(byId.get('fabric-events').hookSemantics, {
+    kinds: ['cancellable', 'listener'],
+    contracts: ['cancel', 'listen'],
+    cancellable: 'mixed',
+    priority: 'yes',
+    receiveCancelled: 'yes',
+    out: [],
+    sources: ['HORIZON-HOOKS', 'HORIZON-HOOKS-DIR'],
+  });
+  assert.equal(byId.get('mixin').hookSemantics.cancellable, 'unknown');
+  assert.deepEqual(byId.get('content-data').dataMigration, {
+    schema: 'horizon-api-0.2',
+    action: 'validate-or-migrate',
+    sourceRoot: 'data/<namespace>/<category>/',
+    horizonRoot: 'data/<namespace>/horizon/<category>/',
+    sources: ['HORIZON-CONTENT', 'HORIZON-NEOFORGE-DATA'],
+  });
 });
 
 test('scanSource summarizes mixin injector kinds and targets across lines', (t) => {
@@ -1189,6 +1207,89 @@ test('createParityPlan and compareParity prove parity only with complete evidenc
 
   const emptyPlan = compareParity({ rows: [] }, '');
   assert.equal(emptyPlan.achieved, false);
+});
+
+test('parity plans add data migration, hook semantics and mechanics rows deterministically', () => {
+  const inspection = inspectMod(FIXTURE);
+  const mapping = mapJavaToHorizon(inspection);
+  const plan = createParityPlan(inspection, mapping);
+  assert.equal(planToJson(plan), planToJson(createParityPlan(inspectMod(FIXTURE), mapJavaToHorizon(inspectMod(FIXTURE)))));
+
+  const ids = plan.rows.map((row) => row.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(ids, ids.map((_, index) => `PAR-${String(index + 1).padStart(3, '0')}`));
+  assert.equal(plan.rows[0].category, 'metadata');
+  assert.ok(plan.rows.some((row) => row.category === 'assets'));
+  assert.ok(plan.rows.some((row) => row.category === 'data'));
+  assert.ok(plan.rows.some((row) => row.mappingId === 'mixin'));
+  assert.ok(plan.rows.some((row) => row.mappingId === 'fabric-events'));
+  assert.ok(!plan.rows.some((row) => row.category === 'mechanics'), 'mechanics rows need an explicit input');
+
+  // New row groups are appended, so every earlier row keeps its id and order.
+  const newCategories = new Set(['data-migration', 'hook-semantics', 'mechanics']);
+  const firstNew = plan.rows.findIndex((row) => newCategories.has(row.category));
+  assert.ok(firstNew > 0);
+  assert.ok(plan.rows.slice(firstNew).every((row) => newCategories.has(row.category)));
+
+  const dataCategories = Object.keys(inspection.content.data.byCategory).sort();
+  const migrationRows = plan.rows.filter((row) => row.category === 'data-migration');
+  assert.deepEqual(migrationRows.map((row) => row.dataMigration.category), dataCategories);
+  for (const row of migrationRows) {
+    assert.equal(row.dataMigration.schema, 'horizon-api-0.2');
+    assert.equal(row.dataMigration.action, 'validate-or-migrate');
+    assert.ok(row.dataMigration.fileCount > 0);
+    assert.deepEqual(row.dataMigration.namespaces, inspection.content.data.namespaces);
+    assert.equal(row.dataMigration.sourceRoot, `data/<namespace>/${row.dataMigration.category}/`);
+    assert.equal(row.dataMigration.horizonRoot, `data/<namespace>/horizon/${row.dataMigration.category}/`);
+    assert.ok(row.dataMigration.sources.includes('HORIZON-CONTENT'));
+    assert.ok(row.originalEvidence.length > 0);
+    assert.ok(row.requirement.includes(String(row.dataMigration.fileCount)));
+    assert.ok(row.verification.includes(row.dataMigration.category));
+  }
+
+  const hookRows = plan.rows.filter((row) => row.category === 'hook-semantics');
+  const hookIds = hookRows.map((row) => row.sourceMappingId);
+  for (const id of ['entrypoint', 'fabric-events', 'mixin']) assert.ok(hookIds.includes(id), `missing hook row for ${id}`);
+  assert.deepEqual(hookIds, [...hookIds].sort());
+  for (const row of hookRows) {
+    assert.ok(row.hookSemantics.kinds.length > 0);
+    assert.ok(row.hookSemantics.contracts.length > 0);
+    for (const flag of ['cancellable', 'priority', 'receiveCancelled']) {
+      assert.ok(['yes', 'no', 'mixed', 'unknown'].includes(row.hookSemantics[flag]), `bad ${flag}`);
+    }
+    assert.ok(Array.isArray(row.hookSemantics.out));
+    assert.ok(row.hookSemantics.sources.length > 0);
+    assert.ok(row.originalEvidence.length > 0);
+    assert.ok(row.verification.length > 0);
+  }
+  const eventHook = hookRows.find((row) => row.sourceMappingId === 'fabric-events');
+  assert.deepEqual(eventHook.hookSemantics.contracts, ['cancel', 'listen']);
+  assert.equal(eventHook.hookSemantics.cancellable, 'mixed');
+  assert.equal(eventHook.hookSemantics.priority, 'yes');
+  assert.equal(hookRows.find((row) => row.sourceMappingId === 'mixin').hookSemantics.cancellable, 'unknown');
+
+  const mechanics = [
+    { name: 'hud_margin', group: 'render', value: 8, unit: 'px', source: 'SampleCraftClient.java:20' },
+    { name: 'ruby_drop_chance', group: 'loot', value: 0.25, unit: 'fraction', source: 'data/samplecraft/loot_tables/blocks/ruby_ore.json' },
+    { name: 'hud_margin', group: 'render', value: 8, unit: 'px', source: 'SampleCraftClient.java:20' },
+  ];
+  const withMechanics = createParityPlan(inspection, mapping, { mechanics });
+  assert.equal(planToJson(withMechanics), planToJson(createParityPlan(inspection, mapping, { mechanics: [...mechanics].reverse() })));
+  const mechanicsRows = withMechanics.rows.filter((row) => row.category === 'mechanics');
+  assert.deepEqual(mechanicsRows.map((row) => [row.mechanics.group, row.mechanics.name]), [['loot', 'ruby_drop_chance'], ['render', 'hud_margin']]);
+  for (const row of mechanicsRows) {
+    assert.deepEqual(Object.keys(row.mechanics), ['name', 'group', 'value', 'unit', 'source']);
+    assert.ok(row.originalEvidence.includes(row.mechanics.source));
+    assert.ok(row.verification.includes(String(row.mechanics.value)));
+    assert.ok(row.verification.includes(row.mechanics.unit));
+    assert.equal(row.mappingStatus, 'supported');
+  }
+  assert.deepEqual(withMechanics.rows.slice(0, plan.rows.length), plan.rows);
+  assert.ok(buildReport(FIXTURE, { mechanics }).plan.rows.some((row) => row.category === 'mechanics'));
+
+  for (const bad of [{}, [{ name: 'x' }], [{ name: 'x', group: 'g', value: Number.NaN, unit: 'u', source: 's' }], [null]]) {
+    assert.throws(() => createParityPlan(inspection, mapping, { mechanics: bad }), /mechanics/);
+  }
 });
 
 test('buildReport, renderReport and reportMod are deterministic text without timestamps', () => {

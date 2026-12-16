@@ -70,6 +70,30 @@ this framework repository.
    was not run. Keep reports text based and deterministic with no timestamps.
    If rows were added, update the plan file and the conversion notes.
 
+## Plan row fields
+
+Each row keeps `id`, `category`, `mappingStatus`, `requirement`,
+`horizonTarget`, `originalEvidence` and `verification`. Structured extras:
+
+- `dataMigration` on `data-migration` rows: `schema`, `action`, `category`,
+  `fileCount`, `namespaces`, `sourceRoot`, `horizonRoot` and `sources`. Check
+  the migrated paths and schema, not only the extracted file count
+  [HORIZON-CONTENT].
+- `hookSemantics` on `hook-semantics` rows: `kinds`, `contracts`,
+  `cancellable`, `priority`, `receiveCancelled`, `out` and `sources`, linked
+  to the mapping by `sourceMappingId`. Flags are `yes`, `no`, `mixed` or
+  `unknown`; resolve every `unknown` against the pinned catalog and prove
+  cancellation and ordering behaviour, not just the hook name
+  [HORIZON-HOOKS].
+- `mechanics` on `mechanics` rows: `name`, `group`, `value`, `unit` and
+  `source`. Add values with `horizon-port parity plan <input> --mechanics
+  <values.json>` and prove each with an original-versus-port observation
+  [CRAFT-MECHANICS].
+
+New row groups are appended after existing rows, so ids stay stable. Regenerate
+the plan after a Horizon pin change and re-collect evidence for the affected
+rows.
+
 ## Do not
 
 - Do not mark `PASS` from reading source alone when the row verification needs a
