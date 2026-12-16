@@ -1,0 +1,77 @@
+---
+name: parity
+description: Write evidence for every Horizon parity plan row, compare it fail-closed and report whether feature parity is achieved. Use it when a port has build or run evidence and needs a proof or when reviewing a parity claim.
+---
+
+# Prove feature parity
+
+Read `docs/policy.md`, `docs/horizon.md`, `docs/upstream.md`,
+`docs/porting-playbook.md` and `docs/testing.md`. Parity is a claim backed by
+evidence for every planned row. It is never inferred from a build or from a
+source-reading summary.
+
+## Steps
+
+1. Load the parity plan produced by triage: `horizon-port parity plan <input>
+   --out <plan.json>`. Confirm it still matches the current mod files and
+   Horizon commit. If the Horizon pin changed, regenerate the plan and refresh
+   native mixin rows before collecting evidence [HORIZON-NATIVE-MIXINS].
+
+2. For each row id such as `PAR-001`, collect concrete evidence using the
+   verification method in that row. Good evidence includes:
+
+   - build and `cargo horizon-mod check <file.hmod> --json` output bound to the
+     Horizon commit [HORIZON-COMMANDS];
+   - original-versus-port scenario tests using Horizon game test hooks or a
+     controlled server or client run [HORIZON-HOOKS-DIR];
+   - resource inventory and SHA-256 digest comparison from
+     `extraction-report.txt`;
+   - command output, decoded payload values, saved screenshots or log excerpts
+     referenced by path or digest;
+   - the Java oracle harness result when an original runtime is available
+     [HORIZON-MODPACKS].
+
+   For closed-source or unlicensed mods, record observed inputs, outputs and
+   measurements from the original. Never include copied code or assets.
+
+3. Write the evidence file with one line per plan row:
+
+   ```text
+   PASS PAR-001 | manifest inspected and cargo horizon-mod check passed on <commit>
+   FAIL PAR-003 | expected HUD overlay missing in client scenario
+   BLOCKED PAR-004 | pinned Horizon build lacks the needed client hook
+   PENDING PAR-005 | scenario not written yet
+   ```
+
+   `PASS` must have a non-empty evidence note. Do not use `PASS` for a check
+   that did not run. Use `FAIL` for observed mismatch, `BLOCKED` for an external
+   dependency, and `PENDING` for unfinished work. JSON evidence objects with
+   `status` and `evidence` fields are also accepted.
+
+4. Compare with the CLI:
+
+   ```sh
+   horizon-port parity compare <plan.json> <evidence.txt>
+   ```
+
+   Or call MCP tool `parity` with action `compare`, passing the plan object or
+   `planPath` and the evidence text or `evidencePath`. The CLI and MCP compare
+   use the same core function.
+
+5. Interpret the result fail-closed. `PARITY ACHIEVED` requires every plan row
+   to be `pass`, no parse errors, no duplicate rows, no empty PASS notes and no
+   unplanned evidence ids. Any missing row, fail, block, pending row, invalid
+   row or unplanned id produces `NOT ACHIEVED`. Fix the evidence or the port
+   instead of deleting the row or weakening the check.
+
+6. Report the exact result, counts, commands and files referenced. State what
+   was not run. Keep reports text based and deterministic with no timestamps.
+   If rows were added, update the plan file and the conversion notes.
+
+## Do not
+
+- Do not mark `PASS` from reading source alone when the row verification needs a
+  runtime observation. Use `PENDING` or `BLOCKED` until the observation exists.
+- Do not copy third-party code, game content or assets into evidence.
+- Do not hide a blocked feature by removing its plan row.
+- Do not report a passed check that was not executed.

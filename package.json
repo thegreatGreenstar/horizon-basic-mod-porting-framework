@@ -1,0 +1,19 @@
+{
+  "name": "horizon-port-kit",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "MCP server, CLI and agent skills for porting Minecraft Java mods to Horizon (.hmod) and proving feature parity.",
+  "type": "module",
+  "bin": {
+    "horizon-port": "./src/cli.mjs",
+    "horizon-port-mcp": "./src/mcp.mjs"
+  },
+  "scripts": {
+    "start": "node src/mcp.mjs",
+    "test": "node test/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

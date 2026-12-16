@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "samplecraft",
+  "version": "1.2.3",
+  "name": "SampleCraft",
+  "description": "Fixture mod used by horizon-port-kit tests.",
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.example.samplecraft.SampleCraft"
+    ],
+    "client": [
+      "dev.example.samplecraft.client.SampleCraftClient"
+    ]
+  },
+  "mixins": [
+    "samplecraft.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21.1",
+    "fabric-api": "*"
+  }
+}

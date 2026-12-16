@@ -1,0 +1,1866 @@
+// Core inspection utilities for the Horizon port kit.
+// No third-party dependencies: archive reading shells out to `unzip`.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+const ARCHIVE_EXT = new Set(['.jar', '.zip', '.hmod', '.hpack']);
+
+export function readText(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function readJson(file) {
+  const text = readText(file);
+  if (text === null) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+export function exists(p) {
+  try {
+    fs.accessSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function walkFiles(root, visit, { skipDirs = ['.git', 'build', 'target', '.gradle', 'node_modules'] } = {}) {
+  let count = 0;
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.includes(entry.name)) stack.push(full);
+      } else if (entry.isFile()) {
+        count += 1;
+        if (visit(full) === false) return count;
+      }
+    }
+  }
+  return count;
+}
+
+export function toPosix(p) {
+  return p.split(path.sep).join('/');
+}
+
+export function relative(root, p) {
+  return toPosix(path.relative(root, p)) || '.';
+}
+
+// A jar/zip/hmod is unpacked into a temp dir; a plain directory is used as is.
+export function materialize(input) {
+  const abs = path.resolve(String(input));
+  if (!fs.existsSync(abs)) throw new Error(`Not found: ${abs}`);
+  const stat = fs.statSync(abs);
+  if (stat.isDirectory()) {
+    return { root: abs, archive: null, sourceType: 'directory', cleanup() {} };
+  }
+  const ext = path.extname(abs).toLowerCase();
+  if (!ARCHIVE_EXT.has(ext)) {
+    throw new Error(`Expected a directory or one of ${[...ARCHIVE_EXT].join(', ')}: ${abs}`);
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-'));
+  const res = spawnSync('unzip', ['-q', '-o', abs, '-d', tmp], { encoding: 'utf8' });
+  if (res.status !== 0) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    throw new Error(`unzip failed for ${abs}: ${res.stderr || res.stdout || res.error?.message}`);
+  }
+  return {
+    root: tmp,
+    archive: abs,
+    sourceType: 'archive',
+    cleanup() {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    },
+  };
+}
+
+export function resourceRoot(root) {
+  for (const candidate of ['src/main/resources', 'src/client/resources', 'src/main/resource', 'resources']) {
+    const full = path.join(root, candidate);
+    if (exists(full)) return full;
+  }
+  return root;
+}
+
+function firstExisting(root, candidates) {
+  for (const candidate of candidates) {
+    const full = path.join(root, candidate);
+    if (exists(full)) return full;
+  }
+  return null;
+}
+
+// Minimal TOML reader for the fields mods.toml / neoforge.mods.toml actually use.
+export function parseTomlLite(text) {
+  const out = { top: {}, mods: [], dependencies: [] };
+  let section = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, '').trim();
+    if (!line) continue;
+    if (line.startsWith('[[')) {
+      section = line;
+      if (line.startsWith('[[mods]]')) out.mods.push({});
+      else if (line.startsWith('[[dependencies')) out.dependencies.push({});
+      continue;
+    }
+    if (line.startsWith('[')) {
+      section = line;
+      continue;
+    }
+    const m = line.match(/^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/);
+    if (!m) continue;
+    let value = m[2].trim();
+    if (/^".*"$/.test(value)) value = value.slice(1, -1);
+    else if (/^'.*'$/.test(value)) value = value.slice(1, -1);
+    const key = m[1];
+    if (!section) out.top[key] = value;
+    else if (section.startsWith('[[mods]]')) out.mods.at(-1)[key] = value;
+    else if (section.startsWith('[[dependencies')) out.dependencies.at(-1)[key] = value;
+  }
+  return out;
+}
+
+export function readModMetadata(resRoot) {
+  const meta = {
+    loader: null,
+    id: null,
+    name: null,
+    version: null,
+    license: null,
+    environment: null,
+    entrypoints: {},
+    depends: {},
+    recommends: {},
+    breaks: {},
+    mixinConfigs: [],
+    manifestPath: null,
+    api: null,
+    side: null,
+    portedFrom: null,
+    accessWidener: null,
+  };
+
+  const fabric = path.join(resRoot, 'fabric.mod.json');
+  const quilt = path.join(resRoot, 'quilt.mod.json');
+  const horizonManifest = path.join(resRoot, 'horizon-mod.toml');
+  const neoForge = firstExisting(resRoot, ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']);
+
+  if (exists(horizonManifest)) {
+    const toml = parseTomlLite(readText(horizonManifest) || '');
+    const first = toml.mods[0] ?? {};
+    meta.manifestPath = horizonManifest;
+    meta.loader = 'horizon';
+    meta.id = toml.top.id ?? first.modId ?? null;
+    meta.name = toml.top.name ?? first.displayName ?? null;
+    meta.version = toml.top.version ?? first.version ?? null;
+    meta.license = toml.top.license ?? null;
+    meta.environment = toml.top.side ?? null;
+    meta.api = toml.top.api ?? null;
+    meta.side = toml.top.side ?? null;
+    meta.portedFrom = toml.top.ported_from ?? null;
+    meta.loaderVersion = toml.top.api ?? null;
+  } else if (exists(fabric)) {
+    const json = readJson(fabric) || {};
+    meta.manifestPath = fabric;
+    meta.loader = 'fabric';
+    meta.id = json.id ?? null;
+    meta.name = json.name ?? null;
+    meta.version = json.version ?? null;
+    meta.license = json.license ?? null;
+    meta.environment = json.environment ?? null;
+    meta.entrypoints = json.entrypoints ?? {};
+    meta.depends = json.depends ?? {};
+    meta.recommends = json.recommends ?? {};
+    meta.breaks = json.breaks ?? {};
+    meta.accessWidener = json.accessWidener ?? null;
+    for (const mixin of json.mixins ?? []) {
+      meta.mixinConfigs.push(typeof mixin === 'string' ? mixin : mixin?.config);
+    }
+    meta.mixinConfigs = meta.mixinConfigs.filter(Boolean);
+    meta.loaderVersion = json.depends?.fabricloader ?? null;
+  } else if (exists(quilt)) {
+    const json = readJson(quilt) || {};
+    const loader = json.quilt_loader ?? {};
+    meta.manifestPath = quilt;
+    meta.loader = 'quilt';
+    meta.id = loader.id ?? null;
+    meta.name = loader.metadata?.name ?? null;
+    meta.version = loader.version ?? null;
+    meta.license = loader.metadata?.license ?? null;
+    meta.environment = loader.metadata?.environment ?? null;
+    meta.depends = loader.depends ?? {};
+  } else if (neoForge) {
+    const toml = parseTomlLite(readText(neoForge) || '');
+    meta.manifestPath = neoForge;
+    meta.loader = neoForge.includes('neoforge') ? 'neoforge' : 'forge';
+    const first = toml.mods[0] ?? {};
+    meta.id = first.modId ?? null;
+    meta.name = first.displayName ?? null;
+    meta.version = first.version ?? null;
+    meta.license = toml.top.license ?? null;
+    meta.environment = null;
+    meta.loaderVersion = toml.top.loaderVersion ?? null;
+    for (const dep of toml.dependencies) {
+      if (!dep.modId) continue;
+      const key = dep.modId;
+      if (String(dep.mandatory).toLowerCase() === 'true') meta.depends[key] = dep.versionRange ?? '*';
+      else meta.recommends[key] = dep.versionRange ?? '*';
+    }
+  }
+
+  // A few mods ship a META-INF/MANIFEST.MF with a license even without a loader file.
+  if (!meta.license) {
+    const manifest = firstExisting(resRoot, ['META-INF/MANIFEST.MF']);
+    if (manifest) {
+      const line = (readText(manifest) || '').split(/\r?\n/).find((l) => /^License/i.test(l));
+      if (line) meta.license = line.split(':').slice(1).join(':').trim();
+    }
+  }
+  return meta;
+}
+
+export function readMixinConfigs(resRoot, metadata) {
+  const configs = [];
+  const seen = new Set();
+
+  const add = (configPath, source) => {
+    if (!configPath) return;
+    const clean = String(configPath).replace(/^\/+/, '');
+    const full = path.join(resRoot, clean);
+    if (!exists(full) || seen.has(full)) return;
+    seen.add(full);
+    const json = readJson(full) || {};
+    const classes = [];
+    for (const key of ['mixins', 'client', 'server']) {
+      for (const entry of json[key] ?? []) classes.push({ name: entry, env: key });
+    }
+    configs.push({
+      path: relative(resRoot, full),
+      source,
+      package: json.package ?? null,
+      required: json.required ?? null,
+      plugin: json.plugin ?? null,
+      compatibilityLevel: json.compatibilityLevel ?? null,
+      mixins: classes,
+    });
+  };
+
+  for (const config of metadata.mixinConfigs ?? []) add(config, 'manifest');
+
+  // Also catch configs the manifest forgot to list.
+  walkFiles(resRoot, (file) => {
+    const base = path.basename(file);
+    if (/\.mixins\.json$/i.test(base) || /^mixins\..*\.json$/i.test(base)) add(relative(resRoot, file), 'discovered');
+  }, { skipDirs: ['.git', 'build', 'target', '.gradle'] });
+
+  return configs;
+}
+
+const ASSET_CATEGORIES = ['models', 'textures', 'lang', 'blockstates', 'sounds', 'shaders', 'particles', 'font', 'atlases'];
+const DATA_CATEGORIES = ['recipes', 'recipe', 'loot_tables', 'loot_table', 'tags', 'worldgen', 'advancements', 'advancement', 'functions', 'structures', 'dimension', 'damage_type', 'enchantment'];
+
+function categorize(relPath) {
+  const parts = relPath.split('/');
+  // assets/<ns>/<category>/... or data/<ns>/<category>/...
+  const category = parts[2] ?? 'other';
+  return category;
+}
+
+export function scanContent(resRoot) {
+  const assets = { total: 0, byCategory: {}, namespaces: new Set() };
+  const data = { total: 0, byCategory: {}, namespaces: new Set() };
+  const files = [];
+
+  for (const kind of ['assets', 'data']) {
+    const dir = path.join(resRoot, kind);
+    if (!exists(dir)) continue;
+    const bucket = kind === 'assets' ? assets : data;
+    walkFiles(dir, (file) => {
+      const rel = relative(resRoot, file);
+      const parts = rel.split('/');
+      if (parts[1]) bucket.namespaces.add(parts[1]);
+      const category = categorize(rel);
+      bucket.byCategory[category] = (bucket.byCategory[category] ?? 0) + 1;
+      bucket.total += 1;
+      if (files.length < 500) files.push(rel);
+    });
+  }
+
+  assets.namespaces = [...assets.namespaces].sort();
+  data.namespaces = [...data.namespaces].sort();
+  return { assets, data, files };
+}
+
+export function scanClasses(root, sourceType) {
+  const byPackage = {};
+  let total = 0;
+  const want = sourceType === 'archive' ? /\.class$/ : /\.(java|kt)$/;
+  walkFiles(root, (file) => {
+    if (!want.test(file)) return;
+    total += 1;
+    const rel = relative(root, file);
+    const parts = rel.split('/');
+    const pkg = parts.slice(0, Math.max(0, parts.length - 1)).join('.') || '(root)';
+    byPackage[pkg] = (byPackage[pkg] ?? 0) + 1;
+  });
+  return { total, byPackage };
+}
+
+const EVENT_PATTERNS = [
+  { kind: 'mixin', re: /@Mixin\s*\(\s*(?:value\s*=\s*)?([A-Za-z0-9_$.]+\.class)/ },
+  { kind: 'inject', re: /@(Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|ModifyConstant|Overwrite|WrapOperation|WrapWithCondition)\b/ },
+  { kind: 'fabric-event', re: /\b(ClientTickEvents|ServerTickEvents|HudRenderCallback|WorldRenderEvents|ScreenEvents|KeyBindingHelper|PayloadTypeRegistry|ServerPlayConnectionEvents|PlayerBlockBreakEvents)\b/ },
+  { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|ClientTickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent)\b/ },
+  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint)\b/ },
+  { kind: 'registry', re: /\b(Registry\.register|Registries\.|DeferredRegister|BlockEntityType|EntityType|Item\.Properties)\b/ },
+  { kind: 'config', re: /\b(YACL|YetAnotherConfigLib|ConfigScreen|ClothConfig|ConfigBuilder|ConfigManager)\b/ },
+  { kind: 'keybind', re: /\b(KeyMapping|KeyBinding)\b/ },
+  { kind: 'render', re: /\b(GuiGraphics|PoseStack|MultiBufferSource|RenderType|ShaderInstance|RenderSystem)\b/ },
+  { kind: 'sodium', re: /\b(Sodium|Embeddium|Iris|OptiFine)\b/ },
+  { kind: 'command', re: /\b(CommandRegistrationCallback|CommandDispatcher|LiteralArgumentBuilder|registerCommands|@command|SimpleCommand)\b/ },
+  { kind: 'network', re: /\b(PayloadTypeRegistry|ServerPlayNetworking|ClientPlayNetworking|CustomPacketPayload|SimpleChannel|NetworkRegistry|PayloadCodec)\b/ },
+  { kind: 'accesswidener', re: /\b(AccessWidener|accessWidener|ClassTweaker)\b/ },
+];
+
+const RISK_PATTERNS = [
+  { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher)\b/ },
+  { kind: 'jni-native', re: /\b(System\.loadLibrary|System\.load\(|JNIEnv|com\.sun\.jna|Native\.load)\b/ },
+  { kind: 'jvm-internals', re: /\b(sun\.misc\.Unsafe|java\.lang\.instrument|URLClassLoader|defineClass)\b/ },
+  { kind: 'reflection', re: /\b(java\.lang\.reflect|Class\.forName|getDeclaredField|setAccessible)\b/ },
+];
+
+export function scanSource(root) {
+  const imports = new Set();
+  const annotations = {};
+  const events = [];
+  const signals = [];
+  let javaFiles = 0;
+  let kotlinFiles = 0;
+
+  walkFiles(root, (file) => {
+    if (!/\.(java|kt)$/.test(file)) return;
+    if (/\.java$/.test(file)) javaFiles += 1;
+    else kotlinFiles += 1;
+    const rel = relative(root, file);
+    const lines = (readText(file) || '').split(/\r?\n/);
+    lines.forEach((line, i) => {
+      const imp = line.match(/^\s*import\s+([A-Za-z0-9_.*]+)\s*;?/);
+      if (imp) imports.add(imp[1]);
+      for (const pattern of EVENT_PATTERNS) {
+        const m = line.match(pattern.re);
+        if (!m) continue;
+        if (pattern.kind === 'mixin') {
+          annotations.mixin = annotations.mixin ?? [];
+          annotations.mixin.push({ target: m[1].replace(/\.class$/, ''), file: rel, line: i + 1 });
+        } else if (pattern.kind === 'inject') {
+          annotations.inject = (annotations.inject ?? 0) + 1;
+          events.push({ kind: 'inject', match: m[1], file: rel, line: i + 1 });
+        } else {
+          events.push({ kind: pattern.kind, match: m[0], file: rel, line: i + 1 });
+        }
+      }
+      for (const risk of RISK_PATTERNS) {
+        const m = line.match(risk.re);
+        if (m) signals.push({ kind: risk.kind, match: m[0], file: rel, line: i + 1 });
+      }
+    });
+  });
+
+  return {
+    javaFiles,
+    kotlinFiles,
+    imports: [...imports].sort(),
+    annotations,
+    events: events.slice(0, 1000),
+    signals: signals.slice(0, 1000),
+  };
+}
+
+export function inspectMod(input) {
+  const mat = materialize(input);
+  try {
+    const resRoot = resourceRoot(mat.root);
+    const metadata = readModMetadata(resRoot);
+    if (metadata.manifestPath) metadata.manifestPath = relative(resRoot, metadata.manifestPath);
+    const mixins = readMixinConfigs(resRoot, metadata);
+    const content = scanContent(resRoot);
+    const classes = scanClasses(mat.root, mat.sourceType);
+    const source = scanSource(mat.root);
+    return {
+      input: path.resolve(String(input)),
+      sourceType: mat.sourceType,
+      resourceRoot: relative(mat.root, resRoot),
+      metadata,
+      mixins,
+      content,
+      classes,
+      source,
+    };
+  } finally {
+    mat.cleanup();
+  }
+}
+
+export function copyTree(from, to, onFile) {
+  const copied = [];
+  walkFiles(from, (file) => {
+    const rel = relative(from, file);
+    const dest = path.join(to, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(file, dest);
+    copied.push(rel);
+    if (onFile) onFile(rel, dest);
+  });
+  return copied;
+}
+
+// ---------------------------------------------------------------------------
+// Horizon API mapping, classification, parity plans, extraction and reports
+// ---------------------------------------------------------------------------
+
+function eventList(inspection, kind) {
+  return (inspection.source?.events ?? []).filter((event) => event.kind === kind);
+}
+
+function signalList(inspection, kind) {
+  return (inspection.source?.signals ?? []).filter((signal) => signal.kind === kind);
+}
+
+function importMatches(inspection, re) {
+  return (inspection.source?.imports ?? []).filter((name) => re.test(name));
+}
+
+function eventEvidence(events) {
+  return [...new Set(events.map((e) => `${e.file}:${e.line} ${e.match}`))].sort();
+}
+
+function signalEvidence(signals) {
+  return [...new Set(signals.map((e) => `${e.file}:${e.line} ${e.match}`))].sort();
+}
+
+function importEvidence(imports) {
+  return [...new Set(imports.map((name) => `import ${name}`))].sort();
+}
+
+function sortedObjectEntries(obj) {
+  return Object.entries(obj ?? {}).sort(([a], [b]) => a.localeCompare(b));
+}
+
+function categorySummary(byCategory) {
+  return sortedObjectEntries(byCategory).map(([cat, count]) => `${cat}=${count}`).join(', ');
+}
+
+const API_MAP = [
+  {
+    id: 'horizon-native',
+    category: 'metadata',
+    java: 'Horizon .hmod manifest',
+    horizon: 'horizon-mod.toml (already a Horizon package)',
+    status: 'supported',
+    requirement: 'Verify the existing Horizon package manifest and content inventory.',
+    verification: 'Run cargo horizon-mod check on the .hmod and compare the manifest fields with this report.',
+    notes: 'This input is already a Horizon package. No JVM loader conversion is needed.',
+    detect: (ins) => (ins.metadata?.loader === 'horizon'
+      ? { count: 1, evidence: [ins.metadata.manifestPath || 'horizon-mod.toml'] }
+      : null),
+  },
+  {
+    id: 'loader-manifest',
+    category: 'metadata',
+    java: 'Fabric / Quilt / Forge / NeoForge manifest',
+    horizon: 'horizon-mod.toml (api = "0.2") with ported_from metadata',
+    status: 'supported',
+    requirement: 'Create horizon-mod.toml with id, name, version, license, side and ported_from fields.',
+    verification: 'Inspect horizon-mod.toml and run cargo horizon-mod check <file.hmod> --json.',
+    notes: 'The JVM loader metadata is not carried over. It is translated into a Horizon manifest scaffold.',
+    detect: (ins) => {
+      const loader = ins.metadata?.loader;
+      if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(loader)) return null;
+      return { count: 1, evidence: [ins.metadata.manifestPath || `${loader} manifest`] };
+    },
+  },
+  {
+    id: 'java-source',
+    category: 'code',
+    java: 'Java source (JVM mod code)',
+    horizon: 'Rust crate using horizon-mod-api (crate mod_api), rewritten clean-room',
+    status: 'partial',
+    requirement: 'Reimplement the mod behaviour in Rust using horizon-mod-api; do not translate Java code verbatim.',
+    verification: 'Show the Rust implementation and a scenario test or log proving the mapped behaviour matches the original.',
+    notes: 'Horizon runs Rust mods only. Source inspection is for requirements when the licence permits. Closed-source or unlicensed mods use black-box observation.',
+    detect: (ins) => {
+      const n = ins.source?.javaFiles ?? 0;
+      return n > 0 ? { count: n, evidence: [`${n} .java source file(s)`] } : null;
+    },
+  },
+  {
+    id: 'kotlin-source',
+    category: 'code',
+    java: 'Kotlin source (JVM mod code)',
+    horizon: 'Rust crate using horizon-mod-api, rewritten clean-room',
+    status: 'partial',
+    requirement: 'Recover the Kotlin mod behaviour and reimplement it in Rust.',
+    verification: 'Show the Rust implementation and behaviour evidence matching the original mod.',
+    notes: 'Horizon has no JVM or Kotlin runtime.',
+    detect: (ins) => {
+      const n = ins.source?.kotlinFiles ?? 0;
+      return n > 0 ? { count: n, evidence: [`${n} .kt source file(s)`] } : null;
+    },
+  },
+  {
+    id: 'java-bytecode',
+    category: 'code',
+    java: 'Compiled Java bytecode (.class only)',
+    horizon: 'Rust rewrite from decompilation or black-box observation, under clean-room rules',
+    status: 'partial',
+    requirement: 'Recover behaviour from compiled classes and reimplement it in Rust without copying code.',
+    verification: 'Record the decompilation or observation method and scenario tests that cover the recovered behaviour.',
+    notes: 'No source files were found. Use runtime observation or decompilation only where the licence allows it.',
+    detect: (ins) => {
+      const n = ins.classes?.total ?? 0;
+      const java = ins.source?.javaFiles ?? 0;
+      if (n <= 0 || java > 0) return null;
+      return { count: n, evidence: [`${n} .class file(s) in ${Object.keys(ins.classes?.byPackage ?? {}).length} package(s)`] };
+    },
+  },
+  {
+    id: 'entrypoint',
+    category: 'lifecycle',
+    java: 'Mod initializer / entrypoint (ModInitializer, @EventBusSubscriber, etc.)',
+    horizon: '`#[mod_api::horizon_mod] impl Hooks` and `Hooks::register(Registrar)`',
+    status: 'partial',
+    requirement: 'Recreate the mod entrypoint as a Horizon Hooks implementation and move registration into Hooks::register.',
+    verification: 'Build the .hmod, run cargo horizon-mod check --json, and show the entrypoint hook executing in a server or client log.',
+    notes: 'Entrypoint interfaces are JVM specific. Map lifecycle work to Horizon load phases: Packages, Registration, Setup, Config, World.',
+    detect: (ins) => {
+      const events = eventList(ins, 'entrypoint');
+      const imports = importMatches(ins, /\b(ModInitializer|ClientModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint)\b/);
+      const evidence = [...eventEvidence(events), ...importEvidence(imports)];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'registry',
+    category: 'registries',
+    java: 'Registry APIs (Registry.register, Registries, DeferredRegister, BlockEntityType, EntityType)',
+    horizon: 'Content JSON under data/<id>/horizon/ or Registrar plus BlockPart / ItemPart / EntityPart',
+    status: 'partial',
+    requirement: 'Register blocks, items, entities and block entities through Horizon content JSON or Hooks::register using Parts.',
+    verification: 'Show registered ids in the Horizon registry and a scenario test that places or uses each registered object.',
+    notes: 'Pure content mods can use data-driven JSON. Native mods use Registrar and Part traits.',
+    detect: (ins) => {
+      const events = eventList(ins, 'registry');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'fabric-events',
+    category: 'events',
+    java: 'Fabric API events and callbacks',
+    horizon: 'Hooks trait listeners, with priority and cancellation where applicable',
+    status: 'partial',
+    requirement: 'Map each Fabric event callback to the matching Horizon Hook listener with equivalent cancellation and ordering.',
+    verification: 'Run a scenario that triggers the original event and show the mapped Hook firing with the same observable effect.',
+    notes: 'Horizon hooks are typed listener, cancellable, replacement and collection kinds. See docs/modding/src/concepts/hooks-and-the-host.md.',
+    detect: (ins) => {
+      const events = eventList(ins, 'fabric-event');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'neoforge-events',
+    category: 'events',
+    java: 'Forge / NeoForge event bus handlers',
+    horizon: 'Hooks trait listeners and #[listener(priority, receive_cancelled)]',
+    status: 'partial',
+    requirement: 'Map Forge or NeoForge event handlers to Horizon Hook listeners by event name and semantics.',
+    verification: 'Show each mapped Hook firing in a scenario test with equivalent observable behaviour.',
+    notes: 'The Java event bus does not exist on Horizon. Forge/NeoForge event names map to Hooks by name, not by shared runtime.',
+    detect: (ins) => {
+      const events = eventList(ins, 'neoforge-event');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'commands',
+    category: 'commands',
+    java: 'Brigadier / command registration callbacks',
+    horizon: 'Hooks::register_commands and #[command] typed server commands',
+    status: 'partial',
+    requirement: 'Recreate each command with its arguments, permissions and output using Horizon server commands.',
+    verification: 'Run the command in a test server and record its output and argument errors.',
+    notes: 'Horizon supports typed server commands through register_commands or #[command].',
+    detect: (ins) => {
+      const events = eventList(ins, 'command');
+      const imports = importMatches(ins, /\b(brigadier|CommandRegistrationCallback|CommandDispatcher|LiteralArgumentBuilder)\b/);
+      const evidence = [...eventEvidence(events), ...importEvidence(imports)];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'networking',
+    category: 'networking',
+    java: 'Fabric / Forge / NeoForge packet and payload APIs',
+    horizon: 'Typed PayloadCodec payloads or raw play packets',
+    status: 'partial',
+    requirement: 'Reimplement each packet channel using Horizon typed payloads or raw play packet handling.',
+    verification: 'Run client and server together and show a payload round trip with matching decoded values.',
+    notes: 'There is no shared Java channel registry. Define the payload schema in Rust and test both sides.',
+    detect: (ins) => {
+      const events = eventList(ins, 'network');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'config',
+    category: 'config',
+    java: 'YACL / Cloth Config / custom config screens and config managers',
+    horizon: 'Hooks::register_configs, register_setting and Horizon mod config files',
+    status: 'partial',
+    requirement: 'Recreate configuration values, defaults and reload behaviour with Horizon config hooks.',
+    verification: 'Change a setting, reload, and show the new value takes effect in a scenario test.',
+    notes: 'Settings are stored under horizon-mods/.horizon-mod-data/<id>/ by Horizon.',
+    detect: (ins) => {
+      const events = eventList(ins, 'config');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'keybind',
+    category: 'input',
+    java: 'KeyMapping / KeyBinding / KeyBindingHelper',
+    horizon: 'Horizon client input hooks',
+    status: 'partial',
+    requirement: 'Recreate key bindings and input handling through Horizon client hooks.',
+    verification: 'Show the key action triggering the mapped behaviour in a client test or recorded scenario.',
+    notes: 'Java key mapping APIs are not available. Confirm client-side hook support in the pinned Horizon build.',
+    detect: (ins) => {
+      const events = eventList(ins, 'keybind');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'render',
+    category: 'rendering',
+    java: 'GuiGraphics / PoseStack / RenderType / RenderSystem and render callbacks',
+    horizon: 'Horizon client hooks, register_entity_renderers and register_render_pipelines',
+    status: 'partial',
+    requirement: 'Rewrite rendering and HUD work against Horizon client render hooks and pipelines.',
+    verification: 'Record a client screenshot or render log from the same scene showing the expected visual result.',
+    notes: 'Horizon rendering is Rust only. Rendering hooks change between Horizon builds, so check the pinned commit.',
+    detect: (ins) => {
+      const events = eventList(ins, 'render');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'mixin',
+    category: 'mixins',
+    java: 'Sponge / Fabric / NeoForge Mixin classes and mixin configs',
+    horizon: 'Rewrite as Hooks, or for native mods only use [[native.mixin]] pinned to the exact Horizon commit',
+    status: 'partial',
+    requirement: 'Replace each mixin injection with an equivalent Hooks listener or a pinned native mixin, preserving original target behaviour.',
+    verification: 'Show the target scenario behaving identically and record the exact Horizon commit for any native mixin.',
+    notes: 'There is no Java Mixin runtime. Native mods are unsandboxed and native.mixin entries target a specific Horizon commit.',
+    detect: (ins) => {
+      const annotations = ins.source?.annotations?.mixin ?? [];
+      const configs = ins.mixins ?? [];
+      const configMixins = configs.flatMap((config) => (config.mixins ?? []).map((m) => ({
+        config: config.path,
+        name: m.name,
+        env: m.env,
+      })));
+      if (!annotations.length && !configMixins.length) return null;
+      const evidence = [
+        ...annotations.map((a) => `${a.file}:${a.line} @Mixin(${a.target})`),
+        ...configs.map((c) => `${c.path}${c.package ? ` package=${c.package}` : ''}${(c.mixins ?? []).length ? ` targets=${c.mixins.map((m) => m.name).join(',')}` : ''}`),
+      ];
+      const count = annotations.length || configMixins.length;
+      return { count, evidence };
+    },
+  },
+  {
+    id: 'access-widener',
+    category: 'access',
+    java: 'Fabric access widener / access transformer',
+    horizon: 'Rewrite access through Hooks or pinned native mixin; no Java access widener is loaded',
+    status: 'partial',
+    requirement: 'Replace widened or transformed access with public Horizon APIs, Hooks or a pinned native mixin.',
+    verification: 'Build the port and show the formerly widened behaviour working without a Java access widener.',
+    notes: 'Horizon does not load Fabric access widener files.',
+    detect: (ins) => {
+      const events = eventList(ins, 'accesswidener');
+      const manifest = ins.metadata?.accessWidener ? [`metadata accessWidener=${ins.metadata.accessWidener}`] : [];
+      const evidence = [...eventEvidence(events), ...manifest];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'reflection',
+    category: 'reflection',
+    java: 'Java reflection and dynamic class lookup',
+    horizon: 'Explicit Rust types, traits and data-driven registries',
+    status: 'unsupported',
+    requirement: 'Replace reflection and dynamic class lookup with compile-time Rust references or explicit registry data.',
+    verification: 'Show the replacement code and a scenario test covering the formerly reflective behaviour.',
+    notes: 'JVM reflection has no direct Horizon equivalent. This is a rewrite task, not a runtime blocker.',
+    detect: (ins) => {
+      const signals = signalList(ins, 'reflection');
+      if (!signals.length) return null;
+      return { count: signals.length, evidence: signalEvidence(signals) };
+    },
+  },
+  {
+    id: 'sodium-optifine',
+    category: 'rendering',
+    java: 'Sodium / Embeddium / Iris / OptiFine-specific integration',
+    horizon: 'Rewrite using Horizon client render hooks and pipelines; drop Java-only integration',
+    status: 'unsupported',
+    requirement: 'Remove Java-only renderer integration and reimplement required visual behaviour with Horizon render hooks.',
+    verification: 'Record a Horizon client scenario showing the required visual behaviour without the Java renderer mod.',
+    notes: 'These Java renderer mods do not load on Horizon. A mod may not need the integration after porting.',
+    detect: (ins) => {
+      const events = eventList(ins, 'sodium');
+      if (!events.length) return null;
+      return { count: events.length, evidence: eventEvidence(events) };
+    },
+  },
+  {
+    id: 'coremod-asm',
+    category: 'blocker',
+    java: 'JVM coremod / ASM / ModLauncher bytecode transformation',
+    horizon: 'No equivalent; redesign as Hooks or a pinned native mixin',
+    status: 'unsupported',
+    blocking: true,
+    requirement: 'Replace JVM bytecode transformation with Hooks or a pinned native mixin, then verify the changed behaviour.',
+    verification: 'Show the redesigned code and a scenario test covering every transformed target.',
+    notes: 'Blocking for baseline scaffolding: Horizon has no JVM bytecode transformation runtime.',
+    detect: (ins) => {
+      const signals = signalList(ins, 'coremod-asm');
+      const imports = importMatches(ins, /\b(org\.objectweb\.asm|cpw\.mods\.modlauncher|IClassTransformer|ILaunchPluginService)\b/);
+      const evidence = [...signalEvidence(signals), ...importEvidence(imports)];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'jni-native',
+    category: 'blocker',
+    java: 'JNI / native library loading',
+    horizon: 'Rewrite in Rust or move to an external process; JNI libraries cannot load',
+    status: 'unsupported',
+    blocking: true,
+    requirement: 'Replace JNI or native library calls with Rust code, FFI inside the mod, or an external process design.',
+    verification: 'Show the replacement implementation and a scenario test that exercises the native-dependent behaviour.',
+    notes: 'Blocking for baseline scaffolding: JVM native libraries and JNI entrypoints are not available.',
+    detect: (ins) => {
+      const signals = signalList(ins, 'jni-native');
+      if (!signals.length) return null;
+      return { count: signals.length, evidence: signalEvidence(signals) };
+    },
+  },
+  {
+    id: 'jvm-internals',
+    category: 'blocker',
+    java: 'JVM internals / custom class loading / instrumentation',
+    horizon: 'No equivalent; redesign as a normal Rust mod',
+    status: 'unsupported',
+    blocking: true,
+    requirement: 'Replace JVM internals, instrumentation or custom class loading with a normal Horizon mod architecture.',
+    verification: 'Show the redesigned implementation and scenario tests covering the behaviour it provided.',
+    notes: 'Blocking for baseline scaffolding: Horizon does not run a JVM for mods.',
+    detect: (ins) => {
+      const signals = signalList(ins, 'jvm-internals');
+      if (!signals.length) return null;
+      return { count: signals.length, evidence: signalEvidence(signals) };
+    },
+  },
+  {
+    id: 'content-assets',
+    category: 'content',
+    java: 'Asset files (models, textures, lang, sounds, shaders, ...)',
+    horizon: 'assets/<namespace>/... inside the .hmod',
+    status: 'supported',
+    requirement: 'Carry over asset files with their namespace layout and verify resource loading.',
+    verification: 'Compare extracted asset inventory and SHA-256 digests, then show the assets loading in Horizon logs or a client scenario.',
+    notes: 'Asset files are carried over by content extraction. Namespace ids should match the Horizon mod id.',
+    detect: (ins) => {
+      const assets = ins.content?.assets;
+      if (!assets || !assets.total) return null;
+      return {
+        count: assets.total,
+        evidence: [
+          `assets total=${assets.total} categories=${categorySummary(assets.byCategory)} namespaces=${(assets.namespaces ?? []).join(',') || 'none'}`,
+        ],
+      };
+    },
+  },
+  {
+    id: 'content-data',
+    category: 'content',
+    java: 'Data files (recipes, loot tables, tags, worldgen, advancements, ...)',
+    horizon: 'data/<namespace>/horizon/... or converted 26.3 data files inside the .hmod',
+    status: 'supported',
+    requirement: 'Extract data files and validate or migrate them to Horizon 26.3 layouts and schemas.',
+    verification: 'Compare extracted data inventory and digests, validate the converted files with the pinned Horizon build, and run a content scenario.',
+    notes: 'Extraction is deterministic. Schema and path migration to Horizon API 0.2 is checked by the parity plan and build verification.',
+    detect: (ins) => {
+      const data = ins.content?.data;
+      if (!data || !data.total) return null;
+      return {
+        count: data.total,
+        evidence: [
+          `data total=${data.total} categories=${categorySummary(data.byCategory)} namespaces=${(data.namespaces ?? []).join(',') || 'none'}`,
+        ],
+      };
+    },
+  },
+];
+
+function publicMappingDescriptor(entry) {
+  return {
+    id: entry.id,
+    category: entry.category,
+    java: entry.java,
+    horizon: entry.horizon,
+    status: entry.status,
+    blocking: Boolean(entry.blocking),
+    requirement: entry.requirement,
+    verification: entry.verification,
+    notes: entry.notes,
+  };
+}
+
+export function listApiMappings() {
+  return API_MAP.map(publicMappingDescriptor);
+}
+
+export function mapJavaToHorizon(inspection) {
+  const mappings = [];
+  for (const entry of API_MAP) {
+    const detected = entry.detect(inspection);
+    if (!detected) continue;
+    const evidence = [...new Set(detected.evidence ?? [])].sort();
+    mappings.push({
+      ...publicMappingDescriptor(entry),
+      count: detected.count ?? evidence.length,
+      evidence: evidence.slice(0, 12),
+    });
+  }
+  const summary = { supported: 0, partial: 0, unsupported: 0, blocking: 0, total: mappings.length };
+  for (const mapping of mappings) {
+    summary[mapping.status] += 1;
+    if (mapping.blocking) summary.blocking += 1;
+  }
+  const metadata = inspection.metadata ?? {};
+  return {
+    mod: {
+      id: metadata.id ?? null,
+      name: metadata.name ?? null,
+      version: metadata.version ?? null,
+      loader: metadata.loader ?? null,
+      license: metadata.license ?? null,
+    },
+    mappings,
+    summary,
+  };
+}
+
+export function classifyInspection(inspection, mapping = mapJavaToHorizon(inspection)) {
+  const mappings = mapping.mappings ?? [];
+  const hasManifest = Boolean(inspection.metadata?.loader);
+  const blockers = mappings.filter((m) => m.blocking && m.status === 'unsupported');
+  const supported = mappings.filter((m) => m.status === 'supported');
+  const partial = mappings.filter((m) => m.status === 'partial');
+  const unsupported = mappings.filter((m) => m.status === 'unsupported' && !m.blocking);
+  const reasons = [];
+
+  if (!hasManifest) reasons.push('No recognized Fabric, Quilt, Forge, NeoForge or Horizon mod manifest was found.');
+  if (blockers.length) {
+    reasons.push(`Blocking runtime feature(s): ${blockers.map((m) => m.id).sort().join(', ')}.`);
+  }
+  if (!mappings.length) reasons.push('No recognized mod features or content were detected.');
+  if (partial.length) reasons.push(`Manual rewrite required for: ${partial.map((m) => m.id).sort().join(', ')}.`);
+  if (unsupported.length) reasons.push(`No direct mapping for: ${unsupported.map((m) => m.id).sort().join(', ')}.`);
+
+  let classification;
+  if (!hasManifest || blockers.length || !mappings.length) {
+    classification = "Doesn't-run";
+  } else if (!partial.length && !unsupported.length) {
+    classification = 'Works';
+  } else if (supported.length + partial.length > 0) {
+    classification = 'Partly';
+  } else {
+    classification = "Doesn't-run";
+  }
+
+  if (classification === 'Works') {
+    reasons.unshift('All detected features are supported for carry-over or direct scaffolding.');
+  }
+  if (classification === "Doesn't-run" && !hasManifest) {
+    reasons.unshift('Static triage cannot start a baseline port without a recognized manifest.');
+  }
+
+  const total = mappings.length || 1;
+  const score = Math.round(((supported.length + partial.length * 0.5) / total) * 100);
+  return {
+    classification,
+    score,
+    reasons,
+    counts: {
+      supported: supported.length,
+      partial: partial.length,
+      unsupported: unsupported.length,
+      blocking: blockers.length,
+      total: mappings.length,
+    },
+    blockers: blockers.map((m) => m.id).sort(),
+    partial: partial.map((m) => m.id).sort(),
+    unsupported: [...blockers, ...unsupported].map((m) => m.id).sort(),
+  };
+}
+
+export function classifyMod(input) {
+  const inspection = inspectMod(input);
+  const mapping = mapJavaToHorizon(inspection);
+  return classifyInspection(inspection, mapping);
+}
+
+function sha256File(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function safeRelativeInside(root, file) {
+  const rel = relative(root, file);
+  if (rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) return null;
+  return rel;
+}
+
+function copyFileTracked(from, to, rel, records) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+  records.push({ path: rel, sha256: sha256File(to) });
+}
+
+export function extractMod(input, outDir, { force = false } = {}) {
+  if (!outDir) throw new Error('extractMod requires an output directory');
+  const inputAbs = path.resolve(String(input));
+  const outAbs = path.resolve(String(outDir));
+  if (outAbs === path.parse(outAbs).root) throw new Error('Refusing to use a filesystem root as the output directory');
+  if (outAbs === inputAbs || inputAbs.startsWith(outAbs + path.sep)) {
+    throw new Error('Refusing to extract into a directory that contains the input');
+  }
+  if (fs.existsSync(outAbs)) {
+    if (!force) throw new Error(`Output already exists: ${outAbs}. Use --force to replace it.`);
+    fs.rmSync(outAbs, { recursive: true, force: true });
+  }
+  fs.mkdirSync(outAbs, { recursive: true });
+
+  const mat = materialize(inputAbs);
+  try {
+    const resRoot = resourceRoot(mat.root);
+    const metadata = readModMetadata(resRoot);
+    const mixins = readMixinConfigs(resRoot, metadata);
+    const content = scanContent(resRoot);
+    const records = [];
+    const seen = new Set();
+
+    const addPath = (srcFile) => {
+      if (!srcFile || !exists(srcFile)) return;
+      const rel = safeRelativeInside(resRoot, srcFile);
+      if (!rel || seen.has(rel)) return;
+      seen.add(rel);
+      copyFileTracked(srcFile, path.join(outAbs, 'resources', rel), rel, records);
+    };
+
+    const copyDir = (relDir) => {
+      const srcDir = path.join(resRoot, relDir);
+      if (!exists(srcDir)) return;
+      copyTree(srcDir, path.join(outAbs, 'resources', relDir), (rel) => {
+        const recordRel = `${relDir}/${rel}`;
+        if (!seen.has(recordRel)) {
+          seen.add(recordRel);
+          records.push({
+            path: recordRel,
+            sha256: sha256File(path.join(outAbs, 'resources', recordRel)),
+          });
+        }
+      });
+    };
+
+    copyDir('assets');
+    copyDir('data');
+
+    if (metadata.manifestPath) {
+      const manifestRel = safeRelativeInside(resRoot, metadata.manifestPath);
+      if (manifestRel) {
+        seen.add(manifestRel);
+        copyFileTracked(metadata.manifestPath, path.join(outAbs, 'resources', manifestRel), manifestRel, records);
+      }
+    }
+    for (const config of mixins) {
+      const rel = String(config.path).replace(/^\/+/, '');
+      if (rel && !seen.has(rel)) {
+        const full = path.join(resRoot, rel);
+        if (exists(full)) {
+          seen.add(rel);
+          copyFileTracked(full, path.join(outAbs, 'resources', rel), rel, records);
+        }
+      }
+    }
+    for (const rel of ['pack.mcmeta']) {
+      if (!seen.has(rel)) addPath(path.join(resRoot, rel));
+    }
+    if (exists(resRoot)) {
+      let rootEntries = [];
+      try {
+        rootEntries = fs.readdirSync(resRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      } catch {
+        rootEntries = [];
+      }
+      for (const entry of rootEntries) {
+        if (!entry.isFile() || !/\.accesswidener$/i.test(entry.name)) continue;
+        if (!seen.has(entry.name)) addPath(path.join(resRoot, entry.name));
+      }
+    }
+
+    records.sort((a, b) => a.path.localeCompare(b.path));
+    const reportLines = [
+      '# Horizon port kit extraction report',
+      '# Deterministic output: sorted relative paths and SHA-256 digests, no timestamps.',
+      `mod: ${metadata.id ?? 'unknown'} (${metadata.name ?? 'unknown'}) version=${metadata.version ?? 'unknown'} loader=${metadata.loader ?? 'unknown'}`,
+      `manifest: ${metadata.manifestPath ? relative(resRoot, metadata.manifestPath) : 'none'}`,
+      `assets: ${content.assets.total}`,
+      `data: ${content.data.total}`,
+      `files: ${records.length}`,
+      ...records.map((record) => `sha256 ${record.sha256}  ${record.path}`),
+      '',
+    ];
+    const report = reportLines.join('\n');
+    fs.writeFileSync(path.join(outAbs, 'extraction-report.txt'), report, 'utf8');
+    return {
+      outDir: outAbs,
+      reportPath: path.join(outAbs, 'extraction-report.txt'),
+      files: records.map((record) => record.path),
+      digests: Object.fromEntries(records.map((record) => [record.path, record.sha256])),
+      mod: {
+        id: metadata.id ?? null,
+        name: metadata.name ?? null,
+        version: metadata.version ?? null,
+        loader: metadata.loader ?? null,
+      },
+      report,
+    };
+  } finally {
+    mat.cleanup();
+  }
+}
+
+export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspection)) {
+  const metadata = inspection.metadata ?? {};
+  const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
+  const classification = classifyInspection(inspection, mapping);
+  const rows = [];
+
+  const addRow = (row) => {
+    rows.push({ id: `PAR-${String(rows.length + 1).padStart(3, '0')}`, ...row });
+  };
+
+  if (metadata.loader === 'horizon') {
+    addRow({
+      category: 'metadata',
+      mappingStatus: 'supported',
+      requirement: 'Verify the existing Horizon manifest, package layout and content inventory.',
+      horizonTarget: 'horizon-mod.toml (api 0.2) and a valid .hmod archive',
+      originalEvidence: [metadata.manifestPath || 'horizon-mod.toml'],
+      verification: 'Run cargo horizon-mod check <file.hmod> --json and compare the manifest fields with this plan.',
+    });
+  } else {
+    addRow({
+      category: 'metadata',
+      mappingStatus: metadata.loader ? 'supported' : 'unsupported',
+      requirement: metadata.loader
+        ? 'Create horizon-mod.toml for the port with id, name, version, license, side and ported_from fields.'
+        : 'Add a recognized mod manifest or document the missing manifest before porting.',
+      horizonTarget: 'horizon-mod.toml (api = "0.2", side, license, ported_from)',
+      originalEvidence: [metadata.manifestPath || 'no recognized manifest'],
+      verification: 'Inspect horizon-mod.toml and run cargo horizon-mod check <file.hmod> --json.',
+    });
+  }
+
+  for (const [category, count] of sortedObjectEntries(content.assets?.byCategory ?? {})) {
+    addRow({
+      category: 'assets',
+      mappingStatus: 'supported',
+      requirement: `Carry over ${count} asset file(s) in assets/.../${category} across namespace(s) ${(content.assets.namespaces ?? []).join(', ') || 'unknown'}.`,
+      horizonTarget: `assets/<namespace>/${category}/... in the .hmod`,
+      originalEvidence: [`content.assets.byCategory.${category}=${count}`],
+      verification: 'Compare extracted asset inventory and SHA-256 digests, then confirm the resource loads in Horizon logs or a client scenario.',
+    });
+  }
+  for (const [category, count] of sortedObjectEntries(content.data?.byCategory ?? {})) {
+    addRow({
+      category: 'data',
+      mappingStatus: 'supported',
+      requirement: `Extract ${count} data file(s) in data/.../${category} across namespace(s) ${(content.data.namespaces ?? []).join(', ') || 'unknown'} and validate or migrate them to Horizon 26.3 schema and paths.`,
+      horizonTarget: `data/<namespace>/horizon/... or converted 26.3 data files in the .hmod`,
+      originalEvidence: [`content.data.byCategory.${category}=${count}`],
+      verification: 'Compare extracted data inventory and digests, run the pinned build validation, and execute a content scenario that exercises the data.',
+    });
+  }
+
+  const skipMappingIds = new Set(['horizon-native', 'loader-manifest', 'content-assets', 'content-data']);
+  for (const m of mapping.mappings ?? []) {
+    if (skipMappingIds.has(m.id)) continue;
+    addRow({
+      category: m.category,
+      mappingStatus: m.status,
+      requirement: `${m.requirement} Detected ${m.count} occurrence(s) of: ${m.java}.`,
+      horizonTarget: m.horizon,
+      originalEvidence: m.evidence ?? [],
+      verification: m.verification,
+      mappingId: m.id,
+    });
+  }
+
+  const byMappingStatus = { supported: 0, partial: 0, unsupported: 0 };
+  for (const row of rows) byMappingStatus[row.mappingStatus] = (byMappingStatus[row.mappingStatus] ?? 0) + 1;
+
+  return {
+    schemaVersion: 1,
+    kind: 'horizon-port-parity-plan',
+    mod: {
+      id: metadata.id ?? null,
+      name: metadata.name ?? null,
+      version: metadata.version ?? null,
+      loader: metadata.loader ?? null,
+      license: metadata.license ?? null,
+      manifest: metadata.manifestPath ?? null,
+    },
+    classification: classification.classification,
+    rows,
+    summary: {
+      total: rows.length,
+      byMappingStatus,
+    },
+  };
+}
+
+export function planToJson(plan) {
+  return `${JSON.stringify(plan, null, 2)}\n`;
+}
+
+function markdownCell(value) {
+  return String(value ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+}
+
+export function parityPlanToText(plan) {
+  const lines = [
+    `# Parity Plan: ${plan.mod?.name ?? plan.mod?.id ?? 'unknown'} (${plan.mod?.id ?? 'unknown'}) ${plan.mod?.version ?? ''}`.trim(),
+    '',
+    `- Classification: ${plan.classification}`,
+    `- Loader: ${plan.mod?.loader ?? 'unknown'}`,
+    `- License: ${plan.mod?.license ?? 'unknown'}`,
+    `- Rows: ${plan.summary?.total ?? plan.rows.length} (supported=${plan.summary?.byMappingStatus?.supported ?? 0}, partial=${plan.summary?.byMappingStatus?.partial ?? 0}, unsupported=${plan.summary?.byMappingStatus?.unsupported ?? 0})`,
+    '',
+    '| ID | Category | Mapping | Requirement | Horizon target | Verification |',
+    '| --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const row of plan.rows) {
+    lines.push(`| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.mappingStatus)} | ${markdownCell(row.requirement)} | ${markdownCell(row.horizonTarget)} | ${markdownCell(row.verification)} |`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function normalizeStatus(status) {
+  const value = String(status ?? '').trim().toLowerCase();
+  if (value === 'pass' || value === 'passed') return 'pass';
+  if (value === 'fail' || value === 'failed') return 'fail';
+  if (value === 'blocked' || value === 'block') return 'blocked';
+  if (value === 'pending' || value === 'todo') return 'pending';
+  return 'invalid';
+}
+
+export function parseEvidenceText(text) {
+  const entries = new Map();
+  const errors = [];
+  const lines = String(text ?? '').split(/\r?\n/);
+  lines.forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const match = line.match(/^(PASS|FAIL|BLOCKED|PENDING)\s+([A-Za-z0-9_.-]+)\s*(?:\|\s*(.*))?$/i);
+    if (!match) {
+      errors.push(`line ${index + 1}: expected "<PASS|FAIL|BLOCKED|PENDING> <row-id> | <evidence>"`);
+      return;
+    }
+    const id = match[2];
+    if (entries.has(id)) {
+      errors.push(`line ${index + 1}: duplicate evidence for ${id}`);
+      return;
+    }
+    entries.set(id, {
+      id,
+      status: normalizeStatus(match[1]),
+      evidence: (match[3] ?? '').trim(),
+    });
+  });
+  return { entries, errors };
+}
+
+function evidenceFromObject(input) {
+  const entries = new Map();
+  const errors = [];
+  const add = (id, record, lineLabel) => {
+    if (!id) {
+      errors.push(`${lineLabel}: missing row id`);
+      return;
+    }
+    if (entries.has(id)) {
+      errors.push(`${lineLabel}: duplicate evidence for ${id}`);
+      return;
+    }
+    const status = normalizeStatus(record?.status ?? record);
+    let note = '';
+    if (typeof record === 'string') note = '';
+    else note = String(record?.evidence ?? record?.note ?? '').trim();
+    entries.set(id, { id, status, evidence: note });
+  };
+  if (Array.isArray(input)) {
+    input.forEach((record, i) => add(record?.id, record ?? {}, `entry ${i + 1}`));
+  } else if (input && typeof input === 'object') {
+    for (const [id, record] of Object.entries(input)) add(id, record, `entry ${id}`);
+  } else {
+    errors.push('evidence JSON must be an object or array');
+  }
+  return { entries, errors };
+}
+
+function parseEvidenceInput(input) {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        return evidenceFromObject(JSON.parse(trimmed));
+      } catch {
+        // Fall through to line parser and let it report malformed lines.
+      }
+    }
+    return parseEvidenceText(input);
+  }
+  if (input && typeof input === 'object') return evidenceFromObject(input);
+  return { entries: new Map(), errors: ['evidence input must be text or an object'] };
+}
+
+export function compareParity(plan, evidenceInput) {
+  if (!plan || !Array.isArray(plan.rows)) throw new Error('Invalid parity plan: expected an object with a rows array');
+  const parsed = parseEvidenceInput(evidenceInput);
+  const knownIds = new Set(plan.rows.map((row) => row.id));
+  const rows = plan.rows.map((row) => {
+    const found = parsed.entries.get(row.id);
+    if (!found) {
+      return {
+        id: row.id,
+        category: row.category,
+        mappingStatus: row.mappingStatus,
+        status: 'missing',
+        evidence: '',
+        requirement: row.requirement,
+      };
+    }
+    let status = found.status;
+    if (status === 'pass' && !found.evidence) status = 'invalid';
+    return {
+      id: row.id,
+      category: row.category,
+      mappingStatus: row.mappingStatus,
+      status,
+      evidence: found.evidence,
+      requirement: row.requirement,
+    };
+  });
+  const unplanned = [...parsed.entries.keys()].filter((id) => !knownIds.has(id)).sort();
+  const parseErrors = [...parsed.errors].sort();
+  const summary = { total: rows.length, pass: 0, fail: 0, blocked: 0, missing: 0, invalid: 0, pending: 0, unplanned: unplanned.length };
+  for (const row of rows) summary[row.status] = (summary[row.status] ?? 0) + 1;
+  const achieved = parseErrors.length === 0
+    && rows.length > 0
+    && unplanned.length === 0
+    && rows.every((row) => row.status === 'pass');
+  return {
+    achieved,
+    result: achieved ? 'PARITY ACHIEVED' : 'NOT ACHIEVED',
+    mod: plan.mod ?? null,
+    summary,
+    rows,
+    unplanned,
+    parseErrors,
+  };
+}
+
+export function compareParityToText(result) {
+  const lines = [
+    `# Parity Comparison: ${result.mod?.name ?? result.mod?.id ?? 'unknown'} (${result.mod?.id ?? 'unknown'}) ${result.mod?.version ?? ''}`.trim(),
+    '',
+    `Result: ${result.result}`,
+    `Rows: total=${result.summary.total} pass=${result.summary.pass} fail=${result.summary.fail} blocked=${result.summary.blocked} missing=${result.summary.missing} invalid=${result.summary.invalid} pending=${result.summary.pending} unplanned=${result.summary.unplanned}`,
+    '',
+    '| ID | Category | Status | Evidence |',
+    '| --- | --- | --- | --- |',
+  ];
+  for (const row of result.rows) {
+    lines.push(`| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.status)} | ${markdownCell(row.evidence || '(none)')} |`);
+  }
+  if (result.unplanned.length) {
+    lines.push('', `Unplanned evidence ids: ${result.unplanned.join(', ')}`);
+  }
+  if (result.parseErrors.length) {
+    lines.push('', 'Evidence parse errors:', ...result.parseErrors.map((e) => `- ${e}`));
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+export function buildReport(input) {
+  const inspection = inspectMod(input);
+  const mapping = mapJavaToHorizon(inspection);
+  const classification = classifyInspection(inspection, mapping);
+  const plan = createParityPlan(inspection, mapping);
+  return { inspection, mapping, classification, plan };
+}
+
+export function renderReport(parts) {
+  const { inspection, mapping, classification, plan } = parts;
+  const metadata = inspection.metadata ?? {};
+  const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
+  const deps = sortedObjectEntries(metadata.depends ?? {}).map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', ') || 'none';
+  const mixinTargets = (inspection.mixins ?? []).reduce((sum, config) => sum + (config.mixins?.length ?? 0), 0);
+  const assetCats = categorySummary(content.assets?.byCategory) || 'none';
+  const dataCats = categorySummary(content.data?.byCategory) || 'none';
+  const lines = [
+    `# Horizon Port Report: ${metadata.name ?? 'unknown'} (${metadata.id ?? 'unknown'}) ${metadata.version ?? ''}`.trim(),
+    '',
+    '## Source',
+    `- Loader: ${metadata.loader ?? 'unknown'}`,
+    `- Manifest: ${metadata.manifestPath ?? 'none'}`,
+    `- License: ${metadata.license ?? 'unknown'}`,
+    `- Environment: ${metadata.environment ?? 'unknown'}`,
+    `- Dependencies: ${deps}`,
+    `- Input type: ${inspection.sourceType}`,
+    `- Resource root: ${inspection.resourceRoot}`,
+    '',
+    '## Classification',
+    `- Result: ${classification.classification}`,
+    `- Score: ${classification.score}`,
+    `- Counts: supported=${classification.counts.supported}, partial=${classification.counts.partial}, unsupported=${classification.counts.unsupported}, blocking=${classification.counts.blocking}, total=${classification.counts.total}`,
+    ...classification.reasons.map((reason) => `- Reason: ${reason}`),
+    '',
+    '## Inventory',
+    `- Java files: ${inspection.source?.javaFiles ?? 0}`,
+    `- Kotlin files: ${inspection.source?.kotlinFiles ?? 0}`,
+    `- Class/source files scanned: ${inspection.classes?.total ?? 0}`,
+    `- Mixin configs: ${(inspection.mixins ?? []).length} (declared mixin targets: ${mixinTargets})`,
+    `- Assets: ${content.assets?.total ?? 0} (namespaces: ${(content.assets?.namespaces ?? []).join(', ') || 'none'}; categories: ${assetCats})`,
+    `- Data: ${content.data?.total ?? 0} (namespaces: ${(content.data?.namespaces ?? []).join(', ') || 'none'}; categories: ${dataCats})`,
+    '',
+    '## API Mapping',
+    '| ID | Category | Status | Java source | Horizon target | Count |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...mapping.mappings.map((m) => `| ${markdownCell(m.id)} | ${markdownCell(m.category)} | ${markdownCell(m.status)} | ${markdownCell(m.java)} | ${markdownCell(m.horizon)} | ${m.count} |`),
+    '',
+    '## Parity Plan',
+    `- Rows: ${plan.summary.total} (supported=${plan.summary.byMappingStatus.supported}, partial=${plan.summary.byMappingStatus.partial}, unsupported=${plan.summary.byMappingStatus.unsupported})`,
+    '| ID | Category | Mapping | Requirement |',
+    '| --- | --- | --- | --- |',
+    ...plan.rows.map((row) => `| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.mappingStatus)} | ${markdownCell(row.requirement)} |`),
+    '',
+    '## Next Steps',
+    '- Review the licence and clean-room decision in docs/policy.md before converting code.',
+    '- Run `horizon-port extract <input> --out <dir>` to carry over content files.',
+    '- Run `horizon-port parity plan <input> --out <plan.json>` and record evidence for every row.',
+    '- Follow skills/triage, skills/convert, skills/build-verify and skills/parity.',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+export function reportMod(input) {
+  return renderReport(buildReport(input));
+}
+
+function hashManifestFile(file) {
+  try {
+    return sha256File(file).slice(0, 12);
+  } catch {
+    return null;
+  }
+}
+
+function metadataFromManifestFile(file) {
+  const base = path.basename(file);
+  const meta = {
+    id: null,
+    name: null,
+    version: null,
+    loader: null,
+    license: null,
+    manifestPath: file,
+    manifestHash: hashManifestFile(file),
+  };
+  if (base === 'horizon-mod.toml') {
+    const toml = parseTomlLite(readText(file) || '');
+    meta.loader = 'horizon';
+    meta.id = toml.top.id ?? null;
+    meta.name = toml.top.name ?? null;
+    meta.version = toml.top.version ?? null;
+    meta.license = toml.top.license ?? null;
+  } else if (base === 'fabric.mod.json') {
+    const json = readJson(file) || {};
+    meta.loader = 'fabric';
+    meta.id = json.id ?? null;
+    meta.name = json.name ?? null;
+    meta.version = json.version ?? null;
+    meta.license = json.license ?? null;
+  } else if (base === 'quilt.mod.json') {
+    const json = readJson(file) || {};
+    const loader = json.quilt_loader ?? {};
+    meta.loader = 'quilt';
+    meta.id = loader.id ?? null;
+    meta.name = loader.metadata?.name ?? null;
+    meta.version = loader.version ?? null;
+    meta.license = loader.metadata?.license ?? null;
+  } else if (base === 'mods.toml' || base === 'neoforge.mods.toml') {
+    const toml = parseTomlLite(readText(file) || '');
+    const first = toml.mods[0] ?? {};
+    meta.loader = base === 'neoforge.mods.toml' || file.includes('neoforge') ? 'neoforge' : 'forge';
+    meta.id = first.modId ?? null;
+    meta.name = first.displayName ?? null;
+    meta.version = first.version ?? null;
+    meta.license = toml.top.license ?? null;
+  }
+  return meta;
+}
+
+function discoverLocalMods(roots) {
+  const found = [];
+  const seen = new Set();
+  for (const rawRoot of roots) {
+    const rootAbs = path.resolve(String(rawRoot));
+    if (!fs.existsSync(rootAbs)) continue;
+    const stat = fs.statSync(rootAbs);
+    if (stat.isFile()) {
+      const ext = path.extname(rootAbs).toLowerCase();
+      if (!ARCHIVE_EXT.has(ext)) continue;
+      const mat = materialize(rootAbs);
+      try {
+        const resRoot = resourceRoot(mat.root);
+        const metadata = readModMetadata(resRoot);
+        if (metadata.loader) {
+          const key = `${rootAbs}:${metadata.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            found.push({
+              ...metadata,
+              manifestPath: metadata.manifestPath ? relative(resRoot, metadata.manifestPath) : null,
+              root: path.basename(rootAbs),
+              source: `local archive ${path.basename(rootAbs)}`,
+            });
+          }
+        }
+      } finally {
+        mat.cleanup();
+      }
+      continue;
+    }
+    walkFiles(rootAbs, (file) => {
+      const base = path.basename(file);
+      if (!['horizon-mod.toml', 'fabric.mod.json', 'quilt.mod.json', 'mods.toml', 'neoforge.mods.toml'].includes(base)) return;
+      const key = path.resolve(file);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const metadata = metadataFromManifestFile(file);
+      if (!metadata.loader) return;
+      found.push({
+        ...metadata,
+        manifestPath: relative(rootAbs, file),
+        root: rootAbs,
+        source: `local ${relative(rootAbs, file)}`,
+      });
+    });
+  }
+  return found;
+}
+
+function searchScore(query, tokens, fields, id) {
+  const haystack = fields.filter(Boolean).join(' ').toLowerCase();
+  for (const token of tokens) {
+    if (!haystack.includes(token)) return null;
+  }
+  if (!query) return 1;
+  let score = 1;
+  const idLower = String(id ?? '').toLowerCase();
+  if (idLower === query) score += 100;
+  else if (idLower.startsWith(query)) score += 50;
+  for (const token of tokens) {
+    if (idLower.includes(token)) score += 10;
+    const matches = haystack.split(token).length - 1;
+    score += Math.min(matches, 8);
+  }
+  return score;
+}
+
+export function searchRegistry(query, { roots = [], index = null } = {}) {
+  const rawQuery = String(query ?? '').trim();
+  const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const results = [];
+
+  for (const entry of listApiMappings()) {
+    const fields = [entry.id, entry.category, entry.status, entry.java, entry.horizon, entry.notes, entry.requirement];
+    const score = searchScore(rawQuery.toLowerCase(), tokens, fields, entry.id);
+    if (score === null) continue;
+    results.push({
+      kind: 'api',
+      score,
+      id: entry.id,
+      summary: `${entry.java} -> ${entry.horizon}`,
+      status: entry.status,
+      category: entry.category,
+      blocking: entry.blocking,
+      source: 'horizon-port-kit built-in API map',
+    });
+  }
+
+  if (roots && roots.length) {
+    for (const mod of discoverLocalMods(roots)) {
+      const fields = [mod.id, mod.name, mod.version, mod.loader, mod.license, mod.source];
+      const score = searchScore(rawQuery.toLowerCase(), tokens, fields, mod.id);
+      if (score === null) continue;
+      results.push({
+        kind: 'mod',
+        score,
+        id: mod.id ?? mod.manifestPath,
+        summary: `${mod.name ?? 'unknown'} ${mod.version ?? ''} (${mod.loader ?? 'unknown'}, license=${mod.license ?? 'unknown'})`.trim(),
+        status: null,
+        category: 'local-mod',
+        blocking: false,
+        source: mod.source,
+        manifestHash: mod.manifestHash,
+      });
+    }
+  }
+
+  if (index) {
+    const payload = typeof index === 'string' ? readJson(index) : index;
+    const projects = Array.isArray(payload) ? payload : payload?.projects;
+    if (Array.isArray(projects)) {
+      for (const project of projects) {
+        if (!project || typeof project !== 'object') continue;
+        const versions = Array.isArray(project.versions) ? project.versions : [];
+        const fields = [
+          project.id,
+          project.kind,
+          project.license,
+          project.source,
+          ...versions.flatMap((v) => [v.api, v.side, v.game, ...(v.capabilities ?? [])]),
+        ];
+        const score = searchScore(rawQuery.toLowerCase(), tokens, fields, project.id);
+        if (score === null) continue;
+        const latest = versions[0] ?? {};
+        results.push({
+          kind: 'registry-project',
+          score,
+          id: project.id ?? 'unknown',
+          summary: `${project.kind ?? 'mod'} license=${project.license ?? 'unknown'} versions=${versions.length} latestGame=${latest.game ?? 'unknown'} source=${project.source ?? 'unknown'}`,
+          status: null,
+          category: project.kind ?? 'mod',
+          blocking: false,
+          source: typeof index === 'string' ? `registry index ${path.basename(index)}` : 'registry index',
+        });
+      }
+    }
+  }
+
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const kindRank = { api: 0, mod: 1, 'registry-project': 2 };
+    if ((kindRank[a.kind] ?? 9) !== (kindRank[b.kind] ?? 9)) return (kindRank[a.kind] ?? 9) - (kindRank[b.kind] ?? 9);
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  return {
+    query: rawQuery,
+    results: results.map(({ score, ...rest }) => rest),
+    summary: {
+      total: results.length,
+      api: results.filter((r) => r.kind === 'api').length,
+      mod: results.filter((r) => r.kind === 'mod').length,
+      registryProject: results.filter((r) => r.kind === 'registry-project').length,
+    },
+  };
+}
+
+export function searchRegistryToText(result) {
+  const lines = [
+    `# Registry Search: ${result.query || '(all)'}`,
+    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} registryProject=${result.summary.registryProject}`,
+    '',
+  ];
+  if (!result.results.length) {
+    lines.push('No matches.');
+  } else {
+    for (const item of result.results) {
+      lines.push(`- [${item.kind}] ${item.id}: ${item.summary}`);
+      if (item.source) lines.push(`  source: ${item.source}`);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function executableOnPath(name, env) {
+  const pathValue = env.PATH ?? env.Path ?? '';
+  const dirs = String(pathValue).split(path.delimiter).filter(Boolean);
+  const extensions = process.platform === 'win32'
+    ? String(env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean)
+    : [''];
+  for (const dir of dirs) {
+    for (const ext of extensions) {
+      const candidate = path.join(dir, process.platform === 'win32' ? `${name}${ext}` : name);
+      try {
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile()) continue;
+        if (process.platform !== 'win32') fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // Keep looking.
+      }
+    }
+  }
+  return null;
+}
+
+function probeVersion(binary, args, env, timeout) {
+  try {
+    const res = spawnSync(binary, args, {
+      encoding: 'utf8',
+      timeout,
+      env,
+      maxBuffer: 256 * 1024,
+    });
+    const output = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim();
+    const firstLine = output.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null;
+    return {
+      status: res.status,
+      version: firstLine ? firstLine.slice(0, 160) : null,
+    };
+  } catch {
+    return { status: null, version: null };
+  }
+}
+
+function directoryState(dir, exists) {
+  let entries = null;
+  if (exists) {
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+        .map((e) => e.name)
+        .sort();
+    } catch {
+      entries = null;
+    }
+  }
+  return {
+    path: dir,
+    exists: Boolean(exists),
+    entryCount: entries ? entries.length : 0,
+  };
+}
+
+export function probeHorizonEnv(options = {}) {
+  const env = options.env ?? process.env;
+  const home = env.HOME || env.USERPROFILE || os.homedir();
+  const timeout = options.timeout ?? 2500;
+  const runVersions = options.runVersions !== false;
+  const toolDefs = [
+    { name: 'horizon-launcher', args: ['--version'], purpose: 'launch instances and manage mods' },
+    { name: 'horizon-ctl', args: ['--version'], purpose: 'optional Horizon control CLI' },
+    { name: 'cargo', args: ['--version'], purpose: 'invoke cargo horizon-mod build/check/run' },
+    { name: 'rustc', args: ['--version'], purpose: 'compile native Horizon mods' },
+    { name: 'java', args: ['-version'], purpose: 'run an original mod Java oracle for parity checks' },
+    { name: 'unzip', args: ['-v'], purpose: 'inspect .jar/.hmod/.zip archives' },
+  ];
+  const tools = toolDefs.map((def) => {
+    const foundPath = executableOnPath(def.name, env);
+    let version = null;
+    let versionStatus = null;
+    if (foundPath && runVersions) {
+      const probe = probeVersion(foundPath, def.args, env, timeout);
+      version = probe.version;
+      versionStatus = probe.status;
+    }
+    return {
+      name: def.name,
+      found: Boolean(foundPath),
+      path: foundPath,
+      version,
+      purpose: def.purpose,
+    };
+  });
+
+  const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+  let cargoHorizonMod = {
+    available: false,
+    detail: 'cargo not found',
+    firstLine: null,
+  };
+  if (byName.cargo?.found) {
+    const probe = probeVersion(byName.cargo.path, ['horizon-mod', '--help'], env, timeout);
+    const detail = probe.version
+      ?? (probe.status === null ? 'probe timed out or failed' : `exit status ${probe.status}`);
+    cargoHorizonMod = {
+      available: probe.status === 0,
+      detail,
+      firstLine: probe.version,
+    };
+  }
+
+  const horizonHomePath = env.HORIZON_HOME || path.join(home, '.local', 'share', 'horizon');
+  const horizonHomeSource = env.HORIZON_HOME ? 'HORIZON_HOME' : 'default';
+  const gameDirPath = options.gameDir || env.HORIZON_GAME_DIR || horizonHomePath;
+  const gameDirSource = options.gameDir ? 'option' : env.HORIZON_GAME_DIR ? 'HORIZON_GAME_DIR' : horizonHomeSource;
+  const horizonHomeExists = exists(horizonHomePath);
+  const gameDirExists = exists(gameDirPath);
+  const optionsTxt = exists(path.join(gameDirPath, 'options.txt'));
+  const contentModsDir = path.join(gameDirPath, 'horizon-mods');
+  const nativeModsDir = path.join(gameDirPath, 'horizon-native-mods');
+  const enabledFile = path.join(gameDirPath, 'horizon-mods.txt');
+
+  const paths = {
+    horizonHome: {
+      path: horizonHomePath,
+      source: horizonHomeSource,
+      ...directoryState(horizonHomePath, horizonHomeExists),
+    },
+    gameDir: {
+      path: gameDirPath,
+      source: gameDirSource,
+      ...directoryState(gameDirPath, gameDirExists),
+      hasOptionsTxt: optionsTxt,
+    },
+    contentModsDir: {
+      path: contentModsDir,
+      ...directoryState(contentModsDir, exists(contentModsDir)),
+    },
+    nativeModsDir: {
+      path: nativeModsDir,
+      ...directoryState(nativeModsDir, exists(nativeModsDir)),
+    },
+    enabledModsFile: {
+      path: enabledFile,
+      exists: exists(enabledFile),
+    },
+    sdkBase: {
+      configured: Boolean(env.HORIZON_SDK_BASE),
+      path: env.HORIZON_SDK_BASE || null,
+    },
+  };
+
+  const missingBuild = [];
+  if (!byName.cargo?.found) missingBuild.push('cargo');
+  if (!byName.rustc?.found) missingBuild.push('rustc');
+  if (!cargoHorizonMod.available) missingBuild.push('cargo-horizon-mod');
+  const missingLaunch = [];
+  if (!byName['horizon-launcher']?.found) missingLaunch.push('horizon-launcher');
+  if (!horizonHomeExists && !gameDirExists) missingLaunch.push('horizon game directory');
+  const missingInspect = [];
+  if (!byName.unzip?.found) missingInspect.push('unzip');
+
+  const readiness = {
+    inspect: { ready: missingInspect.length === 0, missing: missingInspect },
+    build: { ready: missingBuild.length === 0, missing: missingBuild },
+    launch: { ready: missingLaunch.length === 0, missing: missingLaunch },
+  };
+
+  return {
+    schemaVersion: 1,
+    kind: 'horizon-port-env-probe',
+    platform: {
+      os: process.platform,
+      arch: process.arch,
+      node: process.version,
+    },
+    tools,
+    cargoHorizonMod,
+    paths,
+    readiness,
+    summary: {
+      inspectReady: readiness.inspect.ready,
+      buildReady: readiness.build.ready,
+      launchReady: readiness.launch.ready,
+      installedContentMods: paths.contentModsDir.entryCount,
+      installedNativeMods: paths.nativeModsDir.entryCount,
+    },
+  };
+}
+
+export function probeHorizonEnvToText(probe) {
+  const lines = [
+    'Horizon environment probe',
+    `Platform: ${probe.platform.os} ${probe.platform.arch}, Node ${probe.platform.node}`,
+    '',
+    'Tools:',
+  ];
+  for (const tool of probe.tools) {
+    const location = tool.found ? tool.path : 'not found';
+    const version = tool.version ? `; version=${tool.version}` : '';
+    lines.push(`- ${tool.name}: ${tool.found ? 'found' : 'missing'} (${location}${version})`);
+  }
+  lines.push(
+    `- cargo horizon-mod: ${probe.cargoHorizonMod.available ? 'available' : 'unavailable'} (${probe.cargoHorizonMod.detail ?? 'unknown'})`,
+    '',
+    'Paths:',
+    `- horizonHome [${probe.paths.horizonHome.source}]: ${probe.paths.horizonHome.path} (${probe.paths.horizonHome.exists ? 'exists' : 'missing'}, entries=${probe.paths.horizonHome.entryCount})`,
+    `- gameDir [${probe.paths.gameDir.source}]: ${probe.paths.gameDir.path} (${probe.paths.gameDir.exists ? 'exists' : 'missing'}, options.txt=${probe.paths.gameDir.hasOptionsTxt ? 'yes' : 'no'})`,
+    `- contentModsDir: ${probe.paths.contentModsDir.path} (${probe.paths.contentModsDir.exists ? 'exists' : 'missing'}, entries=${probe.paths.contentModsDir.entryCount})`,
+    `- nativeModsDir: ${probe.paths.nativeModsDir.path} (${probe.paths.nativeModsDir.exists ? 'exists' : 'missing'}, entries=${probe.paths.nativeModsDir.entryCount})`,
+    `- enabledModsFile: ${probe.paths.enabledModsFile.path} (${probe.paths.enabledModsFile.exists ? 'exists' : 'missing'})`,
+    `- sdkBase: ${probe.paths.sdkBase.configured ? probe.paths.sdkBase.path : 'not configured'}`,
+    '',
+    'Readiness:',
+    `- inspect: ${probe.readiness.inspect.ready ? 'ready' : `missing ${probe.readiness.inspect.missing.join(', ')}`}`,
+    `- build: ${probe.readiness.build.ready ? 'ready' : `missing ${probe.readiness.build.missing.join(', ')}`}`,
+    `- launch: ${probe.readiness.launch.ready ? 'ready' : `missing ${probe.readiness.launch.missing.join(', ')}`}`,
+    '',
+  );
+  return lines.join('\n');
+}

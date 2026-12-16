@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "RRR",
+    "RRR",
+    "RRR"
+  ],
+  "key": {
+    "R": {
+      "item": "samplecraft:ruby"
+    }
+  },
+  "result": {
+    "item": "samplecraft:ruby_block"
+  }
+}

@@ -1,0 +1,213 @@
+# Horizon porting playbook
+
+This playbook describes the basic end-to-end path from a Minecraft Java mod
+(Fabric, Quilt, Forge or NeoForge) to a Horizon `.hmod` port with evidence of
+feature parity. It matches the current scaffold in `src/core.mjs`, `src/cli.mjs`
+and `src/mcp.mjs`. Follow `docs/policy.md` for licence and clean-room rules and
+`docs/horizon.md` for Horizon facts and sources.
+
+## 1. Mental model
+
+Horizon is a Rust rewrite of Minecraft Java 26.3. Java JARs do not run on
+Horizon [MAKE-A-MOD][HORIZON-MODPACKS]. A port has two parts:
+
+1. Content carry-over: assets, data, models, textures, language files and
+   metadata extracted from the original mod.
+2. Behaviour reimplementation: Rust code using `horizon-mod-api` that recreates
+   commands, registries, hooks, networking, config and rendering in Horizon.
+
+Open-source mods get the strongest automation because source files make
+feature extraction easier. Closed-source and unlicensed mods stay in scope
+through black-box observation and clean-room reimplementation. Never copy or
+translate third-party code into a port [HORIZON-MODPACKS].
+
+The classifier uses three labels:
+
+- `Works`: all detected features are supported for deterministic carry-over or
+  direct scaffolding. A content-only mod with a recognized manifest is the
+  common case. It does not mean a Java JAR runs on Horizon.
+- `Partly`: some features map with manual Rust rewriting, such as entrypoints,
+  registries, events, commands, config, networking, rendering or mixins. Most
+  Java mods land here.
+- `Doesn't-run`: a baseline port cannot start without a redesign or missing
+  information. Examples are a missing manifest, JVM coremod or ASM bytecode
+  transformation, JNI native libraries or JVM instrumentation. It is a triage
+  result, not a ban on porting.
+
+## 2. Check the licence and clean-room boundary
+
+Before reading code or extracting anything, decide which row of the licence
+matrix in `docs/policy.md` applies. Record the mod licence, source URL and the
+allowed evidence sources. For ports, fill `ported_from = { id, version,
+license, url }` in `horizon-mod.toml` [HORIZON-MANIFEST]. Assets and data can
+still be copyrighted even when code is not. Do not redistribute original assets
+without permission or a compatible licence. No game files or real mod JARs
+belong in this repository.
+
+## 3. Triage a mod
+
+Probe the local environment first:
+
+```sh
+horizon-port env
+```
+
+The probe checks `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`,
+`unzip`, the `cargo horizon-mod` subcommand, `HORIZON_HOME`, `HORIZON_SDK_BASE`
+and the `horizon-mods` / `horizon-native-mods` directories. Current readiness
+is reported separately for inspect, build and launch. Treat probe output as
+machine data, not repository content.
+
+Inspect, classify and report the mod:
+
+```sh
+horizon-port inspect <mod-dir-or-jar> --json
+horizon-port classify <mod-dir-or-jar>
+horizon-port report <mod-dir-or-jar>
+```
+
+The inspection reads the manifest (`fabric.mod.json`, `quilt.mod.json`,
+`META-INF/mods.toml`, `META-INF/neoforge.mods.toml` or `horizon-mod.toml`),
+mixin configs, source structure, assets, data and dependency metadata. Reports
+are deterministic text: sorted collections, no timestamps and no temporary
+extraction paths.
+
+Use `skills/triage/SKILL.md` for the full triage procedure. The MCP tools
+`env`, `inspect`, `classify`, `report`, `extract` and `parity` expose the same
+operations.
+
+## 4. Extract content
+
+```sh
+horizon-port extract <mod-dir-or-jar> --out <work-dir>/extracted
+```
+
+Extraction copies `assets/`, `data/`, the recognized manifest, mixin configs,
+`pack.mcmeta` and access wideners into `<work-dir>/extracted/resources/`. It
+writes `extraction-report.txt` with sorted relative paths and SHA-256 digests.
+The report is reproducible and contains no output directory path. Use `--force`
+only when replacing a known extraction directory.
+
+Extraction is inventory and carry-over, not conversion. Data paths and schemas
+must be migrated to Horizon API 0.2 layouts such as `data/<id>/horizon/` and
+validated with the pinned build [HORIZON-CONTENT].
+
+## 5. Build the parity plan
+
+```sh
+horizon-port parity plan <mod-dir-or-jar> --out <work-dir>/parity-plan.json
+```
+
+The plan turns the inspection and API mapping into deterministic rows. Each
+row has an id such as `PAR-001`, a category, a mapping status, a requirement, a
+Horizon target, original evidence and a verification method. Plan rows cover:
+
+- the Horizon manifest and `ported_from` metadata;
+- each asset and data category found in the mod;
+- Java source or bytecode, entrypoints, registries, events, commands,
+  networking, config, keybindings, rendering, mixins, access wideners and
+  reflection;
+- blockers such as coremod ASM hooks, JNI or JVM internals.
+
+Use the plan as the checklist for the whole port. Do not drop rows because a
+feature is inconvenient. If a feature is blocked, record that honestly.
+
+## 6. Convert to a Horizon package
+
+Follow `skills/convert/SKILL.md`.
+
+- Create `horizon-mod.toml` with `api = "0.2"`, valid `id`, `name`, `version`,
+  `license`, `side`, `capabilities`, `ported_from` and the minimal fields needed
+  by the pinned Horizon build [HORIZON-MANIFEST][HORIZON-CONTENT].
+- Copy assets under `assets/<id>/` and migrated data under `data/<id>/` in the
+  `.hmod` package layout.
+- For code mods, create a Rust crate using `horizon-mod-api` from the local SDK
+  path. Use `#[mod_api::horizon_mod] impl Hooks for X {}` and move registration
+  into `Hooks::register(Registrar)` [HORIZON-HOOKS][HORIZON-TEMPLATE].
+- Map events to Hook listeners with matching priority and cancellation
+  semantics, map commands to `#[command]` or `register_commands`, map networking
+  to typed payloads or raw play packets, map configs to config hooks, and map
+  rendering to client hooks [HORIZON-HOOKS].
+- Replace Java mixins with Hook listeners where possible. Only native mods can
+  use `[[native.mixin]]`, and those entries target an exact Horizon commit and
+  run unsandboxed [HORIZON-NATIVE-MIXINS].
+- Record ported gameplay numbers and behaviours in a mechanics sheet or plan
+  annotations so tests can check them against the original
+  [CRAFT-MECHANICS].
+
+## 7. Build and verify
+
+```sh
+horizon-port env
+cargo horizon-mod new <port-dir> --template native
+# edit the generated crate and manifest
+cargo horizon-mod build
+cargo horizon-mod check target/horizon-mod/<id>.hmod --json
+```
+
+`cargo horizon-mod` provides `new`, `build`, `check`, `run`, `hooks`, `sdk
+diff`, `fits`, `registry`, `use-jar`, `internals`, `update` and `wasm-std`
+[HORIZON-COMMANDS]. The build output is `target/horizon-mod/<id>.hmod`.
+Installed content and wasm mods go in the game folder's `horizon-mods/`
+directory. Native mod sources go in `horizon-native-mods/`. Enable a mod with
+`mod.<id>:true` in `horizon-mods.txt` [HORIZON-INSTALL].
+
+Native mods run unsandboxed. Use `--trust-native-code` explicitly and never
+silently trust unknown code. If `cargo horizon-mod` or the SDK is missing on a
+host, record build checks as "not run" or "blocked". Do not fake a pass. The
+initial probe host had `cargo` and `rustc` but not the `cargo horizon-mod`
+subcommand, so build verification could not run there during the scaffold.
+
+Follow `skills/build-verify/SKILL.md`. Capture exact command lines, exit codes
+and relevant output excerpts for evidence.
+
+## 8. Prove parity
+
+Create an evidence file with one line per plan row:
+
+```text
+PASS PAR-001 | cargo horizon-mod check passed; manifest fields inspected
+FAIL PAR-003 | client scenario rendered no HUD overlay
+BLOCKED PAR-004 | waiting for pinned Horizon commit build
+PENDING PAR-005 | scenario not written yet
+```
+
+Compare:
+
+```sh
+horizon-port parity compare <work-dir>/parity-plan.json <work-dir>/evidence.txt
+```
+
+`PASS` requires a non-empty concrete evidence note. Missing rows, failures,
+blocks, pending rows, invalid rows, empty PASS notes, parse errors, duplicate
+rows and unplanned evidence ids all produce `NOT ACHIEVED`. Only a complete
+match produces `PARITY ACHIEVED`.
+
+Good evidence for a code mod combines:
+
+- `cargo horizon-mod check --json` output and the pinned Horizon commit;
+- scenario tests using Horizon game test hooks or a controlled server or client
+  run [HORIZON-HOOKS-DIR];
+- original-versus-port behaviour comparison from the Java oracle harness when
+  available [HORIZON-MODPACKS];
+- extracted resource inventory and digest comparison;
+- screenshots, logs or command output stored outside generated reports and
+  referenced by path, hash or short observation.
+
+Follow `skills/parity/SKILL.md`. Re-run the plan and evidence when the Horizon
+commit changes, because native mixins and hooks target specific builds.
+
+## 9. Current limitations
+
+- The scaffold parses manifests heuristically and does not validate every
+  loader field or schema version.
+- The built-in API map is a small seed table. Expanding it against the Horizon
+  Hooks trait and NeoForge counterparts is roadmap work.
+- Environment probing checks tool presence and basic versions. Launcher JSON
+  queries and cross-platform paths are roadmap work.
+- Parity comparison is text and JSON evidence only. Authority tiers, artifact
+  digests bound to plans and stale-plan rejection are roadmap work.
+- Registry search is offline by default over the built-in API map, local roots
+  and an optional index file. Launcher-backed online search is roadmap work.
+- The MCP server uses newline-delimited JSON-RPC. Content-Length framing
+  compatibility is roadmap work.

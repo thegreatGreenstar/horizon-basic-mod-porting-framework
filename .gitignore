@@ -1,0 +1,17 @@
+# Dependencies are intentionally absent. Do not commit node_modules.
+node_modules/
+
+# Logs, local workspaces and generated archives.
+*.log
+.env
+.DS_Store
+dist/
+tmp/
+coverage/
+
+# Game content and real third-party mod binaries must never enter git.
+# Synthetic test fixtures are the only exception.
+*.jar
+!test/fixtures/**/*.jar
+*.hmod
+!test/fixtures/**/*.hmod

@@ -1,0 +1,281 @@
+#!/usr/bin/env node
+// Dependency-free CLI for the Horizon mod-porting toolkit.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  inspectMod,
+  classifyMod,
+  buildReport,
+  renderReport,
+  extractMod,
+  mapJavaToHorizon,
+  createParityPlan,
+  planToJson,
+  parityPlanToText,
+  compareParity,
+  compareParityToText,
+  searchRegistry,
+  searchRegistryToText,
+  probeHorizonEnv,
+  probeHorizonEnvToText,
+} from './core.mjs';
+
+const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
+
+Usage:
+  horizon-port <command> [options]
+
+Commands:
+  inspect <path> [--json]
+      Inspect a mod directory, .jar, .zip or .hmod archive.
+  classify <path> [--json]
+      Classify a mod as Works, Partly or Doesn't-run.
+  report <path> [--json]
+      Print a deterministic Horizon port report (Markdown by default).
+  extract <path> --out <dir> [--force] [--json]
+      Extract resource content and write extraction-report.txt.
+  parity plan <path> [--out <plan.json>] [--json]
+      Build a parity plan from inspection and API mapping.
+  parity compare <plan.json> <evidence.txt> [--json]
+      Compare a parity plan with a text or JSON evidence file.
+  search <query> [--root <dir>] [--index <index.json>] [--json]
+      Search the built-in API map, local mod roots and an optional registry index.
+  env [--game <dir>] [--no-versions] [--json]
+      Probe the local Horizon environment and toolchain.
+  help
+      Show this help.
+
+Reports are text based and deterministic: no timestamps and sorted output.
+No third-party runtime dependencies are used.
+`;
+
+class UsageError extends Error {}
+
+function parseOptions(args, { value = [], boolean = [] } = {}) {
+  const valueOpts = new Set(value);
+  const boolOpts = new Set(boolean);
+  const positional = [];
+  const values = {};
+  const flags = new Set();
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (!arg.startsWith('-') || arg === '-') {
+      positional.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    const eq = arg.indexOf('=');
+    const name = (eq >= 0 ? arg.slice(0, eq) : arg).replace(/^--?/, '');
+    if (boolOpts.has(name)) {
+      flags.add(name);
+      continue;
+    }
+    if (valueOpts.has(name)) {
+      let val;
+      if (eq >= 0) {
+        val = arg.slice(eq + 1);
+      } else {
+        i += 1;
+        val = args[i];
+        if (val === undefined) throw new UsageError(`missing value for --${name}`);
+      }
+      if (name === 'root') {
+        values.root = values.root ?? [];
+        values.root.push(val);
+      } else {
+        values[name] = val;
+      }
+      continue;
+    }
+    throw new UsageError(`unknown option: ${arg}`);
+  }
+  return { positional, values, flags };
+}
+
+function requireInput(positional, command, index = 0, label = '<path>') {
+  const value = positional[index];
+  if (!value) throw new UsageError(`${command}: missing ${label}`);
+  return value;
+}
+
+function emitJson(value) {
+  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+function readRequiredFile(file, label) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    throw new Error(`Could not read ${label} ${file}: ${err.message}`);
+  }
+}
+
+function run(argv) {
+  if (!argv.length) {
+    process.stdout.write(USAGE);
+    return;
+  }
+  const [command, ...rest] = argv;
+  if (command === 'help' || command === '--help' || command === '-h') {
+    process.stdout.write(USAGE);
+    return;
+  }
+
+  if (command === 'inspect') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    const input = requireInput(positional, 'inspect');
+    if (positional.length > 1) throw new UsageError('inspect: expected one input path');
+    const result = inspectMod(input);
+    if (flags.has('json')) {
+      emitJson(result);
+      return;
+    }
+    const meta = result.metadata;
+    const lines = [
+      `Mod: ${meta.name ?? 'unknown'} (${meta.id ?? 'unknown'}) ${meta.version ?? ''}`.trim(),
+      `Loader: ${meta.loader ?? 'unknown'}`,
+      `Manifest: ${meta.manifestPath ?? 'none'}`,
+      `License: ${meta.license ?? 'unknown'}`,
+      `Input type: ${result.sourceType}`,
+      `Resource root: ${result.resourceRoot}`,
+      `Java files: ${result.source.javaFiles}`,
+      `Kotlin files: ${result.source.kotlinFiles}`,
+      `Class/source files: ${result.classes.total}`,
+      `Mixin configs: ${result.mixins.length}`,
+      `Assets: ${result.content.assets.total} (${Object.entries(result.content.assets.byCategory).sort().map(([k, v]) => `${k}=${v}`).join(', ') || 'none'})`,
+      `Data: ${result.content.data.total} (${Object.entries(result.content.data.byCategory).sort().map(([k, v]) => `${k}=${v}`).join(', ') || 'none'})`,
+    ];
+    process.stdout.write(`${lines.join('\n')}\n`);
+    return;
+  }
+
+  if (command === 'classify') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    const input = requireInput(positional, 'classify');
+    if (positional.length > 1) throw new UsageError('classify: expected one input path');
+    const result = classifyMod(input);
+    if (flags.has('json')) {
+      emitJson(result);
+      return;
+    }
+    process.stdout.write(`Classification: ${result.classification}\n`);
+    process.stdout.write(`Score: ${result.score}\n`);
+    process.stdout.write(`Counts: supported=${result.counts.supported}, partial=${result.counts.partial}, unsupported=${result.counts.unsupported}, blocking=${result.counts.blocking}, total=${result.counts.total}\n`);
+    for (const reason of result.reasons) process.stdout.write(`Reason: ${reason}\n`);
+    return;
+  }
+
+  if (command === 'report') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    const input = requireInput(positional, 'report');
+    if (positional.length > 1) throw new UsageError('report: expected one input path');
+    const parts = buildReport(input);
+    if (flags.has('json')) {
+      emitJson({
+        report: renderReport(parts),
+        inspection: parts.inspection,
+        mapping: parts.mapping,
+        classification: parts.classification,
+        plan: parts.plan,
+      });
+      return;
+    }
+    process.stdout.write(renderReport(parts));
+    return;
+  }
+
+  if (command === 'extract') {
+    const { positional, values, flags } = parseOptions(rest, { value: ['out'], boolean: ['force', 'json'] });
+    const input = requireInput(positional, 'extract');
+    if (positional.length > 1) throw new UsageError('extract: expected one input path');
+    if (!values.out) throw new UsageError('extract: missing --out <dir>');
+    const result = extractMod(input, values.out, { force: flags.has('force') });
+    if (flags.has('json')) {
+      emitJson(result);
+      return;
+    }
+    process.stdout.write(result.report);
+    return;
+  }
+
+  if (command === 'parity') {
+    const action = rest[0];
+    if (action === 'plan') {
+      const { positional, values, flags } = parseOptions(rest.slice(1), { value: ['out'], boolean: ['json'] });
+      const input = requireInput(positional, 'parity plan');
+      if (positional.length > 1) throw new UsageError('parity plan: expected one input path');
+      const inspection = inspectMod(input);
+      const mapping = mapJavaToHorizon(inspection);
+      const plan = createParityPlan(inspection, mapping);
+      if (values.out) {
+        const outPath = path.resolve(values.out);
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, planToJson(plan), 'utf8');
+      }
+      if (flags.has('json')) emitJson(plan);
+      else process.stdout.write(parityPlanToText(plan));
+      return;
+    }
+    if (action === 'compare') {
+      const { positional, flags } = parseOptions(rest.slice(1), { boolean: ['json'] });
+      if (positional.length < 2) throw new UsageError('parity compare: expected <plan.json> <evidence.txt>');
+      if (positional.length > 2) throw new UsageError('parity compare: expected two file paths');
+      const planText = readRequiredFile(positional[0], 'plan');
+      let plan;
+      try {
+        plan = JSON.parse(planText);
+      } catch (err) {
+        throw new Error(`Invalid plan JSON: ${err.message}`);
+      }
+      const evidence = readRequiredFile(positional[1], 'evidence');
+      const result = compareParity(plan, evidence);
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(compareParityToText(result));
+      return;
+    }
+    throw new UsageError('parity: expected subcommand "plan" or "compare"');
+  }
+
+  if (command === 'search') {
+    const { positional, values, flags } = parseOptions(rest, { value: ['root', 'index'], boolean: ['json'] });
+    const query = positional.join(' ');
+    if (!positional.length) throw new UsageError('search: missing <query>');
+    const result = searchRegistry(query, {
+      roots: values.root ?? [],
+      index: values.index ?? null,
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(searchRegistryToText(result));
+    return;
+  }
+
+  if (command === 'env') {
+    const { positional, values, flags } = parseOptions(rest, { value: ['game'], boolean: ['json', 'no-versions'] });
+    if (positional.length > 0) throw new UsageError('env: unexpected positional arguments');
+    const result = probeHorizonEnv({
+      gameDir: values.game ?? null,
+      runVersions: !flags.has('no-versions'),
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(probeHorizonEnvToText(result));
+    return;
+  }
+
+  throw new UsageError(`unknown command: ${command}`);
+}
+
+try {
+  run(process.argv.slice(2));
+} catch (err) {
+  if (err instanceof UsageError) {
+    process.stderr.write(`horizon-port: ${err.message}\n\n${USAGE}`);
+    process.exitCode = 2;
+  } else {
+    process.stderr.write(`horizon-port: ${err.message}\n`);
+    process.exitCode = 1;
+  }
+}

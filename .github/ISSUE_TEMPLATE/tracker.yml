@@ -1,0 +1,53 @@
+name: Roadmap tracker
+description: Roadmap, sector or subsector issue with child issues
+title: "[tracker] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Trackers group child issues. Only issues without children are leaf tasks.
+        Every leaf must be sized for one session. Follow `docs/todo.md`.
+  - type: input
+    id: parent
+    attributes:
+      label: Parent issue
+      description: Parent tracker number, or "none" for the roadmap root.
+      placeholder: "#1"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What completion of this tracker means.
+    validations:
+      required: true
+  - type: textarea
+    id: children
+    attributes:
+      label: Children
+      description: Child issues with links and one-line outcomes.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References and research
+      description: Source keys from docs/refs.md and probe results supporting the scope.
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: How to prove completion
+      description: Checks that all children are closed with evidence and docs/todo.md is updated.
+    validations:
+      required: true
+  - type: textarea
+    id: gaps
+    attributes:
+      label: Gaps and open questions
+      description: Anything unobtainable or not fully included, listed as a gap rather than omitted.
+    validations:
+      required: true

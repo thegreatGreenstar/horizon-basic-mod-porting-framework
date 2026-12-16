@@ -1,0 +1,59 @@
+# Testing contract
+
+Tests use Node.js 20 or newer built-in modules only. There is no install step.
+Run the full suite from the repository root:
+
+```sh
+node test/run-tests.mjs
+```
+
+`npm test` runs the same wrapper. CI runs the wrapper on Node 20, 22 and 24.
+
+## Rules
+
+- No Minecraft game content, real mod JARs or third-party mod assets in tests.
+  Fixtures under `test/fixtures/` are synthetic and labelled as fixtures.
+- Assert relations and invariants, not incidental chosen values. A test that
+  only restates a constant is not proof.
+- Reports and generated files must be deterministic. Compare repeated runs and
+  assert that output has no timestamps or temporary absolute paths.
+- Never delete or weaken a test to make a change pass.
+- Every bug fix needs a test that fails without the fix.
+- Parity tests must prove fail-closed behaviour: missing, failed, blocked,
+  malformed, duplicate, empty-note and unplanned evidence cannot produce
+  `PARITY ACHIEVED`.
+- Keep CLI and MCP results on the same core functions. Add a parity test when a
+  command or tool result shape changes.
+- Keep `src/core.mjs`, `src/cli.mjs`, `src/mcp.mjs` and tests free of bare
+  third-party imports. The docs test enforces the import boundary and the
+  empty dependency sections in `package.json`.
+- Report checks that did not run as "not run", never as "passed". A passing
+  summary from one layer never upgrades an unverified claim.
+
+## Test layout
+
+| Path | Covers |
+| --- | --- |
+| `test/core.test.mjs` | Inspection, classification, API mapping, extraction, parity plan and compare, search, environment probe and reports |
+| `test/cli.test.mjs` | CLI commands, JSON output, extract and parity flow, usage errors |
+| `test/mcp.test.mjs` | Scripted stdio MCP initialize, notifications, tools/list, tools/call, errors and stdout cleanliness |
+| `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
+| `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
+| `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
+
+## Manual smoke checks
+
+These supplement the suite and do not replace it:
+
+```sh
+node src/cli.mjs inspect test/fixtures/sample-mod
+node src/cli.mjs classify test/fixtures/sample-mod
+node src/cli.mjs report test/fixtures/sample-mod
+node src/cli.mjs env --no-versions
+node test/run-tests.mjs
+```
+
+For MCP changes, the scripted test in `test/mcp.test.mjs` sends raw JSON-RPC
+lines to `node src/mcp.mjs` and checks initialize, tools/list, inspect,
+classify, report, parity plan, parity compare, search, env and error paths.
+Stdout must contain JSON-RPC messages only. Diagnostics belong on stderr.

@@ -1,0 +1,79 @@
+# Roadmap and issue guide
+
+The roadmap is tracked as a tree of GitHub issues. The root is the roadmap
+issue. Sector issues are its children, subsector issues are children of
+sectors and leaf issues are children of subsectors. Every issue that has no
+children must be sized for one agent session. The machine-readable source of
+truth is `docs/roadmap.json`.
+
+## What an issue must contain
+
+An issue is a self-contained brief. The session that implements it should not
+have to redo the research or guess at the environment, so the issue carries
+everything needed to implement and prove the work. It does not carry the
+implementation itself.
+
+Before an issue is opened, gather and check:
+
+- **References.** The exact upstream files, API docs, versions or commits the
+  work depends on, as links, with a key in `docs/refs.md` for each outside
+  fact. Say which part of each source matters, so the implementer can read the
+  reference outright instead of searching for it.
+- **Research.** What earlier probes, issues or sessions already found, with
+  the commands and output that support it. An open question is labelled as one,
+  with the sources to read to answer it.
+- **On-device data, only when the work needs it.** The useful paths, versions,
+  build ids, launch options and commands observed on the machine, redacted so
+  no personal identifying information remains (no account or user names,
+  hostnames, tokens or absolute home paths), passed as options or environment
+  variables and never hardcoded.
+- **The plan.** The order of steps, and for each step what to build and where
+  it lives in the tree.
+- **How to prove it.** Acceptance checks with the command or observation that
+  shows each one passes, plus the checks in `docs/testing.md` that apply.
+- **Source checks.** Double-check the plan against Horizon mod best practice in
+  `docs/horizon.md` and the Horizon SDK, against the upstream Java behaviour in
+  `docs/upstream.md`, and against any other source the work touches. Record
+  what each check changed in the plan.
+- **Gaps and open questions.** This is a best-effort contract. If something is
+  unobtainable, unavailable on the host, or not fully includable, list it as an
+  explicit gap in the issue and in `docs/research-notes.md` instead of omitting
+  the requirement. An open question names the source needed to answer it.
+
+When an issue closes, update this page and the roadmap issue status. If a
+leaf turns out larger than one session, split it and add a subsector instead of
+stretching the leaf.
+
+## Labels and hierarchy
+
+Issues use labels for kind and area. The sync script in
+`scripts/sync-issues.mjs` creates issues from `docs/roadmap.json` and links
+parent and child issues with GitHub sub-issues when the API supports it. Each
+child body also names its parent and sibling checklist as a fallback.
+
+- `kind:roadmap` is the single root issue.
+- `kind:sector` groups a major work area under the roadmap.
+- `kind:subsector` groups the leaves under a sector.
+- `kind:leaf` is one session of work with acceptance evidence.
+- Area labels such as `area:core`, `area:parity`, `area:agents` help filtering.
+
+## Issue tree
+
+The live index with issue numbers is generated from `docs/roadmap.json` by the
+sync script into `docs/roadmap-links.json` and linked from the GitHub roadmap
+issue. Run `node scripts/sync-issues.mjs --dry-run` to validate and preview the
+issue bodies without calling GitHub. The sectors are:
+
+1. Core inspection and content extraction
+2. Classification and Java-to-Horizon API mapping
+3. Registry search and environment probe
+4. Parity planning, evidence and comparison
+5. CLI and MCP interfaces
+6. Agent setup, skills and issue operations
+7. Documentation, research and licensing
+8. Fixtures, CI and release quality
+9. Build verification and pilot ports
+
+Each sector has subsector issues with leaf tasks. A leaf names its files,
+references, probe data where needed, ordered plan, proof commands and the
+source checks that changed the plan.

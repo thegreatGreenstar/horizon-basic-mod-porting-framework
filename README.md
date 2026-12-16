@@ -1,0 +1,124 @@
+# Horizon Port Kit
+
+A dependency-free toolkit, CLI, stdio MCP server and agent skill set for
+porting Minecraft Java mods (Fabric, Quilt, Forge, NeoForge) to Horizon
+`.hmod` mods and proving feature parity with text-based, reproducible reports.
+
+This is a basic scaffold. Horizon runs Rust mods only, so a Java JAR never runs
+on Horizon as is. A port is content carry-over plus a clean-room Rust
+reimplementation. See `docs/policy.md` and `docs/horizon.md` for the rules and
+source references.
+
+## What works now
+
+- `src/core.mjs`: deterministic inspection of mod directories, `.jar`, `.zip`
+  and `.hmod` archives, Works / Partly / Doesn't-run classification,
+  Java-to-Horizon API mapping, content extraction with SHA-256 digests, parity
+  plan and fail-closed comparison, offline registry search and a local Horizon
+  environment probe.
+- `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`
+  and `env` commands.
+- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same seven
+  tools through `initialize`, `tools/list` and `tools/call`.
+- `skills/`: `triage`, `convert`, `build-verify` and `parity` skills.
+- `docs/`: porting playbook, research notes with source keys, policy, Horizon
+  and upstream notes, test contract and roadmap guide.
+- `test/`: synthetic Java mod fixture, archive fixture, unit tests, CLI tests,
+  docs checks and a scripted MCP handshake and tool-call test.
+
+All runtime code uses Node.js 20 or newer built-in modules only. There are no
+third-party dependencies.
+
+## Quick start
+
+```sh
+node src/cli.mjs env
+node src/cli.mjs inspect test/fixtures/sample-mod
+node src/cli.mjs classify test/fixtures/sample-mod
+node src/cli.mjs report test/fixtures/sample-mod
+node src/cli.mjs extract test/fixtures/sample-mod --out /tmp/sample-extracted
+node src/cli.mjs parity plan test/fixtures/sample-mod --out /tmp/plan.json
+node src/cli.mjs search registry
+node test/run-tests.mjs
+```
+
+Reports are text based and reproducible. They contain no timestamps and no
+temporary extraction paths.
+
+## MCP server
+
+Run the server with `node src/mcp.mjs` or the package bin
+`horizon-port-mcp`. Standard MCP clients launch it as a stdio server with no
+environment variables required:
+
+```json
+{
+  "mcpServers": {
+    "horizon-port-kit": {
+      "command": "node",
+      "args": ["/absolute/path/to/horizon-port-kit/src/mcp.mjs"]
+    }
+  }
+}
+```
+
+The server uses newline-delimited JSON-RPC 2.0 on stdin and stdout. Diagnostics
+go to stderr.
+
+| Tool | Purpose |
+| --- | --- |
+| `inspect` | Inspect a directory, `.jar`, `.zip` or `.hmod` and return JSON. |
+| `classify` | Classify a mod as Works, Partly or Doesn't-run. |
+| `report` | Return the deterministic Markdown port report. |
+| `extract` | Extract resources and metadata and write `extraction-report.txt`. |
+| `parity` | Action `plan` builds a parity plan. Action `compare` compares a plan with evidence. |
+| `search` | Search the built-in API map, local mod roots and an optional registry index. |
+| `env` | Probe the local Horizon environment and toolchain. |
+
+## Classification meanings
+
+- `Works`: all detected features are supported for carry-over or direct
+  scaffolding. A content-only mod with a valid manifest is the usual case. It
+  does not mean the original Java JAR runs on Horizon.
+- `Partly`: some features need manual Rust rewriting, such as entrypoints,
+  registries, events, commands, networking, config, rendering, mixins or
+  Java-only integrations.
+- `Doesn't-run`: baseline scaffolding is blocked, for example by a missing
+  manifest, JVM coremod or ASM transformation, JNI native libraries or JVM
+  instrumentation. This is a triage result, not a ban on porting.
+
+## Policy summary
+
+The toolkit is designed to support every mod in theory. Open-source mods get
+the strongest automation. Closed-source, all-rights-reserved and unlicensed
+mods stay in scope through black-box observation and clean-room
+reimplementation. Never copy third-party code or commit game content or real
+mod JARs. Read `docs/policy.md` for the full policy.
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| `src/core.mjs` | Shared implementation for all commands and tools |
+| `src/cli.mjs` | Dependency-free CLI |
+| `src/mcp.mjs` | Dependency-free stdio MCP server |
+| `skills/triage/SKILL.md` | Start a port, check licences, inspect and plan |
+| `skills/convert/SKILL.md` | Build manifest, content layout and Rust hooks |
+| `skills/build-verify/SKILL.md` | Probe toolchain, build and capture verification |
+| `skills/parity/SKILL.md` | Write and compare parity evidence |
+| `docs/porting-playbook.md` | End-to-end porting workflow |
+| `docs/research-notes.md` | Research findings, URLs and open questions |
+| `docs/refs.md` | Stable reference keys for outside facts |
+| `docs/policy.md` | Licence, clean-room, evidence and dependency policy |
+| `docs/todo.md` | Issue roadmap contract and hierarchy |
+| `docs/testing.md` | Test rules and layout |
+| `docs/horizon.md` | Horizon mod best practice and sources |
+| `docs/upstream.md` | Upstream Java mod behaviour notes |
+| `docs/roadmap.json` | Machine-readable issue tree |
+| `AGENTS.md` / `CLAUDE.md` | Agent rules and repository workflow |
+| `test/` | Fixtures, unit tests, CLI tests and MCP scripted test |
+
+## License
+
+MIT. See `LICENSE` and `THIRD_PARTY_NOTICES.md`. Horizon and referenced
+projects keep their own licences. No Horizon or third-party code is bundled.

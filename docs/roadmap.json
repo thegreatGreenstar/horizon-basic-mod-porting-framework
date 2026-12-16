@@ -1,0 +1,1411 @@
+{
+  "schemaVersion": 1,
+  "root": {
+    "key": "roadmap",
+    "title": "Roadmap: Horizon mod-porting framework",
+    "kind": "roadmap",
+    "labels": [
+      "kind:roadmap"
+    ],
+    "summary": "Deliver a dependency-free Horizon mod-porting toolkit that helps agents triage Minecraft Java mods, convert them to `.hmod` packages, build and check them, and prove feature parity with reproducible text reports. Support open-source mods with the strongest automation and keep every mod in scope in theory through clean-room and black-box workflows.",
+    "references": [
+      "[MAKE-A-MOD] [HORIZON-MANIFEST] [HORIZON-CONTENT] [HORIZON-HOOKS] [HORIZON-INSTALL] [HORIZON-COMMANDS] Horizon behavior and package format.",
+      "[HORIZON-MODPACKS] licence tiers and clean-room porting guidance.",
+      "[HORIZON-REGISTRY-INDEX] registry index schema and [HORIZON-LAUNCHER] launcher commands.",
+      "[HORIZON-TRANSLATOR] unlicensed reference behavior only, no code copied.",
+      "[MC-MODDING-MCP] MCP tool architecture reference only.",
+      "[REA] [CRAFT-ANYTHING] evidence and clean-room methodology.",
+      "[ULTRAKILL] [XSPE] agent rules, complete issue briefs and PR contract inspiration."
+    ],
+    "research": "Initial setup created `src/core.mjs`, `src/cli.mjs`, `src/mcp.mjs`, four skills, docs with source keys, synthetic fixtures, unit/CLI/MCP tests and this issue tree. `node test/run-tests.mjs` passed during setup. Local probe observed Linux x64, Node 24.22.3, `horizon-launcher`, `cargo`, `rustc`, `java` and `unzip` present, `horizon-ctl` absent, `cargo horizon-mod` unavailable and a default Horizon home containing `options.txt`, `horizon-mods/` and `horizon-mods.txt`. Open gaps and unverified facts are in `docs/research-notes.md`.",
+    "onDeviceData": "Scaffold host observations are summarized without user names, hostnames or absolute home paths. The CLI `horizon-port env` probes any host. Future tasks pass machine paths through options or environment variables and redact personal data in issues.",
+    "plan": "1. Use the sector, subsector and leaf issues as the completion tree. Every issue without children is sized for one session.\n2. Complete core, parity, CLI/MCP, docs/policy and CI leaves before pilot ports.\n3. For each leaf, follow its references, research, on-device data, plan, proof and source checks. Split a leaf if it grows beyond one session.\n4. Update `docs/todo.md`, `docs/refs.md` and this roadmap issue when issues close or facts change.\n5. Keep `docs/roadmap.json` as the machine-readable source of truth for this tree.",
+    "proof": "Every leaf issue is closed with its acceptance evidence and `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md`, policy and research notes are current. No leaf remains open or oversized without a linked blocker issue.",
+    "sourceChecks": "Checked the overall plan against `docs/horizon.md`, `docs/upstream.md`, `docs/policy.md`, `docs/testing.md`, Horizon package and hook references, REA and craft-anything evidence methods, and ULTRAKILL/XSPE agent conventions. The plan keeps Java JARs non-running, makes clean-room and licence gates explicit, requires fail-closed parity evidence and keeps the MCP server dependency-free.",
+    "children": [
+      {
+        "key": "sector-1",
+        "title": "Sector 1: Core inspection and content extraction",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:core"
+        ],
+        "summary": "Make `src/core.mjs` inspection and extraction safe, complete across the supported loaders and deterministic for every input.",
+        "references": [
+          "[HORIZON-MANIFEST] `.hmod` layout, `horizon-mod.toml` fields and path restrictions.",
+          "[HORIZON-CONTENT] content data and asset paths.",
+          "[FABRIC-DOCS] [QUILT-DOCS] [FORGE-DOCS] [NEOFORGE-DOCS] upstream manifest shapes."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-1-1",
+            "title": "Subsector 1.1: Archive and source inspection",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:core"
+            ],
+            "summary": "Harden archive unpacking and extend manifest/source inspection coverage.",
+            "references": [
+              "[HORIZON-MANIFEST] package path rules.",
+              "[FABRIC-DOCS] [QUILT-DOCS] [FORGE-DOCS] [NEOFORGE-DOCS] manifest shapes."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-1-1-1",
+                "title": "Task 1.1.1: Harden archive handling and diagnostics",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Add path-traversal, symlink, oversized-entry and missing-`unzip` checks with clear errors and cleanup tests in `src/core.mjs`.",
+                "references": [
+                  "[HORIZON-MANIFEST] `.hmod` paths use `/`, no symlinks and no `..` segments.",
+                  "[MAKE-A-MOD] package overview."
+                ],
+                "research": "`materialize()` in `src/core.mjs` currently spawns `unzip` into a temp directory and cleans up on failure. There is no explicit traversal or symlink check, and missing `unzip` errors rely on the spawn error message. Existing tests cover directory and synthetic jar inspection only.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Inspect `materialize` and `inspectMod` in `src/core.mjs`.\n2. List archive entries before extraction or validate extracted paths stay inside the temp root, reject symlinks and document size/entry limits.\n3. Return an actionable error when `unzip` is absent.\n4. Add tests in `test/core.test.mjs` using a synthetic malicious-path fixture generated in temp or a small fixture, a symlink case where supported, and a missing-tool PATH case.\n5. Update `docs/testing.md` and `docs/porting-playbook.md` limits.",
+                "proof": "`node test/run-tests.mjs` passes. New tests fail without the checks, reject traversal and symlinks, report missing `unzip`, and leave no temp directory after failure. Inspect a valid fixture jar to confirm no regression.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] path rules. The plan checks archive entries before accepting them instead of trusting `unzip` or the OS, and keeps synthetic fixtures only.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-1-1-2",
+                "title": "Task 1.1.2: Extend loader metadata coverage and fixtures",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Cover Quilt, Forge, NeoForge and Horizon manifest edge cases in `readModMetadata`, including dependencies, licence fallback and access wideners.",
+                "references": [
+                  "[QUILT-DOCS] `quilt.mod.json` loader fields.",
+                  "[FORGE-DOCS] `mods.toml` tables.",
+                  "[NEOFORGE-DOCS] `neoforge.mods.toml` tables.",
+                  "[HORIZON-MANIFEST] `horizon-mod.toml` fields.",
+                  "[HORIZON-CONTENT] side/capabilities manifest fields."
+                ],
+                "research": "`readModMetadata()` handles basic Fabric, Quilt, Forge/NeoForge and Horizon fields with a minimal TOML reader. Manifest fallbacks and edge cases (quoted values, arrays, duplicate keys, missing id) are not tested. Research notes flag the small TOML reader as heuristic.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add synthetic fixtures or temp-generated manifests for Quilt, Forge, NeoForge and Horizon packages under `test/fixtures/`.\n2. Extend `parseTomlLite` and `readModMetadata` in `src/core.mjs` for observed fields without adding dependencies.\n3. Add tests in `test/core.test.mjs` for id, name, version, licence, side, api, access widener and dependency extraction.\n4. Record any manifest field that remains unsupported as a roadmap note in `docs/horizon.md`.",
+                "proof": "`node test/run-tests.mjs` passes with new loader fixtures. Each manifest type produces the expected metadata and relative manifest path, and malformed input returns nulls instead of crashing.",
+                "sourceChecks": "Checked against [QUILT-DOCS], [FORGE-DOCS], [NEOFORGE-DOCS] and [HORIZON-MANIFEST]. The plan treats [HORIZON-CONTENT] side and capabilities as content manifest fields rather than assuming Forge conventions.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-1-2",
+            "title": "Subsector 1.2: Content extraction",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:core"
+            ],
+            "summary": "Make extraction safe and reproducible for directory sources and archives, and add clean-room planning inventories.",
+            "references": [
+              "[HORIZON-CONTENT] target content paths.",
+              "[HORIZON-MODPACKS] clean-room porting behavior."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-1-2-1",
+                "title": "Task 1.2.1: Harden extraction semantics and determinism tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Cover source-tree resource roots, binary assets, output containment, force conflicts and size limits in `extractMod` with reproducible digest tests.",
+                "references": [
+                  "[HORIZON-CONTENT] assets and data layout.",
+                  "[HORIZON-MANIFEST] package path rules."
+                ],
+                "research": "`extractMod()` copies assets, data, manifest, mixin configs, `pack.mcmeta` and access wideners, writes `extraction-report.txt` with SHA-256 digests, refuses a filesystem root and requires `--force` for existing output. Tests cover only the sample fixture and jar. Binary asset bytes, source-tree resource roots and nested output paths are not yet tested.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Review `extractMod`, `copyTree` and `resourceRoot` in `src/core.mjs`.\n2. Add containment checks and documented caps for entry count and file size.\n3. Add tests in `test/core.test.mjs` using temp binary files, a `src/main/resources` source tree, existing output without and with `--force`, and a path that contains the input.\n4. Confirm extraction reports are byte-identical across runs with different output directories.",
+                "proof": "`node test/run-tests.mjs` passes. Tests prove force refusal, input containment refusal, binary digest preservation and deterministic report output with no output path leaked.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-CONTENT]. The plan separates extraction from schema migration and keeps digests in text reports.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-1-2-2",
+                "title": "Task 1.2.2: Add optional source/class inventory extraction for clean-room planning",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:core"
+                ],
+                "summary": "Add an opt-in inventory mode that records relative source and class file lists, counts and digests without copying code into generated report paths.",
+                "references": [
+                  "[HORIZON-MODPACKS] clean-room behavior-only source handling.",
+                  "[REA-COVERAGE] authority and coverage records."
+                ],
+                "research": "Inspection already records Java/Kotlin counts, imports, annotations and class counts. Extraction currently copies resources and metadata only. There is no explicit source/class inventory artifact for planning feature claims for open-source or jar-only mods.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add an optional mode to `extractMod` or a new exported helper in `src/core.mjs` that lists source/class relative paths, sizes and digests without copying file bodies into the extraction output.\n2. Keep output deterministic and avoid absolute temp paths.\n3. Add CLI flag and MCP argument documentation only if exposed, with tests in `test/core.test.mjs` and `test/cli.test.mjs`.\n4. Document in `skills/triage/SKILL.md` and `docs/porting-playbook.md`.",
+                "proof": "`node test/run-tests.mjs` passes. The inventory lists expected fixture paths, contains no copied source body or absolute temp path, and refuses to run when not requested.",
+                "sourceChecks": "Checked against [HORIZON-MODPACKS] clean-room constraints and [REA-COVERAGE]. The plan records file identity and coverage without copying code bodies.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-2",
+        "title": "Sector 2: Classification and Java-to-Horizon API mapping",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:classify"
+        ],
+        "summary": "Make triage classification and Java-to-Horizon mapping accurate, explainable and grounded in Horizon and upstream sources.",
+        "references": [
+          "[HORIZON-HOOKS] [HORIZON-HOOKS-DIR] hooks and listeners.",
+          "[HORIZON-NEOFORGE] Java-to-Horizon counterparts.",
+          "[HORIZON-NATIVE-MIXINS] native mixin behavior.",
+          "[MIXIN-WIKI] Java Mixin behavior."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-2-1",
+            "title": "Subsector 2.1: Classification rules",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:classify"
+            ],
+            "summary": "Calibrate the Works / Partly / Doesn't-run labels and per-loader heuristics against fixtures.",
+            "references": [
+              "[HORIZON-MODPACKS] porting tiers and clean-room constraints.",
+              "[HORIZON-HOOKS] runtime capabilities."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-2-1-1",
+                "title": "Task 2.1.1: Calibrate classification rubric and scoring tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:classify"
+                ],
+                "summary": "Document and test the classification meanings, score calculation and reason ordering so triage results are reproducible across fixture variants.",
+                "references": [
+                  "[HORIZON-MODPACKS] content/logic/machine/deep/client tiers.",
+                  "[HORIZON-HOOKS] supported mod capabilities."
+                ],
+                "research": "`classifyInspection()` currently uses supported, partial and unsupported mapping weights, with blockers forcing `Doesn't-run`. The sample fixture result is `Partly`, content-only is `Works` and JNI or missing manifest is `Doesn't-run`. Tests cover one case of each. The score and label meanings are only documented briefly in `docs/porting-playbook.md`.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add fixture cases or temp-generated mods covering supported-only, partial-only, non-blocking unsupported, blocking and missing-manifest paths in `test/core.test.mjs`.\n2. Document the rubric, scoring formula and reason ordering in `docs/horizon.md` and `docs/porting-playbook.md`.\n3. Adjust `classifyInspection()` only if tests expose an unclear or unstable result.\n4. Add assertion that reason and blocker arrays are sorted deterministically.",
+                "proof": "`node test/run-tests.mjs` passes. Tests cover each classification path and deterministic reasons, and docs describe the exact formula and label limits.",
+                "sourceChecks": "Checked against [HORIZON-MODPACKS] and [HORIZON-HOOKS]. The plan keeps `Works` as a carry-over/scaffold label, not a claim that Java code runs on Horizon.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-2-1-2",
+                "title": "Task 2.1.2: Add per-loader heuristics for Quilt, Forge and NeoForge mods",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:classify"
+                ],
+                "summary": "Detect Quilt, Forge and NeoForge entrypoints, coremods, access transformers and binary-only patterns in mapping rules with fixture tests.",
+                "references": [
+                  "[QUILT-DOCS] Quilt entrypoints and metadata.",
+                  "[FORGE-DOCS] coremods and mods.toml.",
+                  "[NEOFORGE-DOCS] NeoForge mods and event annotations.",
+                  "[MIXIN-WIKI] mixin injectors."
+                ],
+                "research": "The API map has Fabric-style event, entrypoint and registry patterns plus a small NeoForge event pattern. Quilt manifests are parsed, but entrypoint mappings and Forge coremod/access transformer coverage are shallow. Tests only use the Fabric fixture.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add synthetic manifest/source fixtures or temp cases for Quilt, Forge and NeoForge in tests.\n2. Add mapping patterns and notes in `API_MAP` in `src/core.mjs` without assuming Java APIs exist on Horizon.\n3. Add blocker coverage for Forge coremods and ASM only when observed signatures are present.\n4. Add tests in `test/core.test.mjs` and update `docs/upstream.md` notes on recognized fields.",
+                "proof": "`node test/run-tests.mjs` passes. Each loader fixture yields expected mapping ids and statuses, and Forge/NeoForge-specific signals do not silently classify as `Works`.",
+                "sourceChecks": "Checked against [QUILT-DOCS], [FORGE-DOCS], [NEOFORGE-DOCS] and [MIXIN-WIKI]. The plan maps behavior to Horizon hooks by semantics rather than claiming a shared event bus.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-2-2",
+            "title": "Subsector 2.2: Java-to-Horizon API map",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:classify"
+            ],
+            "summary": "Expand the built-in mapping table from verified Horizon hooks and upstream behavior.",
+            "references": [
+              "[HORIZON-HOOKS] [HORIZON-HOOKS-DIR] hooks trait and listeners.",
+              "[HORIZON-NEOFORGE] Java-to-Horizon counterparts.",
+              "[HORIZON-NATIVE-MIXINS] native mixin constraints."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-2-2-1",
+                "title": "Task 2.2.1: Expand Hooks mapping from Horizon and NeoForge counterpart docs",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:classify"
+                ],
+                "summary": "Read the Hooks trait and NeoForge counterparts page, add verified Java-to-Horizon mapping entries with source keys and tests.",
+                "references": [
+                  "[HORIZON-HOOKS-DIR] Hooks trait method names and kinds.",
+                  "[HORIZON-NEOFORGE] NeoForge counterparts reference, currently unread.",
+                  "[HORIZON-HOOKS] listener priority and cancellation semantics.",
+                  "[NEOFORGE-DOCS] upstream event names."
+                ],
+                "research": "Research identified roughly 940 hook method names under `crates/horizon-mod-vocab/src/hooks`. The current `API_MAP` has coarse categories (entrypoint, fabric-events, neoforge-events, commands, networking, config, render, keybind) and has not yet fetched the NeoForge counterparts page. `docs/research-notes.md` lists this as an open question.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Fetch the Hooks trait listing and `docs/modding/src/neoforge-counterparts.md` at a pinned commit.\n2. Add a verified compact mapping table or generated data file used by `src/core.mjs`, with exact source URL keys in `docs/refs.md`.\n3. Add tests in `test/core.test.mjs` that every mapping has id, category, target, status and source key.\n4. Update `docs/horizon.md` and `docs/research-notes.md` with resolved gaps and any remaining unknowns.",
+                "proof": "`node test/run-tests.mjs` passes. Tests check mapping schema and key coverage, and docs list the pinned commit and source keys for every new category. No copied Horizon code is added.",
+                "sourceChecks": "Checked against [HORIZON-HOOKS-DIR], [HORIZON-HOOKS] and [HORIZON-NEOFORGE]. The plan records verified Hook names with source keys instead of guessing from Fabric or NeoForge names.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-2-2-2",
+                "title": "Task 2.2.2: Add mixin injector mapping and native-mixin guidance",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:classify"
+                ],
+                "summary": "Map Java Mixin annotations and configs to rewrite-via-Hooks guidance or pinned native mixin notes using behavior references, not copied code.",
+                "references": [
+                  "[MIXIN-WIKI] `@Inject`, `@Redirect`, `@Overwrite` and related annotations.",
+                  "[HORIZON-NATIVE-MIXINS] native mixin kinds and commit pinning.",
+                  "[HORIZON-NATIVE] native route behavior.",
+                  "[HORIZON-TRANSLATOR] observed injector table behavior only, no code copied."
+                ],
+                "research": "`scanSource()` records `@Mixin`, `@Inject` and related annotations, and `readMixinConfigs()` reads mixin JSON lists. Mapping currently collapses all mixins into one `mixin` entry noting rewrite or native mixin. Exact native-route mixin fields are unverified in research notes, and Horizon-Translator is all rights reserved.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Fetch [HORIZON-NATIVE] and [HORIZON-NATIVE-MIXINS] to verify field names and constraints.\n2. Extend mixin detection to summarize injector kinds and targets in `src/core.mjs` without copying third-party code.\n3. Add guidance in `docs/horizon.md`, `docs/porting-playbook.md` and `skills/convert/SKILL.md` for rewrite first, pinned native mixin second.\n4. Add tests in `test/core.test.mjs` for injector summary and deterministic evidence.",
+                "proof": "`node test/run-tests.mjs` passes. Mapping evidence names injector kinds and targets, native mixin guidance cites a pinned commit and sandbox warning, and no code from Horizon-Translator or Horizon is copied.",
+                "sourceChecks": "Checked against [MIXIN-WIKI], [HORIZON-NATIVE-MIXINS] and [HORIZON-NATIVE]. The plan prioritizes Hook listeners over native mixins because native mods run unsandboxed and pin an exact Horizon commit.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-3",
+        "title": "Sector 3: Registry search and environment probe",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:search"
+        ],
+        "summary": "Make offline registry search and local environment probing robust, explicit and privacy-safe.",
+        "references": [
+          "[HORIZON-REGISTRY-INDEX] registry index schema 1.",
+          "[HORIZON-MODS] registry repo.",
+          "[HORIZON-LAUNCHER] launcher commands.",
+          "[HORIZON-INSTALL] install directories."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-3-1",
+            "title": "Subsector 3.1: Registry search",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:search"
+            ],
+            "summary": "Validate registry index handling and improve local and optional launcher-backed search.",
+            "references": [
+              "[HORIZON-REGISTRY-INDEX] index schema.",
+              "[HORIZON-MODS] registry repo.",
+              "[HORIZON-LAUNCHER] mods search command."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-3-1-1",
+                "title": "Task 3.1.1: Validate Horizon registry index schema 1 and add search tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:search"
+                ],
+                "summary": "Add a schema 1 fixture, validate project fields, revoked entries and latest-version summary in `searchRegistry`, with tests.",
+                "references": [
+                  "[HORIZON-REGISTRY-INDEX] projects, versions, kinds and revoked fields.",
+                  "[HORIZON-MODS] registry repository layout and submission model."
+                ],
+                "research": "`searchRegistry()` accepts an optional index path or object and reads `projects[]` id, kind, license, source and version fields. It does not validate schema version 1, revoked entries or malformed fields. One small test uses a hand-written project object in a temp file.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a synthetic registry index fixture under `test/fixtures/` or temp data with schema 1 fields, multiple versions, a revoked entry and an invalid entry.\n2. Update `searchRegistry` in `src/core.mjs` to read schema, ignore or label revoked projects and handle malformed fields deterministically.\n3. Add tests in `test/core.test.mjs` for schema validation, field matching and summary counts.\n4. Document index input behavior in `docs/porting-playbook.md` and `skills/triage/SKILL.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Fixture search returns expected project fields, handles revoked or malformed entries without crashing, and output is sorted and deterministic.",
+                "sourceChecks": "Checked against [HORIZON-REGISTRY-INDEX] and [HORIZON-MODS]. The plan follows schema version 1 fields and does not assume a network fetch is required for search.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-3-1-2",
+                "title": "Task 3.1.2: Improve local discovery and optional launcher-backed search",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:search"
+                ],
+                "summary": "Support `.hmod` and jar roots cleanly, dedupe results, and add explicit opt-in launcher search with timeouts and no implicit network calls.",
+                "references": [
+                  "[HORIZON-LAUNCHER] `mods search` and `--json` notes.",
+                  "[HORIZON-REGISTRY-INDEX] index fields.",
+                  "[HORIZON-INSTALL] installed mod directories."
+                ],
+                "research": "`discoverLocalMods()` walks manifest filenames under directory roots and unpacks archive roots for metadata. It has no result limit, .hmod source label detail or launcher integration. The MCP server and CLI are offline by default, which must stay true.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Improve `discoverLocalMods()` in `src/core.mjs` for `.hmod` and jar roots, dedupe by manifest hash or path and add result limits.\n2. Add an opt-in search option or CLI flag that runs `horizon-launcher mods search` with a timeout and JSON parsing, returning raw source labels and never failing the offline search silently.\n3. Add mock-script tests for the launcher path and fixture tests for local discovery in `test/core.test.mjs` and `test/cli.test.mjs`.\n4. Update docs to state network behavior and privacy limits.",
+                "proof": "`node test/run-tests.mjs` passes. Offline search still makes no network or process call unless explicitly requested. Mock launcher timeout or failure is reported clearly, and duplicate local roots return one result.",
+                "sourceChecks": "Checked against [HORIZON-LAUNCHER] and [HORIZON-INSTALL]. The plan keeps online search opt-in and handles `--json` uncertainty through a mock-tested parser with explicit failure reporting.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-3-2",
+            "title": "Subsector 3.2: Environment probe",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:search"
+            ],
+            "summary": "Extend local Horizon probing with safe launcher JSON queries, cross-platform paths and a documented probe schema.",
+            "references": [
+              "[HORIZON-LAUNCHER] launcher commands.",
+              "[HORIZON-INSTALL] install directories and home.",
+              "[HORIZON-COMMANDS] cargo horizon-mod and SDK mirror."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-3-2-1",
+                "title": "Task 3.2.1: Probe launcher instances and mod lists safely",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:search"
+                ],
+                "summary": "Add opt-in `horizon-launcher versions --installed` and `mods list --json` probes with timeouts, JSON parsing and redaction of machine paths.",
+                "references": [
+                  "[HORIZON-LAUNCHER] `versions`, `instance`, `mods list` commands and `--json` note.",
+                  "[HORIZON-INSTALL] mod folder layout."
+                ],
+                "research": "`probeHorizonEnv()` checks binary presence, runs version probes, runs `cargo horizon-mod --help`, inspects game directories and reports readiness without timestamps. It does not query launcher instance or mod lists. Research notes mark exact `--json` flag placement as unverified.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Confirm launcher output shapes using [HORIZON-LAUNCHER] and, when available, manual `--help` observations recorded in the issue.\n2. Add opt-in probe options in `src/core.mjs` with short timeouts, JSON parsing and structured error reporting.\n3. Keep outputs deterministic, sorted and free of secrets. Provide raw counts or redacted labels without leaking home paths.\n4. Add mock-script tests in `test/core.test.mjs` for valid JSON, malformed output, timeout and absent launcher.",
+                "proof": "`node test/run-tests.mjs` passes. Mock tests prove parsing and failure reporting, and default probe behavior remains unchanged and fast.",
+                "sourceChecks": "Checked against [HORIZON-LAUNCHER] and [HORIZON-INSTALL]. The plan makes launcher queries opt-in because output can be slow and machine-specific.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-3-2-2",
+                "title": "Task 3.2.2: Cross-platform paths and probe schema documentation",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:search"
+                ],
+                "summary": "Document verified and unverified platform home paths and add a probe schema/version contract with tests.",
+                "references": [
+                  "[HORIZON-INSTALL] game folder and home defaults.",
+                  "[HORIZON-LAUNCHER] launcher storage commands.",
+                  "[HORIZON-COMMANDS] SDK mirror environment variable."
+                ],
+                "research": "The default Horizon home `$HOME/.local/share/horizon`, `HORIZON_HOME`, `HORIZON_GAME_DIR` option and mod subdirectories are implemented. Linux default is the only tested layout. Windows and macOS defaults are unverified in `docs/research-notes.md`. Probe output is JSON but has no written schema contract.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Document the kernel `schemaVersion` and field meanings in `docs/research-notes.md` or a new `docs/env-probe.md`.\n2. Add tests for `--game`, `HORIZON_HOME`, `HORIZON_SDK_BASE` and missing directories in `test/core.test.mjs` using fake PATH and home fixtures.\n3. Research Windows and macOS layouts from [HORIZON-INSTALL] and [HORIZON-LAUNCHER], label unverified details and update `docs/refs.md`.\n4. Keep platform paths derived from environment variables and options, never hardcoded.",
+                "proof": "`node test/run-tests.mjs` passes. Tests show all path options are honored, missing paths report false readiness, and docs separate verified Linux behavior from unverified platform details.",
+                "sourceChecks": "Checked against [HORIZON-INSTALL], [HORIZON-LAUNCHER] and [HORIZON-COMMANDS]. The plan keeps unverified platform layouts labelled rather than guessing them in code.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-4",
+        "title": "Sector 4: Parity planning, evidence and comparison",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:parity"
+        ],
+        "summary": "Strengthen parity plans and evidence comparison with deterministic schema, coverage and fail-closed proof rules.",
+        "references": [
+          "[REA-LEDGERS] obligation ledgers and closure rules.",
+          "[REA-READINESS] fail-closed readiness and CLI/MCP parity.",
+          "[CRAFT-SELFTEST] claim-based self-test contract.",
+          "[CRAFT-MECHANICS] mechanics sheet provenance."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-4-1",
+            "title": "Subsector 4.1: Plan generation",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:parity"
+            ],
+            "summary": "Make parity plans complete, schema-versioned and bound to artifact identity.",
+            "references": [
+              "[HORIZON-CONTENT] data schema migration.",
+              "[HORIZON-HOOKS] hook semantics.",
+              "[CRAFT-MECHANICS] value provenance."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-4-1-1",
+                "title": "Task 4.1.1: Expand parity rows for data migration, hook semantics and mechanics values",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:parity"
+                ],
+                "summary": "Add richer plan rows for data schema migration, hook kind/cancellation semantics and recorded mechanics values with deterministic tests.",
+                "references": [
+                  "[HORIZON-CONTENT] Horizon data paths and schemas.",
+                  "[HORIZON-HOOKS] listener, cancellable, replacement and collection hook kinds.",
+                  "[CRAFT-MECHANICS] mechanics values with source and unit."
+                ],
+                "research": "`createParityPlan()` emits metadata, per-category asset/data rows and one row per mapping. Rows include requirement, target, original evidence and verification. They do not yet distinguish hook priority/cancellation semantics or record mechanics values separately. Plan order and ids are deterministic.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Extend `createParityPlan()` and API map metadata in `src/core.mjs` for data schema migration and hook semantics.\n2. Add optional mechanics value fields or rows with name, group, value, unit and source without changing deterministic ordering for existing rows.\n3. Add tests in `test/core.test.mjs` for new rows and repeated-plan equality.\n4. Document plan fields in `docs/porting-playbook.md` and `skills/parity/SKILL.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Repeated plans for the fixture are byte-identical, new rows carry source evidence and verification text, and no existing row loses coverage.",
+                "sourceChecks": "Checked against [HORIZON-CONTENT], [HORIZON-HOOKS] and [CRAFT-MECHANICS]. The plan records mechanics values as sourced claims instead of embedding guessed constants in Rust code.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-4-1-2",
+                "title": "Task 4.1.2: Add parity plan schema and deterministic plan digest",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:parity"
+                ],
+                "summary": "Add a JSON schema or schema description, compute a deterministic plan digest and prepare stale-plan detection tests.",
+                "references": [
+                  "[REA-LEDGERS] obligation revisions and stale-digest rejection.",
+                  "[REA-COVERAGE] proof binding and dependency scope."
+                ],
+                "research": "Plans carry `schemaVersion: 1`, `kind: horizon-port-parity-plan`, mod metadata, rows and a summary. There is no JSON schema file, plan fingerprint or stale-plan check in `compareParity()`. Evidence comparison currently accepts any object with a rows array.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a schema document or JSON schema for plan and comparison objects under `docs/` and validate with a dependency-free checker helper.\n2. Add a deterministic digest helper over canonical plan content in `src/core.mjs` and include it in plan output.\n3. Add tests for digest stability, changed-plan detection and malformed plan rejection in `test/core.test.mjs`.\n4. Update CLI/MCP docs and tests for any new field.",
+                "proof": "`node test/run-tests.mjs` passes. Equivalent plans produce the same digest, a changed row changes it, and malformed plan objects fail clearly without claiming parity.",
+                "sourceChecks": "Checked against [REA-LEDGERS] and [REA-COVERAGE]. The plan binds proofs to exact plan revisions, matching the evidence-identity principle without introducing a dependency.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-4-2",
+            "title": "Subsector 4.2: Evidence and comparator",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:parity"
+            ],
+            "summary": "Harden evidence formats and comparison so weak or mismatched evidence can never produce a parity pass.",
+            "references": [
+              "[REA-READINESS] fail-closed readiness.",
+              "[CRAFT-SELFTEST] untested steps fail.",
+              "[REA-SKILL] target content as data."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-4-2-1",
+                "title": "Task 4.2.1: Implement evidence format v2 with authority tiers and artifact digests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:parity"
+                ],
+                "summary": "Extend evidence text to carry authority tier, artifact digests and plan revision while keeping v1 lines compatible.",
+                "references": [
+                  "[REA-COVERAGE] shipped-artifact, controlled-replay, live-observation and external authority tiers.",
+                  "[REA-LEDGERS] evidence identity and stale-digest rejection.",
+                  "[REA-READINESS] fail-closed stages."
+                ],
+                "research": "`parseEvidenceText()` accepts `PASS|FAIL|BLOCKED|PENDING <id> | <note>` lines and objects with status/evidence. `compareParity()` rejects malformed lines, duplicate ids, empty PASS notes, missing, failed, blocked and pending rows and unplanned ids. Authority tiers and artifact digests are roadmap ideas only.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Design a backward-compatible line syntax and JSON fields for authority tier, artifact path or digest and optional plan digest.\n2. Update parsing and comparison in `src/core.mjs` to validate known tiers and optionally reject mismatched plan digests.\n3. Add tests in `test/core.test.mjs` for valid v2 evidence, missing authority where required, stale plan digest and v1 compatibility.\n4. Document format in `docs/porting-playbook.md` and `skills/parity/SKILL.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Existing v1 evidence still behaves identically, v2 fails closed on stale digests or unknown tiers, and tested outputs remain deterministic text.",
+                "sourceChecks": "Checked against [REA-COVERAGE], [REA-LEDGERS] and [REA-READINESS]. The plan adds authority and digest checks without making weak evidence aggregate to pass.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-4-2-2",
+                "title": "Task 4.2.2: Harden comparator edge cases and CLI/MCP parity tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:parity"
+                ],
+                "summary": "Cover malformed, duplicate, unplanned, empty-note and object evidence cases through both CLI and MCP, and preserve fail-closed output.",
+                "references": [
+                  "[CRAFT-SELFTEST] untested steps fail as not tested.",
+                  "[REA-READINESS] CLI and MCP parity."
+                ],
+                "research": "Core tests cover missing, fail, blocked, empty note, malformed line, duplicate id, extra id, object evidence and empty plan. CLI tests cover only an all-pass compare. The MCP test covers a plan and an all-pass compare. Error text and exit behavior for a not-achieved compare are not documented.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add CLI compare tests for not-achieved, malformed evidence and missing files in `test/cli.test.mjs`.\n2. Add MCP compare tests for blocked, empty-note and planPath/evidencePath arguments in `test/mcp.test.mjs`.\n3. Align JSON output shape assertions between CLI and MCP in a shared parity test.\n4. Document compare exit codes and output fields in `docs/porting-playbook.md` and `docs/testing.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Every weak evidence case produces `NOT ACHIEVED` through both interfaces, and CLI and MCP results parse to the same object for equivalent inputs.",
+                "sourceChecks": "Checked against [CRAFT-SELFTEST] and [REA-READINESS]. The plan treats missing or weak evidence as a failing result and enforces identical behavior across CLI and MCP.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-5",
+        "title": "Sector 5: CLI and MCP interfaces",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:cli"
+        ],
+        "summary": "Keep the CLI and zero-dependency MCP server thin, conformant, test-covered and identical in behavior.",
+        "references": [
+          "[REA-READINESS] CLI and MCP parity.",
+          "[MC-MODDING-MCP] reference stdio newline and Content-Length framing note."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-5-1",
+            "title": "Subsector 5.1: CLI",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:cli"
+            ],
+            "summary": "Document and test CLI contracts, output shapes and failure modes.",
+            "references": [
+              "[REA-READINESS] deterministic CLI parity.",
+              "[MAKE-A-MOD] common user workflow commands."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-5-1-1",
+                "title": "Task 5.1.1: Document CLI output contracts and exit codes with tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:cli"
+                ],
+                "summary": "Add schemaVersion/kind or documented contracts and stable exit-code tests for every command, including JSON output and error paths.",
+                "references": [
+                  "[REA-READINESS] fail-closed stage behavior.",
+                  "[MAKE-A-MOD] mod workflow context."
+                ],
+                "research": "`src/cli.mjs` implements inspect, classify, report, extract, parity plan, parity compare, search, env and help. Usage errors exit 2, runtime errors exit 1, and successful commands exit 0. Some JSON outputs have kind fields and others do not. Only a subset of exit codes is tested.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. List every command, default text output, `--json` output and exit code in `README.md` or `docs/cli.md`.\n2. Add stable `kind` or `schemaVersion` fields where missing using core data without breaking existing tests.\n3. Add tests for help, missing input, missing files, usage errors and JSON parsing in `test/cli.test.mjs`.\n4. Keep reports text based and deterministic.",
+                "proof": "`node test/run-tests.mjs` passes. Each documented command has a success and failure test, and JSON outputs parse with the documented fields.",
+                "sourceChecks": "Checked against [REA-READINESS] and [MAKE-A-MOD]. The plan gives explicit exit semantics for blocked or missing input rather than exiting 0 with a misleading result.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-5-1-2",
+                "title": "Task 5.1.2: Add CLI edge-case tests for paths, quoting and temp cleanup",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:cli"
+                ],
+                "summary": "Test paths with spaces, relative and absolute paths, overwrite guards, missing archives and cleanup across extract, parity, search and env.",
+                "references": [
+                  "[HORIZON-MANIFEST] path rules.",
+                  "[HORIZON-INSTALL] paths supplied through options and environment."
+                ],
+                "research": "CLI tests run the sample fixture from the repository root and use normal temporary paths. They do not cover paths with spaces, relative output paths, overwrite rejection or extraction cleanup after failure.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add temp directories and fixtures with spaces in paths in `test/cli.test.mjs`.\n2. Test relative and absolute input paths, extract overwrite refusal and `--force`, missing jar errors and parity compare missing file errors.\n3. Ensure stderr messages contain actionable paths or labels without leaking temp internals in generated reports.\n4. Update `docs/testing.md` manual checks if new commands are added.",
+                "proof": "`node test/run-tests.mjs` passes. Tests prove spaces work without shell quoting, overwrite refusal is clear, and failures do not leave generated partial reports inside the fixture tree.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and CLI path behavior. The plan uses direct `spawnSync` argument arrays rather than shell interpolation.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-5-2",
+            "title": "Subsector 5.2: MCP server",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:mcp"
+            ],
+            "summary": "Harden MCP framing, conformance and parity with CLI results without adding dependencies.",
+            "references": [
+              "[MC-MODDING-MCP] reference stdio newline and Content-Length framing behavior.",
+              "[REA-READINESS] CLI and MCP parity."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-5-2-1",
+                "title": "Task 5.2.1: Add Content-Length framing compatibility and tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:mcp"
+                ],
+                "summary": "Accept newline-delimited and Content-Length framed JSON-RPC messages on stdio with scripted tests for both.",
+                "references": [
+                  "[MC-MODDING-MCP] reference implementation supports newline and Content-Length stdio framing."
+                ],
+                "research": "`src/mcp.mjs` currently splits stdin on newline and writes newline-delimited JSON responses. The MCP handshake test uses newline framing only. Some MCP clients and reference servers support Content-Length framing as an alternative.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Update the stdin parser in `src/mcp.mjs` to detect Content-Length headers and fall back to newline-delimited JSON without external libraries.\n2. Keep stdout responses in a consistent framing matching the incoming mode, defaulting to newline for line messages and verify no mixed framing.\n3. Add scripted tests in `test/mcp.test.mjs` for Content-Length initialize, tools/list and tool call.\n4. Document both modes in `README.md` and `docs/testing.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Both framing modes complete initialize, tools/list and an inspect call, stdout remains JSON-RPC only and malformed framing returns a protocol error.",
+                "sourceChecks": "Checked against [MC-MODDING-MCP] notes. The plan implements framing parser code independently using Node buffers and copies no third-party code.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-5-2-2",
+                "title": "Task 5.2.2: MCP conformance tests and CLI/MCP result parity",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:mcp"
+                ],
+                "summary": "Cover protocol versions, notifications, unknown methods/tools, invalid params and equal results with CLI across all seven tools.",
+                "references": [
+                  "[REA-READINESS] CLI and MCP parity checks.",
+                  "[CRAFT-SELFTEST] machine-readable pass and fail claims."
+                ],
+                "research": "The MCP test covers initialize, notification, ping, tools/list, inspect, classify, report, parity plan and compare, search, env, unknown tool and missing argument. It does not test protocol version fallback, unknown methods, parity compare via file paths in MCP or direct equality against CLI outputs.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Extend `test/mcp.test.mjs` for unknown protocol version fallback, unknown method error code, notification without response and all tool argument validation paths.\n2. Add shared output parity comparisons between CLI `--json` and MCP parsed result text for inspect, classify, parity plan, search and env with deterministic arguments.\n3. Ensure diagnostics go only to stderr and child process exit code is 0 after stdin end.\n4. Update `docs/testing.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Unknown methods return -32601, invalid tools or arguments fail cleanly, CLI and MCP objects deep-equal for equivalent inputs, and stdout contains only JSON-RPC lines.",
+                "sourceChecks": "Checked against [REA-READINESS] and [CRAFT-SELFTEST]. The plan checks parity between interfaces as a tested claim rather than assuming shared imports are enough.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-6",
+        "title": "Sector 6: Agent setup, skills and issue operations",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:agents"
+        ],
+        "summary": "Keep agent rules, skills, templates and issue operations enforced and easy to follow.",
+        "references": [
+          "[ULTRAKILL-AGENTS] [ULTRAKILL-TODO] [ULTRAKILL-SKILLS] agent rules, issue briefs and skills.",
+          "[XSPE-AGENTS] [XSPE-CLAUDE] [XSPE-PR] rules and PR contract."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-6-1",
+            "title": "Subsector 6.1: Rules, skills and templates",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:agents"
+            ],
+            "summary": "Add automated checks for agent rules, skills, references and issue templates.",
+            "references": [
+              "[ULTRAKILL-AGENTS] [ULTRAKILL-TODO] rules and issue contract.",
+              "[XSPE-PR] PR sign-off workflow."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-6-1-1",
+                "title": "Task 6.1.1: Add docs, agent-rule and roadmap validation tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:agents"
+                ],
+                "summary": "Test AGENTS.md and CLAUDE.md symlink, skill frontmatter, refs keys, issue template sections and roadmap.json tree invariants.",
+                "references": [
+                  "[ULTRAKILL-TODO] issue sections contract.",
+                  "[ULTRAKILL-SKILLS] skill frontmatter structure.",
+                  "[XSPE-AGENTS] rules file structure."
+                ],
+                "research": "`AGENTS.md` exists. `CLAUDE.md` is meant to be a symlink to it, not a separate copy. `skills/` has four SKILL.md files with frontmatter, `docs/refs.md` has stable keys, and `.github/ISSUE_TEMPLATE/` has leaf and tracker forms. No automated checker exists yet beyond the planned `test/docs.test.mjs`.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Create or extend `test/docs.test.mjs` to assert `CLAUDE.md` is a symlink to `AGENTS.md`.\n2. Validate skill directory name equals frontmatter `name`, description is present and required command names appear.\n3. Validate refs keys are unique and cited keys in roadmap.json exist in `docs/refs.md`.\n4. Validate roadmap tree invariants: every non-leaf has children, leaf nodes have required brief fields and all titles are unique.\n5. Validate issue templates contain References, Research, On-device data, Plan, How to prove it and Source checks sections.",
+                "proof": "`node test/run-tests.mjs` passes. Breaking the symlink, removing a ref key, emptying a leaf field or giving a parent no children causes a test failure.",
+                "sourceChecks": "Checked against [ULTRAKILL-TODO], [ULTRAKILL-SKILLS] and [XSPE-AGENTS]. The plan uses a symlink for CLAUDE.md per maintainer instruction and validates roadmap leaf invariants directly.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-6-1-2",
+                "title": "Task 6.1.2: Enforce PR sign-off contract in CI",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:agents"
+                ],
+                "summary": "Add a workflow or dependency-free checker that enforces PR template sign-off items and concrete N/A reasons using the base commit.",
+                "references": [
+                  "[XSPE-PR] base-commit checkout and sign-off enforcement pattern.",
+                  "[ULTRAKILL-AGENTS] honest checks and no weakening tests."
+                ],
+                "research": "`.github/PULL_REQUEST_TEMPLATE.md` exists with a sign-off checklist and asks for concrete `N/A: reason` entries. There is no workflow enforcing it. XSPE uses a workflow that checks out the base commit so a PR cannot alter its own validator.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a workflow under `.github/workflows/` that reads the PR body and validates every checklist item is checked or has `N/A: <reason>`.\n2. Check out validator logic from the base commit or keep the check in a workflow file that only runs on pull_request_target with safe permissions.\n3. Add a test or fixture for valid and invalid PR bodies in `test/docs.test.mjs` or `test/workflows.test.mjs`.\n4. Document the contract in `README.md` or `docs/todo.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Workflow YAML parses as text checks expected, valid bodies pass, bare N/A fails and branch protection instructions are documented.",
+                "sourceChecks": "Checked against [XSPE-PR] and [ULTRAKILL-AGENTS]. The plan checks out the base validator and requires concrete N/A reasons instead of trusting PR-edited checks.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-6-2",
+            "title": "Subsector 6.2: Issue operations and skill examples",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:agents"
+            ],
+            "summary": "Keep the roadmap issue tree reproducible and skills easy to verify with concrete transcripts.",
+            "references": [
+              "[ULTRAKILL-TODO] live roadmap updates on issue closure.",
+              "[ULTRAKILL-SKILLS] skill structure."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-6-2-1",
+                "title": "Task 6.2.1: Test and document roadmap issue sync operations",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:agents"
+                ],
+                "summary": "Add dry-run tests for `scripts/sync-issues.mjs`, idempotent title matching, label creation and sub-issue linking fallbacks with clear docs.",
+                "references": [
+                  "[ULTRAKILL-TODO] issue brief contract and index updates.",
+                  "[XSPE-AGENTS] no force-push and careful git behavior."
+                ],
+                "research": "The initial setup created `docs/roadmap.json` and `scripts/sync-issues.mjs` to create issues, update bodies with parent/child links and write `docs/roadmap-links.json`. The script invokes `gh api` and has not been tested against mocked command failures or duplicate runs.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Refactor `scripts/sync-issues.mjs` so pure body rendering and tree validation functions can be imported by tests without network calls.\n2. Add tests in `test/roadmap.test.mjs` for idempotent title lookup, missing parent, failed label creation and sub-issue link error fallback.\n3. Document `--dry-run` usage and rate-limit precautions in `docs/todo.md`.\n4. Record what to update when a leaf closes or splits.",
+                "proof": "`node test/run-tests.mjs` passes. Dry-run renders all issue bodies deterministically, duplicate runs produce no duplicate creations in mocked state and docs explain closure and split steps.",
+                "sourceChecks": "Checked against [ULTRAKILL-TODO] and [XSPE-AGENTS]. The plan keeps the issue tree data in git and requires fallback parent links when native sub-issues fail.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-6-2-2",
+                "title": "Task 6.2.2: Add golden skill transcripts and licence-gate references",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:agents"
+                ],
+                "summary": "Add checked example command transcripts for each skill phase and strengthen clean-room and licence gate guidance in skills.",
+                "references": [
+                  "[ULTRAKILL-SKILLS] skill structure.",
+                  "[REA-SKILL] target content as data.",
+                  "[CRAFT-CLEANROOM] clean-room mode as enforced allowlist."
+                ],
+                "research": "Four skills exist for triage, convert, build-verify and parity. They describe commands and evidence rules in prose but have no concrete fixture transcripts. Licence tier details live in `docs/policy.md`; skills link it but do not repeat the decision table.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add short fixture-driven transcripts or examples under each skill or `docs/` with real commands and captured output from the current tools.\n2. Add a clean-room and licence gate reference section in `skills/triage/SKILL.md` and `skills/convert/SKILL.md` that matches `docs/policy.md`.\n3. Validate relative links and required keywords in `test/docs.test.mjs`.\n4. Keep transcripts deterministic and free of machine paths.",
+                "proof": "`node test/run-tests.mjs` passes. Each skill names its phase commands and evidence handoff, links to the licence tiers and includes an example that matches actual CLI output.",
+                "sourceChecks": "Checked against [ULTRAKILL-SKILLS], [REA-SKILL] and [CRAFT-CLEANROOM]. The plan adds clean-room gates to the triage and convert phases instead of treating them as optional advice.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-7",
+        "title": "Sector 7: Documentation, research and licensing",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:docs"
+        ],
+        "summary": "Close research gaps, improve the playbook and make licence and clean-room policy actionable in tooling.",
+        "references": [
+          "[HORIZON-MANIFEST] [HORIZON-CONTENT] [HORIZON-HOOKS] Horizon references.",
+          "[HORIZON-MODPACKS] licence and clean-room guidance.",
+          "[HORIZON-TRANSLATOR] unlicensed reference warning."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-7-1",
+            "title": "Subsector 7.1: Playbook and research",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:docs"
+            ],
+            "summary": "Improve the end-to-end playbook and close open source gaps.",
+            "references": [
+              "[MAKE-A-MOD] quick pathway.",
+              "[HORIZON-INSTALL] install layout.",
+              "[HORIZON-LAUNCHER] launcher commands."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-7-1-1",
+                "title": "Task 7.1.1: Add fixture-driven porting walkthrough to playbook",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:docs"
+                ],
+                "summary": "Add a complete example port walkthrough using the fixture mod with commands and expected deterministic output excerpts.",
+                "references": [
+                  "[MAKE-A-MOD] workflow overview.",
+                  "[HORIZON-MANIFEST] manifest fields.",
+                  "[HORIZON-HOOKS] entrypoint and hooks.",
+                  "[HORIZON-COMMANDS] build and check commands."
+                ],
+                "research": "`docs/porting-playbook.md` describes the phases in order but uses schematic commands only. Fixtures exist for a Fabric sample mod and jar. The playbook does not yet show a full triage, extract, plan, compare example with real deterministic excerpts.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Run the current CLI commands on `test/fixtures/sample-mod` and capture deterministic excerpts.\n2. Add a walkthrough section to `docs/porting-playbook.md` showing triage, extraction report excerpt, parity plan row, evidence example and compare result.\n3. Note where build commands cannot run on a host without `cargo horizon-mod`.\n4. Add a docs check that the walkthrough commands referenced exist in CLI usage or README.",
+                "proof": "`node test/run-tests.mjs` passes. Following the walkthrough commands on the fixture reproduces the documented excerpts without timestamps or absolute paths.",
+                "sourceChecks": "Checked against [MAKE-A-MOD], [HORIZON-MANIFEST], [HORIZON-HOOKS] and [HORIZON-COMMANDS]. The plan labels build steps as blocked when the subcommand is absent.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-7-1-2",
+                "title": "Task 7.1.2: Resolve open research gaps and add reference link checks",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:docs"
+                ],
+                "summary": "Read unresolved sources (NeoForge counterparts, native mixin fields, Parts, platform paths, launcher JSON, Horizon licence files), update research notes and refs, and add a docs link/key check.",
+                "references": [
+                  "[HORIZON-NEOFORGE] counterpart docs, not yet read.",
+                  "[HORIZON-NATIVE-MIXINS] native mixin fields.",
+                  "[HORIZON-PARTS] Part trait methods.",
+                  "[HORIZON-LAUNCHER] launcher JSON notes.",
+                  "[HORIZON-LICENSE] licence file discrepancy.",
+                  "[HORIZON-TRANSLATOR] unlicensed status."
+                ],
+                "research": "`docs/research-notes.md` lists open gaps: NeoForge counterparts not read, native-route mixin fields and Part methods unverified, Windows and macOS paths unverified, launcher `--json` placement unverified, Horizon licence files need checking and registry index lacks a real fixture. `docs/refs.md` keys are referenced across docs and roadmap data but not automatically checked for existence.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Read each open source at a pinned commit and record the exact path, commit, licence and finding in `docs/refs.md` and `docs/research-notes.md`.\n2. Update `docs/horizon.md` and `docs/upstream.md` where facts become verified. Keep uncertain facts marked.\n3. Add a dependency-free checker in `test/docs.test.mjs` that every `[KEY]` cited in docs and roadmap data exists in `docs/refs.md` and ref keys are unique.\n4. Update `THIRD_PARTY_NOTICES.md` if licence findings require it.",
+                "proof": "`node test/run-tests.mjs` passes. Every cited key resolves, open questions are either resolved with source evidence or remain labelled with the next source to read, and notices match verified licences.",
+                "sourceChecks": "Checked against all listed Horizon sources and [HORIZON-LICENSE]. The plan marks facts observed from real files as verified and removes unverified labels only when a source was read.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-7-2",
+            "title": "Subsector 7.2: Licensing and clean-room tooling",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:policy"
+            ],
+            "summary": "Make licence classification and clean-room gates visible in reports and plans for every mod.",
+            "references": [
+              "[HORIZON-MODPACKS] licence tiers and provenance.",
+              "[HORIZON-TRANSLATOR] no-licence caution.",
+              "[CRAFT-CLEANROOM] clean-room enforcement concept."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-7-2-1",
+                "title": "Task 7.2.1: Add license metadata classifier and policy mapping",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:policy"
+                ],
+                "summary": "Classify common manifest licence values (permissive, copyleft, ARR, ND, NC, unknown) with tests and map to policy tiers in reports.",
+                "references": [
+                  "[HORIZON-MODPACKS] publishable licence types.",
+                  "[HORIZON-TRANSLATOR] unlicensed source handling."
+                ],
+                "research": "`readModMetadata()` extracts raw licence strings from manifests. `docs/policy.md` describes licence tiers in prose. No code maps licence strings to a tier or flags unknown/ND/NC/ARR cases.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a small SPDX/heuristic classifier function in `src/core.mjs` that maps strings like MIT, Apache-2.0, GPL-3.0, LGPL, ARR, CC-BY-NC, unknown to policy tiers without pretending legal advice.\n2. Add tests in `test/core.test.mjs` for common strings, missing licence and ambiguous text.\n3. Include classification and allowed evidence source hints in report output while keeping deterministic text.\n4. Document limits in `docs/policy.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Tests cover each tier, unknown defaults to most restrictive handling and report output stays deterministic.",
+                "sourceChecks": "Checked against [HORIZON-MODPACKS] and [HORIZON-TRANSLATOR]. The plan treats the classifier as a workflow hint, not legal advice, and defaults unknown to restrictive handling.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-7-2-2",
+                "title": "Task 7.2.2: Add ported_from and licence gate hints to report and plan",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:policy"
+                ],
+                "summary": "Add ported_from field reminders and licence gate status rows to reports/plans, including universal porting tier guidance and tests.",
+                "references": [
+                  "[HORIZON-MANIFEST] required `ported_from` fields.",
+                  "[HORIZON-CONTENT] `license` manifest field.",
+                  "[HORIZON-MODPACKS] publishability.",
+                  "[CRAFT-CLEANROOM] clean-room enforcement."
+                ],
+                "research": "The metadata parity row currently asks for id, name, version, license, side and ported_from. Reports show raw licence but no gate decision or evidence-source hint. `docs/policy.md` states closed-source and unlicensed mods remain in scope in theory.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Extend report and parity plan metadata rows to show licence tier, allowed evidence sources and ported_from reminder without blocking inspection for any licence.\n2. Ensure plans for unlicensed/ARR mods still produce all feature rows and mark a publication checkpoint rather than refusing triage.\n3. Add tests in `test/core.test.mjs` for open, ARR, ND/NC and unknown licence cases.\n4. Update `docs/porting-playbook.md` and `skills/triage/SKILL.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Reports for every licence tier produce a plan; publication reminders appear for restrictive tiers; no inspection path requires source code.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST], [HORIZON-MODPACKS] and [CRAFT-CLEANROOM]. The plan keeps universal triage while making publication and clean-room gates explicit.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-8",
+        "title": "Sector 8: Fixtures, CI and release quality",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:tests"
+        ],
+        "summary": "Expand synthetic fixtures, test coverage, CI and release checks so changes stay safe and dependency-free.",
+        "references": [
+          "[ULTRAKILL-AGENTS] rule fixes need tests and honest checks.",
+          "[XSPE-AGENTS] no package installs and careful CI contracts."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-8-1",
+            "title": "Subsector 8.1: Fixtures and tests",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:tests"
+            ],
+            "summary": "Cover every loader, archive form and exported function with synthetic tests.",
+            "references": [
+              "[FABRIC-DOCS] [QUILT-DOCS] [FORGE-DOCS] [NEOFORGE-DOCS] loader manifest shapes.",
+              "[HORIZON-MANIFEST] .hmod layout."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-8-1-1",
+                "title": "Task 8.1.1: Add Quilt, Forge, NeoForge, Horizon .hmod and malformed fixtures",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:tests"
+                ],
+                "summary": "Create small synthetic fixtures for each loader and target package plus malformed archive cases, with inspection tests.",
+                "references": [
+                  "[QUILT-DOCS] quilt.mod.json.",
+                  "[FORGE-DOCS] mods.toml.",
+                  "[NEOFORGE-DOCS] neoforge.mods.toml.",
+                  "[HORIZON-MANIFEST] horizon-mod.toml and .hmod layout."
+                ],
+                "research": "Existing fixtures are a Fabric sample directory and a synthetic Fabric jar. Tests exercise Fabric inspection, extraction and classification only. Other loaders and Horizon packages are untested except through temp snippets in classification.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add small synthetic fixtures under `test/fixtures/` for Quilt, Forge, NeoForge, a Horizon .hmod or directory, and a malformed archive generated in tests.\n2. Add inspection/classification/mapping tests in `test/core.test.mjs` for each.\n3. Keep fixture files obviously synthetic and small, with no real game content or mod code.\n4. Document fixture purposes in `docs/testing.md`.",
+                "proof": "`node test/run-tests.mjs` passes. Each loader fixture reports expected manifest fields and mapping categories, and the malformed archive returns a clear error without temp leftovers.",
+                "sourceChecks": "Checked against loader docs and [HORIZON-MANIFEST]. The plan creates minimal synthetic manifests instead of copying real mod data.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-8-1-2",
+                "title": "Task 8.1.2: Add reproducible jar build script and exported-function coverage tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:tests"
+                ],
+                "summary": "Add a deterministic fixture jar builder and tests covering every exported core function and major error path.",
+                "references": [
+                  "[HORIZON-MANIFEST] archive path rules.",
+                  "[ULTRAKILL-AGENTS] fixes need tests and checks must be honest."
+                ],
+                "research": "`test/fixtures/samplecraft-1.2.3.jar` was created once with Python zipfile and fixed timestamps. The build step is not recorded in the repository. Not every exported core function has direct unit coverage for error paths.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a Node script or test helper that builds the synthetic fixture jar with fixed entry ordering and timestamps using built-in modules or documented tooling.\n2. Verify the generated jar matches the committed fixture digest or build it into temp for tests.\n3. Enumerate exports of `src/core.mjs` and add tests for direct calls and error paths such as invalid plans, missing inputs and read failures.\n4. Update `docs/testing.md` with the fixture build command.",
+                "proof": "`node test/run-tests.mjs` passes. Building the fixture jar twice yields identical bytes, coverage tests call each exported function and failure cases throw or return documented errors.",
+                "sourceChecks": "Checked against [ULTRAKILL-AGENTS] and [HORIZON-MANIFEST]. The plan makes fixture generation reproducible and keeps tests synthetic.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-8-2",
+            "title": "Subsector 8.2: CI and release quality",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:ci"
+            ],
+            "summary": "Verify CI, dependency boundaries and release metadata.",
+            "references": [
+              "[XSPE-AGENTS] no package installs and CI contract discipline.",
+              "[ULTRAKILL-AGENTS] workflow tests."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-8-2-1",
+                "title": "Task 8.2.1: Test CI workflow configuration and Node matrix",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:ci"
+                ],
+                "summary": "Add a test that checks the GitHub Actions workflow runs the test wrapper on Node 20, 22 and 24 with read-only permissions and no dependency install.",
+                "references": [
+                  "[ULTRAKILL-AGENTS] workflow configuration testing idea.",
+                  "[XSPE-AGENTS] careful CI contracts."
+                ],
+                "research": "`.github/workflows/test.yml` exists with a Node 20, 22, 24 matrix and `node test/run-tests.mjs`. It has not run on GitHub yet and there is no test guarding its configuration or dependency-free install steps.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add `test/workflows.test.mjs` or extend `test/docs.test.mjs` to read `.github/workflows/test.yml` and assert trigger, matrix versions, test command and permissions.\n2. Assert no `npm install` or third-party action beyond checkout/setup-node is introduced without review.\n3. Document CI behavior in `README.md` and `docs/testing.md`.\n4. Push a branch and confirm the workflow result when maintainer allows.",
+                "proof": "`node test/run-tests.mjs` passes. Removing a Node version or adding an install step fails the test, and the workflow passes on GitHub for all matrix versions.",
+                "sourceChecks": "Checked against [ULTRAKILL-AGENTS] and [XSPE-AGENTS]. The plan guards the CI configuration in tests because workflow files are easy to weaken silently.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-8-2-2",
+                "title": "Task 8.2.2: Add dependency guard, release checklist and bin metadata checks",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:ci"
+                ],
+                "summary": "Enforce no third-party imports, check package bin permissions, and document release/versioning steps.",
+                "references": [
+                  "[REA-READINESS] deterministic readiness and CLI/MCP checks.",
+                  "[XSPE-AGENTS] no package installs."
+                ],
+                "research": "`package.json` has no dependencies, uses `src/cli.mjs` and `src/mcp.mjs` as bins, and scripts start/test. There is no automated import guard or bin executable/permission test. README has no release checklist.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a test that scans `src/`, `test/` and scripts for bare module imports and fails on anything not `node:` or relative.\n2. Assert package.json has no dependencies/devDependencies, bins point to existing files and shebang lines are present.\n3. Add a short release checklist in `README.md` or `docs/release.md` covering version bump, tests, docs/refs, licence notices and tag steps.\n4. Set executable bits on CLI and MCP scripts if needed and test the mode or shebang behavior.",
+                "proof": "`node test/run-tests.mjs` passes. Adding a bare import or dependency fails tests, bin paths resolve, and release steps are documented.",
+                "sourceChecks": "Checked against [REA-READINESS] and [XSPE-AGENTS]. The plan keeps enforcement dependency-free in tests rather than adding lint packages.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      },
+      {
+        "key": "sector-9",
+        "title": "Sector 9: Build verification and pilot ports",
+        "kind": "sector",
+        "labels": [
+          "kind:sector",
+          "area:build"
+        ],
+        "summary": "Turn build and pilot-port work into repeatable, evidence-producing steps that respect missing toolchains and clean-room rules.",
+        "references": [
+          "[HORIZON-COMMANDS] cargo horizon-mod commands.",
+          "[HORIZON-INSTALL] install locations.",
+          "[HORIZON-MODPACKS] oracle parity and licence tiers, [REA-READINESS] fail-closed readiness."
+        ],
+        "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+        "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+        "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+        "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+        "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+        "children": [
+          {
+            "key": "sub-9-1",
+            "title": "Subsector 9.1: Build harness",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:build"
+            ],
+            "summary": "Wrap Horizon build/check/run commands with deterministic logs, blocked-aware behavior and mock tests.",
+            "references": [
+              "[HORIZON-COMMANDS] new, build, check, run, hooks, use-jar.",
+              "[HORIZON-LAUNCHER] launcher commands and native trust flag.",
+              "[HORIZON-INSTALL] where built mods install."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-9-1-1",
+                "title": "Task 9.1.1: Add blocked-aware cargo horizon-mod build/check wrapper",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:build"
+                ],
+                "summary": "Add an exported core helper and CLI command or script that probes cargo horizon-mod, runs build/check with timeouts and captures deterministic evidence logs.",
+                "references": [
+                  "[HORIZON-COMMANDS] `new`, `build`, `check --json`, `run`, `use-jar`.",
+                  "[HORIZON-MANIFEST] SDK local path rule and `E_SDK_SOURCE`."
+                ],
+                "research": "`probeHorizonEnv()` detects whether `cargo horizon-mod --help` succeeds. On the scaffold host `cargo` and `rustc` existed but the subcommand was absent, so build verification was blocked. No wrapper runs build or check commands yet.",
+                "onDeviceData": "Scaffold host probe observed Linux x64 with `cargo` and `rustc` present, `cargo horizon-mod` unavailable and `horizon-launcher` present. Use `horizon-port env` on the target host and pass paths via options or environment variables. No user names or absolute home paths are recorded.",
+                "plan": "1. Design a helper in `src/core.mjs` or `scripts/` that runs `cargo horizon-mod build` and `check <file> --json` with a timeout, captures exit code and bounded output and returns blocked status when the subcommand is missing.\n2. Keep generated evidence text deterministic by stripping volatile paths and timestamps or storing hashes and relative labels.\n3. Add mock-script tests in `test/core.test.mjs` for success, failure, timeout and missing subcommand.\n4. Expose CLI/MCP integration only if it remains thin and dependency-free. Update `docs/porting-playbook.md` and `skills/build-verify`.",
+                "proof": "`node test/run-tests.mjs` passes. Mock tests prove success, failure, timeout and blocked outcomes. On a host without the subcommand the result is blocked, never a fake pass.",
+                "sourceChecks": "Checked against [HORIZON-COMMANDS] and [HORIZON-MANIFEST]. The plan treats missing `cargo horizon-mod` as blocked and points SDK dependency errors at the local path rule.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-1-2",
+                "title": "Task 9.1.2: Validate .hmod layout, native trust flags and install locations with mock tests",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:build"
+                ],
+                "summary": "Add a package layout checker for `horizon-mod.toml`, assets/data paths and native/wasm markers, plus docs/tests for trust flags and install locations.",
+                "references": [
+                  "[HORIZON-MANIFEST] .hmod paths, manifest fields, native and wasm tables.",
+                  "[HORIZON-INSTALL] `horizon-mods`, `horizon-native-mods`, `horizon-mods.txt`.",
+                  "[HORIZON-LAUNCHER] `--trust-native-code` behavior."
+                ],
+                "research": "Extraction copies resources but there is no assistant to validate or assemble a `.hmod` scaffold. `docs/porting-playbook.md` and `skills/build-verify/SKILL.md` describe manifest fields, native trust and install folders in prose. Tests do not cover `.hmod` package layout or trust warnings.",
+                "onDeviceData": "None needed beyond synthetic fixtures and mock scripts.",
+                "plan": "1. Add a deterministic `.hmod` layout validator or scaffold helper in `src/core.mjs` that checks root `horizon-mod.toml`, slash paths, no `..` or symlinks, id pattern, assets/data namespace and native/wasm markers.\n2. Add tests with synthetic good and bad `.hmod` directories in `test/core.test.mjs`.\n3. Add documentation checks that native trust and install directory warnings appear in skills and playbook.\n4. Keep helper read-only validation or clearly separated scaffold writing under a caller-supplied output path.",
+                "proof": "`node test/run-tests.mjs` passes. Valid synthetic packages pass, traversal or wrong root fails, and docs contain explicit native trust and install location guidance.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST], [HORIZON-INSTALL] and [HORIZON-LAUNCHER]. The plan checks layout before build and warns that native code runs unsandboxed.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          },
+          {
+            "key": "sub-9-2",
+            "title": "Subsector 9.2: Pilot ports and universal workflow",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:pilots"
+            ],
+            "summary": "Validate the toolkit on real mods across tiers and document the black-box path for closed-source mods.",
+            "references": [
+              "[HORIZON-MODPACKS] tier examples and licence rules.",
+              "[REA-SKILL] [CRAFT-ANYTHING] black-box and clean-room methodology.",
+              "[HORIZON-PARITY] coverage tracking."
+            ],
+            "research": "This tracker groups child issues. Per-task probes and source findings are recorded in each child brief. Baseline scaffold checks passed during setup.",
+            "onDeviceData": "None needed for this tracker itself. Child tasks that require machine data carry redacted notes and pass paths through options or environment variables.",
+            "plan": "Track the child issues in order. Keep every leaf sized for one session and split any leaf whose work exceeds one session. Update `docs/todo.md` and the parent when a child closes.",
+            "proof": "All child issues are closed with their proof. `node test/run-tests.mjs` passes on the final tree. `docs/refs.md`, `docs/todo.md` and the roadmap issue links are current.",
+            "sourceChecks": "Checked scope against `docs/horizon.md` (Rust-only mods, clean-room ports, pinned native mixins), `docs/upstream.md` (Java loaders and Mixin do not run on Horizon) and `docs/policy.md`. Child briefs record their own source-check deltas.",
+            "children": [
+              {
+                "key": "task-9-2-1",
+                "title": "Task 9.2.1: Select and brief three open-source pilot mods across tiers",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:pilots"
+                ],
+                "summary": "Choose three open-source mods covering data, logic and machine or deep tiers, run triage, record licence decisions and open pilot issues.",
+                "references": [
+                  "[HORIZON-MODPACKS] data, logic, machines, deep and client tiers.",
+                  "[FABRIC-DOCS] [NEOFORGE-DOCS] loader docs for the chosen mods."
+                ],
+                "research": "The toolkit has only synthetic fixtures. No real open-source mod has been triaged through the current CLI. Pilots should validate that classification, extraction and parity plans handle real mod shapes.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Pick three open-source mods with clear licences and different tiers (for example data/content, Java logic, and block entity or machine behavior). Record versions, source URL, licence and allowed evidence sources.\n2. Run `horizon-port inspect`, `classify`, `report`, `extract` and `parity plan` on each in a workspace outside the repo.\n3. Open separate issue briefs with complete references, research, plan and proof using the roadmap contract.\n4. Record any toolkit bug found as a new issue under the matching sector.",
+                "proof": "Three pilot issues exist with licence decisions and real triage artifacts. No real mod files are committed. Findings are linked back to the roadmap and tests cover any toolkit fixes.",
+                "sourceChecks": "Checked against [HORIZON-MODPACKS] tiers and licence rules. The plan keeps real mod binaries and extracted assets outside git and uses only permitted evidence per licence.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-2-2",
+                "title": "Task 9.2.2: Complete a content-only pilot port with parity evidence",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:pilots"
+                ],
+                "summary": "Port one content-only open-source pilot to a valid `.hmod` content package and prove parity on a host with Horizon build tooling.",
+                "references": [
+                  "[HORIZON-CONTENT] content mod manifest and data paths.",
+                  "[HORIZON-MANIFEST] package manifest and `ported_from`.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod check`.",
+                  "[HORIZON-INSTALL] installing content mods."
+                ],
+                "research": "No end-to-end real port has been checked. The content-only classification path and extraction are tested on synthetic fixtures. The scaffold host lacks `cargo horizon-mod`, so this task needs a host where build checks work or mock validation plus manual check instructions.",
+                "onDeviceData": "Scaffold host probe observed `cargo horizon-mod` unavailable while `horizon-launcher` and the default Horizon home existed. Run `horizon-port env` on the build host and pass any non-default game path via `--game` or environment variables. Do not record user names or absolute home paths.",
+                "plan": "1. Use the content-only pilot from Task 9.2.1 and its parity plan.\n2. Build a `.hmod` scaffold with `horizon-mod.toml`, `ported_from`, `license`, assets and migrated data under `data/<id>/horizon/` in a workspace outside the repository.\n3. Run `cargo horizon-mod check <file.hmod> --json`, install in a controlled game folder if permitted and exercise content in Horizon.\n4. Write evidence lines for every plan row, compare with `horizon-port parity compare`, and record commands, commit pins and outputs in the pilot issue.\n5. File follow-up issues for any toolkit or schema gap.",
+                "proof": "Pilot issue shows `PARITY ACHIEVED` only after every plan row has concrete PASS evidence, including build check JSON and content scenario observation. No real mod files are in this repository.",
+                "sourceChecks": "Checked against [HORIZON-CONTENT], [HORIZON-MANIFEST], [HORIZON-COMMANDS] and [HORIZON-INSTALL]. The plan requires a build check and real content observation rather than treating extraction as parity.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-2-3",
+                "title": "Task 9.2.3: Document black-box workflow for closed-source and unlicensed mods",
+                "kind": "leaf",
+                "labels": [
+                  "kind:leaf",
+                  "area:pilots"
+                ],
+                "summary": "Document and test the universal porting workflow for mods without source, using observation evidence, clean-room rules and no copied code.",
+                "references": [
+                  "[REA-SKILL] observation evidence and target content as data.",
+                  "[REA-READINESS] fail-closed readiness stages.",
+                  "[CRAFT-ANYTHING] Study, Build, Check, Ready loop and evidence records.",
+                  "[CRAFT-CLEANROOM] clean-room tool allowlist concept.",
+                  "[HORIZON-MODPACKS] licence restrictions."
+                ],
+                "research": "Policy says every mod is in scope in theory and closed-source or unlicensed mods use black-box observation. The playbook focuses on source-available and general workflows. There is no observation evidence template or explicit guide for capturing inputs, outputs, logs and measurements from an original Java mod without inspecting code beyond permitted metadata.",
+                "onDeviceData": "None needed. Use existing synthetic fixtures under `test/fixtures/`.",
+                "plan": "1. Add a black-box section to `docs/porting-playbook.md` and `skills/triage/SKILL.md` covering allowed sources, observation scenarios, redaction, no code copying and publication limits.\n2. Add a text evidence template or fixture under `docs/` or `test/` showing observed inputs, outputs, versions and limitations for a scenario.\n3. Add tests in `test/docs.test.mjs` that required clean-room and observation keywords remain present and that no copied code or binaries are added.\n4. Note that no-licence and ARR ports may be private or authorized; publishing needs permission.",
+                "proof": "`node test/run-tests.mjs` passes. Docs describe an end-to-end black-box scenario for an unlicensed mod, require evidence with limitations and keep toolkit outputs usable without source access.",
+                "sourceChecks": "Checked against [REA-SKILL], [REA-READINESS], [CRAFT-ANYTHING], [CRAFT-CLEANROOM] and [HORIZON-MODPACKS]. The plan records observed behaviour and limitations instead of copying or decompiling unlicensed code.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ],
+            "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+          }
+        ],
+        "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+      }
+    ],
+    "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+  }
+}

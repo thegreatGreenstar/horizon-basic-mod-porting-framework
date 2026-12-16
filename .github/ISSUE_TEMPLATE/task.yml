@@ -1,0 +1,75 @@
+name: Leaf task brief
+description: One-session task with references, research, environment data, plan and proof
+title: "[leaf] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A leaf issue is a complete brief for one session. Follow `docs/todo.md`
+        and cite keys from `docs/refs.md`. No personal paths, tokens, hostnames
+        or game content.
+  - type: input
+    id: parent
+    attributes:
+      label: Parent issue
+      description: Sector or subsector issue number.
+      placeholder: "#12"
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Exact sources with docs/refs.md keys and the part that matters.
+      placeholder: "- [HORIZON-MANIFEST] manifest fields for ported_from"
+    validations:
+      required: true
+  - type: textarea
+    id: research
+    attributes:
+      label: Research
+      description: Prior probes, commands and output. Label open questions.
+    validations:
+      required: true
+  - type: textarea
+    id: device-data
+    attributes:
+      label: On-device data
+      description: Redacted machine facts only when needed, or "None needed."
+      placeholder: "None needed."
+    validations:
+      required: true
+  - type: textarea
+    id: plan
+    attributes:
+      label: Plan
+      description: Ordered steps and the file paths in the tree for each step.
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: How to prove it
+      description: Acceptance checks, commands or observations, plus docs/testing.md checks.
+    validations:
+      required: true
+  - type: textarea
+    id: source-checks
+    attributes:
+      label: Source checks
+      description: Checks against docs/horizon.md, docs/upstream.md and other sources, and what changed in the plan.
+    validations:
+      required: true
+  - type: textarea
+    id: gaps
+    attributes:
+      label: Gaps and open questions
+      description: Anything unobtainable or not fully included, listed as a gap rather than omitted.
+    validations:
+      required: true
+  - type: input
+    id: area
+    attributes:
+      label: Area label
+      description: Suggested area label such as area:core, area:parity or area:agents.

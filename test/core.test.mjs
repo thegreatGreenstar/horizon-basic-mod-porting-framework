@@ -1,0 +1,333 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  inspectMod,
+  classifyMod,
+  classifyInspection,
+  mapJavaToHorizon,
+  createParityPlan,
+  planToJson,
+  parityPlanToText,
+  compareParity,
+  compareParityToText,
+  parseEvidenceText,
+  extractMod,
+  buildReport,
+  renderReport,
+  reportMod,
+  searchRegistry,
+  searchRegistryToText,
+  listApiMappings,
+  probeHorizonEnv,
+  probeHorizonEnvToText,
+} from '../src/core.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
+const JAR = path.join(ROOT, 'test', 'fixtures', 'samplecraft-1.2.3.jar');
+
+function tempDir(t, prefix = 'hzk-test-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function writeFile(root, rel, content) {
+  const full = path.join(root, rel);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, 'utf8');
+  return full;
+}
+
+function makeFabricManifest(id, name = id) {
+  return JSON.stringify({
+    schemaVersion: 1,
+    id,
+    version: '1.0.0',
+    name,
+    license: 'MIT',
+    environment: '*',
+    entrypoints: {},
+  }, null, 2);
+}
+
+test('inspectMod reads a Java fixture directory deterministically', () => {
+  const first = inspectMod(FIXTURE);
+  const second = inspectMod(FIXTURE);
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.equal(first.sourceType, 'directory');
+  assert.equal(first.metadata.loader, 'fabric');
+  assert.equal(first.metadata.id, 'samplecraft');
+  assert.equal(first.metadata.name, 'SampleCraft');
+  assert.equal(first.metadata.license, 'MIT');
+  assert.equal(first.metadata.manifestPath, 'fabric.mod.json');
+  assert.equal(first.resourceRoot, 'src/main/resources');
+  assert.equal(first.mixins.length, 1);
+  assert.equal(first.mixins[0].mixins.length, 2);
+  assert.equal(first.content.assets.total, 2);
+  assert.equal(first.content.data.total, 2);
+  assert.equal(first.source.javaFiles, 6);
+  assert.equal(first.source.kotlinFiles, 0);
+  assert.ok(first.source.events.some((event) => event.kind === 'entrypoint'));
+  assert.ok(first.source.events.some((event) => event.kind === 'fabric-event'));
+  assert.ok(first.source.events.some((event) => event.kind === 'registry'));
+  assert.ok(first.source.events.some((event) => event.kind === 'command'));
+  assert.ok(first.source.events.some((event) => event.kind === 'network'));
+  assert.ok(first.source.events.some((event) => event.kind === 'render'));
+});
+
+test('inspectMod reads a jar archive without leaking temp paths', () => {
+  const result = inspectMod(JAR);
+  assert.equal(result.sourceType, 'archive');
+  assert.equal(result.metadata.loader, 'fabric');
+  assert.equal(result.metadata.id, 'samplecraft');
+  assert.equal(result.metadata.manifestPath, 'fabric.mod.json');
+  assert.equal(result.source.javaFiles, 0);
+  assert.equal(result.classes.total, 1);
+  assert.equal(result.content.assets.total, 2);
+  assert.equal(result.content.data.total, 2);
+  assert.ok(!JSON.stringify(result).includes(path.join(os.tmpdir(), 'horizon-port-')));
+});
+
+test('classifyMod identifies Partly, Works and Doesnt-run fixtures', (t) => {
+  const partly = classifyMod(FIXTURE);
+  assert.equal(partly.classification, 'Partly');
+  assert.ok(partly.partial.includes('mixin'));
+  assert.deepEqual(partly.blockers, []);
+
+  const contentOnly = tempDir(t);
+  writeFile(contentOnly, 'fabric.mod.json', makeFabricManifest('contentonly', 'Content Only'));
+  writeFile(contentOnly, 'assets/contentonly/lang/en_us.json', '{"item.contentonly.ruby":"Ruby"}\n');
+  writeFile(contentOnly, 'data/contentonly/recipes/ruby.json', '{"type":"minecraft:crafting_shapeless"}\n');
+  const works = classifyMod(contentOnly);
+  assert.equal(works.classification, 'Works');
+  assert.equal(works.counts.partial, 0);
+  assert.equal(works.counts.unsupported, 0);
+
+  const blocked = tempDir(t);
+  writeFile(blocked, 'fabric.mod.json', makeFabricManifest('blocked', 'Blocked'));
+  writeFile(blocked, 'src/main/java/dev/example/Blocked.java', 'package dev.example;\npublic class Blocked { static { System.loadLibrary("blocked_native"); } }\n');
+  const doesNotRun = classifyMod(blocked);
+  assert.equal(doesNotRun.classification, "Doesn't-run");
+  assert.deepEqual(doesNotRun.blockers, ['jni-native']);
+
+  const missing = tempDir(t);
+  writeFile(missing, 'Thing.java', 'public class Thing {}\n');
+  const noManifest = classifyMod(missing);
+  assert.equal(noManifest.classification, "Doesn't-run");
+  assert.ok(noManifest.reasons.some((reason) => reason.includes('manifest')));
+});
+
+test('mapJavaToHorizon maps Java, mixin and content features to Horizon targets', () => {
+  const inspection = inspectMod(FIXTURE);
+  const mapping = mapJavaToHorizon(inspection);
+  const ids = mapping.mappings.map((entry) => entry.id);
+  for (const expected of [
+    'loader-manifest',
+    'java-source',
+    'entrypoint',
+    'registry',
+    'fabric-events',
+    'commands',
+    'networking',
+    'config',
+    'keybind',
+    'render',
+    'mixin',
+    'content-assets',
+    'content-data',
+  ]) {
+    assert.ok(ids.includes(expected), `missing mapping ${expected}`);
+  }
+  const mixin = mapping.mappings.find((entry) => entry.id === 'mixin');
+  assert.equal(mixin.status, 'partial');
+  assert.ok(mixin.evidence.some((line) => line.includes('MixinPlayer')));
+  assert.ok(mixin.evidence.some((line) => line.includes('samplecraft.mixins.json')));
+  assert.equal(mapping.summary.blocking, 0);
+  assert.equal(mapping.mod.id, 'samplecraft');
+  const descriptors = listApiMappings();
+  assert.ok(descriptors.length >= 10);
+  assert.ok(descriptors.every((entry) => typeof entry.detect === 'undefined'));
+});
+
+test('extractMod writes deterministic resources, digests and report', (t) => {
+  const outA = path.join(tempDir(t), 'a');
+  const outB = path.join(tempDir(t), 'b');
+  const first = extractMod(FIXTURE, outA);
+  const second = extractMod(FIXTURE, outB);
+  assert.deepEqual(first.files, second.files);
+  assert.deepEqual(first.digests, second.digests);
+  assert.equal(first.report, second.report);
+  assert.ok(fs.existsSync(path.join(outA, 'resources', 'assets', 'samplecraft', 'lang', 'en_us.json')));
+  assert.ok(fs.existsSync(path.join(outA, 'resources', 'data', 'samplecraft', 'recipes', 'ruby_block.json')));
+  assert.ok(fs.existsSync(path.join(outA, 'resources', 'fabric.mod.json')));
+  assert.ok(fs.existsSync(path.join(outA, 'resources', 'samplecraft.mixins.json')));
+  const report = fs.readFileSync(path.join(outA, 'extraction-report.txt'), 'utf8');
+  assert.equal(report, first.report);
+  assert.match(report, /^sha256 [0-9a-f]{64}  assets\/samplecraft\/lang\/en_us\.json$/m);
+  assert.ok(!report.includes(outA));
+  assert.ok(!report.includes(ROOT));
+  assert.throws(() => extractMod(FIXTURE, outA), /already exists/);
+  const forced = extractMod(FIXTURE, outA, { force: true });
+  assert.equal(forced.report, first.report);
+
+  const jarOut = path.join(tempDir(t), 'jar');
+  const jarExtract = extractMod(JAR, jarOut);
+  assert.ok(jarExtract.files.includes('assets/samplecraft/lang/en_us.json'));
+  assert.ok(jarExtract.files.includes('fabric.mod.json'));
+});
+
+test('createParityPlan and compareParity prove parity only with complete evidence', () => {
+  const inspection = inspectMod(FIXTURE);
+  const mapping = mapJavaToHorizon(inspection);
+  const plan = createParityPlan(inspection, mapping);
+  const again = createParityPlan(inspectMod(FIXTURE), mapJavaToHorizon(inspectMod(FIXTURE)));
+  assert.equal(planToJson(plan), planToJson(again));
+  assert.equal(plan.schemaVersion, 1);
+  assert.equal(plan.kind, 'horizon-port-parity-plan');
+  assert.equal(plan.mod.id, 'samplecraft');
+  assert.ok(plan.rows.length >= 10);
+  assert.equal(plan.rows[0].id, 'PAR-001');
+  assert.equal(plan.summary.total, plan.rows.length);
+  assert.ok(plan.rows.some((row) => row.category === 'assets'));
+  assert.ok(plan.rows.some((row) => row.category === 'data'));
+  assert.ok(plan.rows.some((row) => row.mappingId === 'mixin'));
+  assert.ok(parityPlanToText(plan).includes('| PAR-001 |'));
+
+  const allPass = plan.rows.map((row) => `PASS ${row.id} | scenario evidence for ${row.id}`).join('\n');
+  const achieved = compareParity(plan, allPass);
+  assert.equal(achieved.achieved, true);
+  assert.equal(achieved.result, 'PARITY ACHIEVED');
+  assert.equal(achieved.summary.pass, plan.rows.length);
+  assert.equal(achieved.summary.missing, 0);
+  assert.ok(compareParityToText(achieved).includes('PARITY ACHIEVED'));
+
+  const missingOne = plan.rows.slice(1).map((row) => `PASS ${row.id} | ok`).join('\n');
+  const missing = compareParity(plan, missingOne);
+  assert.equal(missing.achieved, false);
+  assert.equal(missing.summary.missing, 1);
+
+  const failed = compareParity(plan, [
+    `FAIL ${plan.rows[0].id} | regression observed`,
+    `BLOCKED ${plan.rows[1].id} | waiting on build`,
+  ].join('\n'));
+  assert.equal(failed.achieved, false);
+  assert.equal(failed.summary.fail, 1);
+  assert.equal(failed.summary.blocked, 1);
+
+  const emptyNote = compareParity(plan, `PASS ${plan.rows[0].id} | `);
+  assert.equal(emptyNote.rows[0].status, 'invalid');
+  assert.equal(emptyNote.achieved, false);
+
+  const malformed = compareParity(plan, `${allPass}\nthis is not evidence`);
+  assert.equal(malformed.achieved, false);
+  assert.equal(malformed.parseErrors.length, 1);
+
+  const duplicate = compareParity(plan, `${allPass}\nPASS ${plan.rows[0].id} | duplicate`);
+  assert.equal(duplicate.achieved, false);
+  assert.ok(duplicate.parseErrors.some((line) => line.includes('duplicate')));
+
+  const extra = compareParity(plan, `${allPass}\nPASS PAR-999 | unplanned`);
+  assert.equal(extra.achieved, false);
+  assert.deepEqual(extra.unplanned, ['PAR-999']);
+
+  const objectEvidence = Object.fromEntries(plan.rows.map((row) => [row.id, { status: 'pass', evidence: 'object evidence' }]));
+  assert.equal(compareParity(plan, objectEvidence).achieved, true);
+
+  const parsed = parseEvidenceText('# comment\nPASS PAR-001 | good\nFAIL PAR-002 | bad\n');
+  assert.equal(parsed.errors.length, 0);
+  assert.equal(parsed.entries.get('PAR-001').status, 'pass');
+  assert.equal(parsed.entries.get('PAR-002').status, 'fail');
+
+  const emptyPlan = compareParity({ rows: [] }, '');
+  assert.equal(emptyPlan.achieved, false);
+});
+
+test('buildReport, renderReport and reportMod are deterministic text without timestamps', () => {
+  const parts = buildReport(FIXTURE);
+  const report = renderReport(parts);
+  assert.equal(report, reportMod(FIXTURE));
+  assert.ok(report.startsWith('# Horizon Port Report: SampleCraft (samplecraft) 1.2.3'));
+  assert.ok(report.includes('## Classification'));
+  assert.ok(report.includes('## API Mapping'));
+  assert.ok(report.includes('## Parity Plan'));
+  assert.ok(!report.includes(ROOT));
+  assert.ok(!/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(report));
+  const classification = classifyInspection(parts.inspection, parts.mapping);
+  assert.equal(classification.classification, 'Partly');
+});
+
+test('searchRegistry searches API map, local mod roots and registry index', (t) => {
+  const api = searchRegistry('registry');
+  assert.ok(api.results.some((item) => item.kind === 'api' && item.id === 'registry'));
+  assert.equal(api.summary.api, api.results.filter((item) => item.kind === 'api').length);
+
+  const local = searchRegistry('samplecraft', { roots: [FIXTURE] });
+  const mod = local.results.find((item) => item.kind === 'mod');
+  assert.equal(mod.id, 'samplecraft');
+  assert.equal(mod.source, 'local src/main/resources/fabric.mod.json');
+  assert.match(searchRegistryToText(local), /\[mod\] samplecraft/);
+
+  const indexPath = path.join(tempDir(t), 'index.json');
+  fs.writeFileSync(indexPath, JSON.stringify({
+    schema: 1,
+    projects: [{
+      id: 'samplelib',
+      kind: 'native-mod',
+      license: 'MIT',
+      source: 'https://example.invalid/samplelib',
+      versions: [{ api: '0.2', side: 'server', game: '26.3', capabilities: ['registries'] }],
+    }],
+  }));
+  const indexed = searchRegistry('samplelib', { index: indexPath });
+  assert.ok(indexed.results.some((item) => item.kind === 'registry-project' && item.id === 'samplelib'));
+  assert.equal(indexed.summary.registryProject, 1);
+});
+
+test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains', (t) => {
+  const emptyHome = path.join(tempDir(t), 'missing-home');
+  const empty = probeHorizonEnv({ env: { PATH: '', HOME: emptyHome }, runVersions: false });
+  assert.equal(empty.kind, 'horizon-port-env-probe');
+  assert.ok(empty.tools.every((tool) => tool.found === false));
+  assert.equal(empty.cargoHorizonMod.available, false);
+  assert.equal(empty.readiness.inspect.ready, false);
+  assert.equal(empty.readiness.build.ready, false);
+  assert.equal(empty.readiness.launch.ready, false);
+  const emptyText = probeHorizonEnvToText(empty);
+  assert.ok(emptyText.includes('horizon-launcher: missing'));
+  assert.ok(!/\d{4}-\d{2}-\d{2}T/.test(emptyText));
+
+  if (process.platform === 'win32') return;
+  const bin = path.join(tempDir(t), 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const script = (name, body) => {
+    const file = path.join(bin, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(file, 0o755);
+  };
+  script('cargo', 'if [ "$1" = "--version" ]; then echo "cargo 1.99.0"; exit 0; fi\nif [ "$1" = "horizon-mod" ]; then echo "cargo-horizon-mod 0.2.0"; exit 0; fi\nexit 1');
+  script('rustc', 'echo "rustc 1.99.0"');
+  script('horizon-launcher', 'echo "horizon-launcher 0.9.0"');
+  script('java', 'echo "openjdk 21" >&2');
+  script('unzip', 'echo "UnZip 6.00"');
+  const home = path.join(tempDir(t), 'home');
+  const game = path.join(home, '.local', 'share', 'horizon');
+  fs.mkdirSync(path.join(game, 'horizon-mods'), { recursive: true });
+  fs.writeFileSync(path.join(game, 'options.txt'), '');
+  fs.writeFileSync(path.join(game, 'horizon-mods', 'sample.hmod'), 'fixture');
+  const env = { PATH: bin, HOME: home };
+  const probe = probeHorizonEnv({ env });
+  assert.equal(probe.readiness.inspect.ready, true);
+  assert.equal(probe.readiness.build.ready, true);
+  assert.equal(probe.readiness.launch.ready, true);
+  assert.equal(probe.cargoHorizonMod.available, true);
+  assert.match(probe.cargoHorizonMod.firstLine, /cargo-horizon-mod/);
+  assert.equal(probe.paths.gameDir.hasOptionsTxt, true);
+  assert.equal(probe.paths.contentModsDir.entryCount, 1);
+  assert.match(probe.tools.find((tool) => tool.name === 'java').version, /openjdk 21/);
+  assert.ok(probeHorizonEnvToText(probe).includes('build: ready'));
+});
