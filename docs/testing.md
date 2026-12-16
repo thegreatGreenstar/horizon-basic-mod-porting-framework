@@ -74,6 +74,13 @@ certificate validation and real Modrinth or CurseForge responses are not
 exercised by the suite. The TLS option negotiation was checked manually once
 against a public host, and the live API responses remain unverified.
 
+Parity plan tests cover digest stability across equivalent plans, key-order
+independence, a digest change when a row, metadata value or row order changes,
+and a stale digest blocking `PARITY ACHIEVED` even with complete evidence. They
+also cover schema rejection for duplicate row ids, an unknown mapping status, a
+wrong summary count and a missing rows array. The schema is documented in
+`docs/parity-plan-schema.md` and checked by `validateParityPlan()`.
+
 Extraction tests also cover a `src/main/resources` source tree, binary byte and
 digest preservation, overlapping output refusal, `--force` replacement,
 portable path and case-collision rejection, extraction caps and the opt-in

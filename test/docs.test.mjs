@@ -42,6 +42,7 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
     'docs/research-notes.md',
     'docs/env-probe.md',
     'docs/policy.md',
+    'docs/parity-plan-schema.md',
     'docs/todo.md',
     'docs/refs.md',
     'docs/testing.md',
@@ -109,7 +110,7 @@ test('refs keys are unique and cited keys in roadmap exist', () => {
     if (key === 'KEY') continue;
     assert.ok(keys.includes(key), `roadmap cites unknown ref key [${key}]`);
   }
-  for (const doc of ['docs/horizon.md', 'docs/upstream.md', 'docs/research-notes.md', 'docs/porting-playbook.md', 'docs/policy.md']) {
+  for (const doc of ['docs/horizon.md', 'docs/upstream.md', 'docs/research-notes.md', 'docs/porting-playbook.md', 'docs/policy.md', 'docs/parity-plan-schema.md']) {
     const text = stripCode(read(doc));
     for (const match of text.matchAll(/\[([A-Z][A-Z0-9-]+)\]/g)) {
       const key = match[1];

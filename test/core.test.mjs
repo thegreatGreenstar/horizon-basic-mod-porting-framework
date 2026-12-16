@@ -16,6 +16,8 @@ import {
   mapJavaToHorizon,
   createParityPlan,
   planToJson,
+  planDigest,
+  validateParityPlan,
   parityPlanToText,
   compareParity,
   compareParityToText,
@@ -1359,6 +1361,61 @@ test('parity plans add data migration, hook semantics and mechanics rows determi
   for (const bad of [{}, [{ name: 'x' }], [{ name: 'x', group: 'g', value: Number.NaN, unit: 'u', source: 's' }], [null]]) {
     assert.throws(() => createParityPlan(inspection, mapping, { mechanics: bad }), /mechanics/);
   }
+});
+
+test('parity plan digest is stable, content-bound and stale plans never claim parity', () => {
+  const plan = createParityPlan(inspectMod(FIXTURE), mapJavaToHorizon(inspectMod(FIXTURE)));
+  assert.match(plan.planDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(planDigest(plan), plan.planDigest);
+  assert.deepEqual(validateParityPlan(plan), []);
+  assert.ok(planToJson(plan).includes('"planDigest": "sha256:'));
+  assert.ok(parityPlanToText(plan).includes(`- Plan digest: ${plan.planDigest}`));
+
+  const equivalent = createParityPlan(inspectMod(FIXTURE), mapJavaToHorizon(inspectMod(FIXTURE)));
+  assert.equal(planDigest(equivalent), plan.planDigest);
+  const reordered = Object.fromEntries(Object.entries(plan).reverse());
+  assert.equal(planDigest(reordered), plan.planDigest);
+  assert.equal(planDigest({ ...plan, planDigest: `sha256:${'0'.repeat(64)}` }), plan.planDigest);
+
+  const changedRows = plan.rows.map((row) => ({ ...row }));
+  changedRows[0].requirement = `${changedRows[0].requirement} changed`;
+  const changedPlan = { ...plan, rows: changedRows };
+  assert.notEqual(planDigest(changedPlan), plan.planDigest);
+  assert.notEqual(planDigest({ ...plan, mod: { ...plan.mod, version: '9.9.9' } }), plan.planDigest);
+  assert.notEqual(planDigest({ ...plan, rows: [...plan.rows].reverse() }), plan.planDigest);
+
+  const allPass = plan.rows.map((row) => `PASS ${row.id} | evidence for ${row.id}`).join('\n');
+  const stale = compareParity(changedPlan, allPass);
+  assert.equal(stale.achieved, false);
+  assert.equal(stale.result, 'NOT ACHIEVED');
+  assert.equal(stale.planDigest, planDigest(changedPlan));
+  assert.ok(stale.planErrors.some((error) => error.includes('stale or modified plan')));
+  assert.ok(compareParityToText(stale).includes('Plan digest:'));
+  assert.ok(compareParityToText(stale).includes('Plan validation errors:'));
+
+  const duplicatePlan = {
+    ...plan,
+    rows: [plan.rows[0], plan.rows[0]],
+    summary: { total: 2, byMappingStatus: { supported: 0, partial: 0, unsupported: 0 } },
+  };
+  duplicatePlan.summary.byMappingStatus[plan.rows[0].mappingStatus] = 2;
+  delete duplicatePlan.planDigest;
+  assert.ok(validateParityPlan(duplicatePlan).some((error) => error.includes('duplicates')));
+  assert.equal(compareParity(duplicatePlan, `PASS ${plan.rows[0].id} | ok`).achieved, false);
+
+  const badSummary = validateParityPlan({
+    ...plan,
+    summary: { total: plan.rows.length + 1, byMappingStatus: { supported: 0, partial: 0, unsupported: 0 } },
+  });
+  assert.ok(badSummary.includes('summary.total must equal rows.length'));
+  assert.ok(badSummary.some((error) => error.startsWith('summary.byMappingStatus.supported must be')));
+
+  const badRow = validateParityPlan({ ...plan, rows: [{ ...plan.rows[0], mappingStatus: 'unknown' }], summary: { total: 1, byMappingStatus: { supported: 0, partial: 0, unsupported: 0 } } });
+  assert.ok(badRow.some((error) => error.includes('mappingStatus must be one of')));
+
+  assert.deepEqual(validateParityPlan(null), ['plan must be an object']);
+  assert.throws(() => compareParity({ rows: 'not-an-array' }, ''), /Invalid parity plan/);
+  assert.equal(compareParity({ rows: [] }, '').achieved, false);
 });
 
 test('buildReport, renderReport and reportMod are deterministic text without timestamps', () => {

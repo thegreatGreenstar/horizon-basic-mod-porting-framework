@@ -2189,6 +2189,118 @@ export function extractMod(input, outDir, { force = false, inventory = false, li
   }
 }
 
+const PARITY_PLAN_SCHEMA_VERSION = 1;
+const PARITY_PLAN_KIND = 'horizon-port-parity-plan';
+const PARITY_MAPPING_STATUSES = ['supported', 'partial', 'unsupported'];
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+// Canonical JSON: object keys sorted at every level, array order preserved.
+// The same content always serializes to the same bytes, whatever key order a
+// caller built the object with.
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  if (isPlainObject(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+// Deterministic identity of a parity plan. The digest field itself is excluded
+// so a plan can carry its own digest without changing it.
+export function planDigest(plan) {
+  if (!isPlainObject(plan)) throw new Error('Invalid parity plan: expected an object');
+  const content = { ...plan };
+  delete content.planDigest;
+  return `sha256:${crypto.createHash('sha256').update(canonicalJson(content)).digest('hex')}`;
+}
+
+// Dependency-free checker for the plan schema described in
+// docs/parity-plan-schema.md. Returns stable, human-readable errors.
+export function validateParityPlan(plan) {
+  if (!isPlainObject(plan)) return ['plan must be an object'];
+  const errors = [];
+  if (plan.schemaVersion !== PARITY_PLAN_SCHEMA_VERSION) errors.push(`schemaVersion must be ${PARITY_PLAN_SCHEMA_VERSION}`);
+  if (plan.kind !== PARITY_PLAN_KIND) errors.push(`kind must be "${PARITY_PLAN_KIND}"`);
+  if (!isPlainObject(plan.mod)) {
+    errors.push('mod must be an object');
+  } else {
+    for (const key of ['id', 'name', 'version', 'loader', 'license', 'manifest']) {
+      if (!Object.prototype.hasOwnProperty.call(plan.mod, key)) errors.push(`mod.${key} is required`);
+      else if (plan.mod[key] !== null && typeof plan.mod[key] !== 'string') errors.push(`mod.${key} must be a string or null`);
+    }
+  }
+  if (!nonEmptyString(plan.classification)) errors.push('classification must be a non-empty string');
+  if (!Array.isArray(plan.rows)) {
+    errors.push('rows must be an array');
+  } else {
+    if (plan.rows.length === 0) errors.push('rows must contain at least one row');
+    const ids = new Set();
+    plan.rows.forEach((row, index) => {
+      const label = `rows[${index}]`;
+      if (!isPlainObject(row)) {
+        errors.push(`${label} must be an object`);
+        return;
+      }
+      if (!nonEmptyString(row.id)) errors.push(`${label}.id must be a non-empty string`);
+      else if (ids.has(row.id)) errors.push(`${label}.id duplicates ${row.id}`);
+      else ids.add(row.id);
+      if (!nonEmptyString(row.category)) errors.push(`${label}.category must be a non-empty string`);
+      if (!PARITY_MAPPING_STATUSES.includes(row.mappingStatus)) {
+        errors.push(`${label}.mappingStatus must be one of ${PARITY_MAPPING_STATUSES.join(', ')}`);
+      }
+      for (const key of ['requirement', 'horizonTarget', 'verification']) {
+        if (!nonEmptyString(row[key])) errors.push(`${label}.${key} must be a non-empty string`);
+      }
+      if (!Array.isArray(row.originalEvidence) || row.originalEvidence.some((item) => typeof item !== 'string')) {
+        errors.push(`${label}.originalEvidence must be an array of strings`);
+      }
+      if (row.mappingId !== undefined && !nonEmptyString(row.mappingId)) {
+        errors.push(`${label}.mappingId must be a non-empty string when present`);
+      }
+    });
+  }
+  if (!isPlainObject(plan.summary)) {
+    errors.push('summary must be an object');
+  } else {
+    if (plan.summary.total !== (Array.isArray(plan.rows) ? plan.rows.length : undefined)) {
+      errors.push('summary.total must equal rows.length');
+    }
+    if (!isPlainObject(plan.summary.byMappingStatus)) {
+      errors.push('summary.byMappingStatus must be an object');
+    } else {
+      const counts = { supported: 0, partial: 0, unsupported: 0 };
+      if (Array.isArray(plan.rows)) {
+        for (const row of plan.rows) {
+          if (counts[row?.mappingStatus] !== undefined) counts[row.mappingStatus] += 1;
+        }
+      }
+      for (const status of PARITY_MAPPING_STATUSES) {
+        const value = plan.summary.byMappingStatus[status];
+        if (!Number.isInteger(value) || value < 0) errors.push(`summary.byMappingStatus.${status} must be a non-negative integer`);
+        else if (value !== counts[status]) errors.push(`summary.byMappingStatus.${status} must be ${counts[status]}`);
+      }
+      for (const key of Object.keys(plan.summary.byMappingStatus)) {
+        if (!PARITY_MAPPING_STATUSES.includes(key)) errors.push(`summary.byMappingStatus has unknown key ${key}`);
+      }
+    }
+  }
+  if (plan.planDigest !== undefined) {
+    if (typeof plan.planDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(plan.planDigest)) {
+      errors.push('planDigest must be "sha256:<64 lowercase hex characters>"');
+    } else if (plan.planDigest !== planDigest(plan)) {
+      errors.push('planDigest does not match plan content (stale or modified plan)');
+    }
+  }
+  return errors;
+}
+
 export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspection), options = {}) {
   const metadata = inspection.metadata ?? {};
   const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
@@ -2330,9 +2442,9 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
   const byMappingStatus = { supported: 0, partial: 0, unsupported: 0 };
   for (const row of rows) byMappingStatus[row.mappingStatus] = (byMappingStatus[row.mappingStatus] ?? 0) + 1;
 
-  return {
-    schemaVersion: 1,
-    kind: 'horizon-port-parity-plan',
+  const plan = {
+    schemaVersion: PARITY_PLAN_SCHEMA_VERSION,
+    kind: PARITY_PLAN_KIND,
     mod: {
       id: metadata.id ?? null,
       name: metadata.name ?? null,
@@ -2348,6 +2460,8 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
       byMappingStatus,
     },
   };
+  plan.planDigest = planDigest(plan);
+  return plan;
 }
 
 export function planToJson(plan) {
@@ -2363,6 +2477,7 @@ export function parityPlanToText(plan) {
     `# Parity Plan: ${plan.mod?.name ?? plan.mod?.id ?? 'unknown'} (${plan.mod?.id ?? 'unknown'}) ${plan.mod?.version ?? ''}`.trim(),
     '',
     `- Classification: ${plan.classification}`,
+    `- Plan digest: ${plan.planDigest ?? planDigest(plan)}`,
     `- Loader: ${plan.mod?.loader ?? 'unknown'}`,
     `- License: ${plan.mod?.license ?? 'unknown'}`,
     `- Rows: ${plan.summary?.total ?? plan.rows.length} (supported=${plan.summary?.byMappingStatus?.supported ?? 0}, partial=${plan.summary?.byMappingStatus?.partial ?? 0}, unsupported=${plan.summary?.byMappingStatus?.unsupported ?? 0})`,
@@ -2456,7 +2571,9 @@ function parseEvidenceInput(input) {
 }
 
 export function compareParity(plan, evidenceInput) {
-  if (!plan || !Array.isArray(plan.rows)) throw new Error('Invalid parity plan: expected an object with a rows array');
+  if (!isPlainObject(plan) || !Array.isArray(plan.rows)) throw new Error('Invalid parity plan: expected an object with a rows array');
+  const planErrors = validateParityPlan(plan);
+  const digest = planDigest(plan);
   const parsed = parseEvidenceInput(evidenceInput);
   const knownIds = new Set(plan.rows.map((row) => row.id));
   const rows = plan.rows.map((row) => {
@@ -2486,13 +2603,16 @@ export function compareParity(plan, evidenceInput) {
   const parseErrors = [...parsed.errors].sort();
   const summary = { total: rows.length, pass: 0, fail: 0, blocked: 0, missing: 0, invalid: 0, pending: 0, unplanned: unplanned.length };
   for (const row of rows) summary[row.status] = (summary[row.status] ?? 0) + 1;
-  const achieved = parseErrors.length === 0
+  const achieved = planErrors.length === 0
+    && parseErrors.length === 0
     && rows.length > 0
     && unplanned.length === 0
     && rows.every((row) => row.status === 'pass');
   return {
     achieved,
     result: achieved ? 'PARITY ACHIEVED' : 'NOT ACHIEVED',
+    planDigest: digest,
+    planErrors,
     mod: plan.mod ?? null,
     summary,
     rows,
@@ -2506,6 +2626,7 @@ export function compareParityToText(result) {
     `# Parity Comparison: ${result.mod?.name ?? result.mod?.id ?? 'unknown'} (${result.mod?.id ?? 'unknown'}) ${result.mod?.version ?? ''}`.trim(),
     '',
     `Result: ${result.result}`,
+    `Plan digest: ${result.planDigest}`,
     `Rows: total=${result.summary.total} pass=${result.summary.pass} fail=${result.summary.fail} blocked=${result.summary.blocked} missing=${result.summary.missing} invalid=${result.summary.invalid} pending=${result.summary.pending} unplanned=${result.summary.unplanned}`,
     '',
     '| ID | Category | Status | Evidence |',
@@ -2513,6 +2634,9 @@ export function compareParityToText(result) {
   ];
   for (const row of result.rows) {
     lines.push(`| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.status)} | ${markdownCell(row.evidence || '(none)')} |`);
+  }
+  if (result.planErrors?.length) {
+    lines.push('', 'Plan validation errors:', ...result.planErrors.map((e) => `- ${e}`));
   }
   if (result.unplanned.length) {
     lines.push('', `Unplanned evidence ids: ${result.unplanned.join(', ')}`);
