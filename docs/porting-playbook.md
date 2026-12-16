@@ -73,8 +73,14 @@ horizon-port report <mod-dir-or-jar>
 
 The inspection reads the manifest (`fabric.mod.json`, `quilt.mod.json`,
 `META-INF/mods.toml`, `META-INF/neoforge.mods.toml` or `horizon-mod.toml`),
-mixin configs, source structure, assets, data and dependency metadata. Reports
-are deterministic text: sorted collections, no timestamps and no temporary
+mixin configs, source structure, assets, data and dependency metadata. Nested
+jars such as Fabric `META-INF/jars/` entries and Forge jarjar jars are opened
+up to a depth of two levels. Each nested jar is listed in `nestedJars` with its
+relative path and depth, and skipped jars carry `skipped: true` with a reason.
+Inspected entries record their inner metadata and class counts. Nested classes
+are included in the aggregate `classes` counts and in `classes.origins` under
+the nested jar path, with nested paths separated by `!/`. Reports are
+deterministic text: sorted collections, no timestamps and no temporary
 extraction paths.
 
 Use `skills/triage/SKILL.md` for the full triage procedure. The MCP tools
@@ -100,9 +106,10 @@ validated with the pinned build [HORIZON-CONTENT].
 Archives are checked before extraction. An entry with an absolute path, a `..`
 segment or a symlink is rejected, and `unzip` must be on `PATH`. The toolkit
 also caps archives at 20000 entries, 256 MiB per entry and 1 GiB in total.
-These caps are local defaults chosen to stop zip bombs and entry floods, not
-Horizon limits; callers can override them in code through
-`materialize(input, limits)`.
+Nested jars are validated with the same path, entry-count and size limits, and
+their contents are treated as data only. These caps are local defaults chosen
+to stop zip bombs and entry floods, not Horizon limits; callers can override
+them in code through `materialize(input, limits)`.
 
 ## 5. Build the parity plan
 
