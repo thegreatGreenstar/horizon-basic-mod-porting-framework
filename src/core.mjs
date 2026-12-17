@@ -25,6 +25,16 @@ export const ARCHIVE_LIMITS = Object.freeze({
 // opened and anything deeper is recorded as skipped.
 export const NESTED_ARCHIVE_MAX_DEPTH = 2;
 
+// Stable identifiers for the JSON documents returned by the library, CLI and
+// MCP server. Adding an optional field keeps the version; renaming, removing
+// or retyping a field bumps it.
+export const RESULT_SCHEMA_VERSION = 1;
+export const INSPECTION_KIND = 'horizon-port-inspection';
+export const CLASSIFICATION_KIND = 'horizon-port-classification';
+export const EXTRACTION_KIND = 'horizon-port-extraction';
+export const PARITY_COMPARISON_KIND = 'horizon-port-parity-comparison';
+export const SEARCH_KIND = 'horizon-port-search';
+
 const ZIP_EOCD_SIGNATURE = 0x06054b50;
 const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
 const ZIP_UNIX_HOSTS = new Set([3, 19]); // Unix and OS X
@@ -1118,6 +1128,8 @@ export function inspectMod(input, limitOverrides = {}) {
       : { ...record, classes: classOrigins.get(record.path) ?? { total: 0, byPackage: {} } }));
     const source = scanSource(mat.root);
     return {
+      schemaVersion: RESULT_SCHEMA_VERSION,
+      kind: INSPECTION_KIND,
       input: path.resolve(String(input)),
       sourceType: mat.sourceType,
       resourceRoot: relative(mat.root, resRoot),
@@ -1885,6 +1897,8 @@ export function classifyInspection(inspection, mapping = mapJavaToHorizon(inspec
   const total = mappings.length || 1;
   const score = Math.round(((supported.length + partial.length * 0.5) / total) * 100);
   return {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    kind: CLASSIFICATION_KIND,
     classification,
     score,
     reasons,
@@ -2169,6 +2183,8 @@ export function extractMod(input, outDir, { force = false, inventory = false, li
     staged = false;
 
     const result = {
+      schemaVersion: RESULT_SCHEMA_VERSION,
+      kind: EXTRACTION_KIND,
       outDir: outAbs,
       reportPath: path.join(outAbs, 'extraction-report.txt'),
       files: records.map((record) => record.path),
@@ -2736,6 +2752,8 @@ export function compareParity(plan, evidenceInput) {
     && unplanned.length === 0
     && rows.every((row) => row.status === 'pass');
   return {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    kind: PARITY_COMPARISON_KIND,
     achieved,
     result: achieved ? 'PARITY ACHIEVED' : 'NOT ACHIEVED',
     planDigest: digest,
@@ -3832,6 +3850,8 @@ export function searchRegistry(query, {
   results.sort(compareSearchResults);
 
   return {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    kind: SEARCH_KIND,
     query: rawQuery,
     results: results.map(({ score, ...rest }) => rest),
     index: indexInfo,

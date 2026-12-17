@@ -17,7 +17,8 @@ source references.
   plan and fail-closed comparison, offline registry search and a local Horizon
   environment probe.
 - `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`
-  and `env` commands.
+  and `env` commands. JSON results carry a stable `kind` and `schemaVersion`;
+  `docs/cli.md` documents every command contract and exit code.
 - `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same seven
   tools through `initialize`, `tools/list` and `tools/call`.
 - `skills/`: `triage`, `convert`, `build-verify` and `parity` skills.
@@ -62,8 +63,10 @@ environment variables required:
 }
 ```
 
-The server uses newline-delimited JSON-RPC 2.0 on stdin and stdout. Diagnostics
-go to stderr.
+The server speaks JSON-RPC 2.0 over stdin and stdout in either
+newline-delimited JSON or Content-Length framing (`Content-Length: N\r\n\r\n`
+plus N UTF-8 bytes). Framing is detected per message and each response uses the
+framing of its request. Diagnostics go to stderr.
 
 | Tool | Purpose |
 | --- | --- |
@@ -115,6 +118,7 @@ mod JARs. Read `docs/policy.md` for the full policy.
 | `docs/refs.md` | Stable reference keys for outside facts |
 | `docs/policy.md` | Licence, clean-room, evidence and dependency policy |
 | `docs/parity-plan-schema.md` | Parity plan and comparison schema, digest and stale-plan rules |
+| `docs/cli.md` | CLI commands, JSON contracts, path rules and exit codes |
 | `docs/todo.md` | Issue roadmap contract and hierarchy |
 | `docs/testing.md` | Test rules and layout |
 | `docs/horizon.md` | Horizon mod best practice and sources |

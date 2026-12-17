@@ -35,6 +35,12 @@ import {
   listHookMappings,
   hookMappingSource,
   ENV_PROBE_SCHEMA_VERSION,
+  RESULT_SCHEMA_VERSION,
+  INSPECTION_KIND,
+  CLASSIFICATION_KIND,
+  EXTRACTION_KIND,
+  PARITY_COMPARISON_KIND,
+  SEARCH_KIND,
   probeHorizonEnv,
   probeHorizonEnvToText,
   resolveDataHome,
@@ -2114,4 +2120,31 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   ]);
   assert.equal(JSON.stringify(probe), JSON.stringify(probeHorizonEnv({ env, runVersions: false })));
   assert.ok(!/\d{4}-\d{2}-\d{2}T/.test(JSON.stringify(probe)));
+});
+
+test('result documents carry stable kind and schemaVersion identifiers', (t) => {
+  const inspection = inspectMod(FIXTURE);
+  assert.equal(inspection.kind, INSPECTION_KIND);
+  assert.equal(inspection.schemaVersion, RESULT_SCHEMA_VERSION);
+
+  const classification = classifyInspection(inspection);
+  assert.equal(classification.kind, CLASSIFICATION_KIND);
+  assert.equal(classification.schemaVersion, RESULT_SCHEMA_VERSION);
+
+  const plan = createParityPlan(inspection);
+  const evidence = plan.rows.map((row) => `PASS ${row.id} | core contract test`).join('\n');
+  const comparison = compareParity(plan, evidence);
+  assert.equal(comparison.kind, PARITY_COMPARISON_KIND);
+  assert.equal(comparison.schemaVersion, RESULT_SCHEMA_VERSION);
+  assert.equal(comparison.achieved, true);
+
+  const search = searchRegistry('registry');
+  assert.equal(search.kind, SEARCH_KIND);
+  assert.equal(search.schemaVersion, RESULT_SCHEMA_VERSION);
+
+  const out = path.join(tempDir(t), 'extracted');
+  const extraction = extractMod(FIXTURE, out);
+  assert.equal(extraction.kind, EXTRACTION_KIND);
+  assert.equal(extraction.schemaVersion, RESULT_SCHEMA_VERSION);
+  assert.ok(extraction.files.length > 0);
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Dependency-free stdio MCP server for horizon-port-kit.
-// Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. Diagnostics go to stderr.
+// Speaks JSON-RPC 2.0 on stdin/stdout using either newline-delimited JSON or
+// Content-Length framing, detected per message. Diagnostics go to stderr.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -204,20 +205,31 @@ async function callTool(name, args = {}) {
       throw new Error('parity action must be "plan" or "compare"');
     }
     case 'search': {
-      const query = typeof args.query === 'string' ? args.query : '';
+      // The schema declares query required. An empty string stays valid
+      // because it matches every entry, but a missing or non-string query is
+      // rejected like the CLI's missing <query> usage error.
+      if (typeof args.query !== 'string') throw new Error('Missing required string argument: query');
+      const query = args.query;
+      if (args.limit !== undefined && !Number.isInteger(args.limit)) throw new Error('limit must be an integer');
+      if (args.launcherTimeout !== undefined && (!Number.isInteger(args.launcherTimeout) || args.launcherTimeout < 1)) {
+        throw new Error('launcherTimeout must be a positive integer');
+      }
+      if (args.onlineLimit !== undefined && (!Number.isInteger(args.onlineLimit) || args.onlineLimit < 1 || args.onlineLimit > 25)) {
+        throw new Error('onlineLimit must be an integer from 1 to 25');
+      }
       const sources = Array.isArray(args.sources) ? args.sources : [];
       const searchOptions = {
         roots: Array.isArray(args.roots) ? args.roots : [],
         index: typeof args.index === 'string' ? args.index : null,
-        limit: Number.isInteger(args.limit) ? args.limit : undefined,
+        limit: args.limit,
         launcher: args.launcher === true,
-        launcherTimeout: Number.isInteger(args.launcherTimeout) ? args.launcherTimeout : undefined,
+        launcherTimeout: args.launcherTimeout,
       };
       const result = sources.length
         ? await searchRegistryOnline(query, {
           ...searchOptions,
           sources,
-          onlineLimit: Number.isInteger(args.onlineLimit) ? args.onlineLimit : undefined,
+          onlineLimit: args.onlineLimit,
         })
         : searchRegistry(query, searchOptions);
       return asText(result);
@@ -233,21 +245,32 @@ async function callTool(name, args = {}) {
   }
 }
 
-function send(message) {
-  process.stdout.write(`${JSON.stringify(message)}\n`);
+// Framing of a response matches the framing of the request that produced it.
+const LINE_FRAMING = 'line';
+const CONTENT_LENGTH_FRAMING = 'content-length';
+
+function send(message, framing) {
+  const json = JSON.stringify(message);
+  if (framing === CONTENT_LENGTH_FRAMING) {
+    const body = Buffer.from(json, 'utf8');
+    const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'utf8');
+    process.stdout.write(Buffer.concat([header, body]));
+    return;
+  }
+  process.stdout.write(`${json}\n`);
 }
 
-function sendResult(id, result) {
-  send({ jsonrpc: '2.0', id, result });
+function sendResult(framing, id, result) {
+  send({ jsonrpc: '2.0', id, result }, framing);
 }
 
-function sendError(id, code, message) {
-  send({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+function sendError(framing, id, code, message) {
+  send({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, framing);
 }
 
-async function handleMessage(message) {
+async function handleMessage(message, framing) {
   if (!message || typeof message !== 'object' || Array.isArray(message)) {
-    sendError(null, -32600, 'Invalid Request');
+    sendError(framing, null, -32600, 'Invalid Request');
     return;
   }
   const { id, method, params } = message;
@@ -258,7 +281,7 @@ async function handleMessage(message) {
     const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
       ? requested
       : DEFAULT_PROTOCOL_VERSION;
-    sendResult(id, {
+    sendResult(framing, id, {
       protocolVersion,
       capabilities: {
         tools: { listChanged: false },
@@ -275,12 +298,12 @@ async function handleMessage(message) {
     return;
   }
   if (method === 'ping') {
-    if (!isNotification) sendResult(id, {});
+    if (!isNotification) sendResult(framing, id, {});
     return;
   }
   if (method === 'tools/list') {
     if (isNotification) return;
-    sendResult(id, { tools: TOOLS });
+    sendResult(framing, id, { tools: TOOLS });
     return;
   }
   if (method === 'tools/call') {
@@ -288,17 +311,17 @@ async function handleMessage(message) {
     const name = params?.name;
     const args = params?.arguments ?? {};
     if (typeof name !== 'string' || !TOOLS.some((tool) => tool.name === name)) {
-      sendError(id, -32602, `Unknown tool: ${String(name)}`);
+      sendError(framing, id, -32602, `Unknown tool: ${String(name)}`);
       return;
     }
     try {
       const text = await callTool(name, args);
-      sendResult(id, {
+      sendResult(framing, id, {
         content: [{ type: 'text', text }],
         isError: false,
       });
     } catch (err) {
-      sendResult(id, {
+      sendResult(framing, id, {
         content: [{ type: 'text', text: `Error: ${err.message}` }],
         isError: true,
       });
@@ -306,20 +329,36 @@ async function handleMessage(message) {
     return;
   }
   if (method === 'resources/list') {
-    if (!isNotification) sendResult(id, { resources: [] });
+    if (!isNotification) sendResult(framing, id, { resources: [] });
     return;
   }
   if (method === 'prompts/list') {
-    if (!isNotification) sendResult(id, { prompts: [] });
+    if (!isNotification) sendResult(framing, id, { prompts: [] });
     return;
   }
   if (!isNotification) {
-    sendError(id, -32601, `Method not found: ${String(method)}`);
+    sendError(framing, id, -32601, `Method not found: ${String(method)}`);
   }
 }
 
-let buffer = '';
+// stdin framing parser. It works on bytes so Content-Length is exact for
+// multi-byte UTF-8 bodies, and it is incremental: a frame may arrive in one
+// chunk, several frames may arrive in one chunk, and a frame may be split
+// across chunks. Framing is detected at the start of every message: a line
+// that looks like an HTTP-style header begins a Content-Length frame, any
+// other line is newline-delimited JSON.
+let buffer = Buffer.alloc(0);
+let pendingBody = null;
 let queue = Promise.resolve();
+
+function enqueueMessage(message, framing) {
+  queue = queue.then(() => handleMessage(message, framing)).catch((err) => {
+    process.stderr.write(`horizon-port-mcp: internal error: ${err.stack || err.message}\n`);
+    if (message && message.id !== undefined && message.id !== null) {
+      sendError(framing, message.id, -32603, `Internal error: ${err.message}`);
+    }
+  });
+}
 
 function enqueueLine(line) {
   const trimmed = line.trim();
@@ -328,27 +367,116 @@ function enqueueLine(line) {
   try {
     message = JSON.parse(trimmed);
   } catch (err) {
-    queue = queue.then(() => sendError(null, -32700, `Parse error: ${err.message}`));
+    queue = queue.then(() => sendError(LINE_FRAMING, null, -32700, `Parse error: ${err.message}`));
     return;
   }
-  queue = queue.then(() => handleMessage(message)).catch((err) => {
-    process.stderr.write(`horizon-port-mcp: internal error: ${err.stack || err.message}\n`);
-    if (message && message.id !== undefined && message.id !== null) {
-      sendError(message.id, -32603, `Internal error: ${err.message}`);
-    }
-  });
+  enqueueMessage(message, LINE_FRAMING);
 }
 
-process.stdin.setEncoding('utf8');
+function enqueueFramingError(message) {
+  queue = queue.then(() => sendError(CONTENT_LENGTH_FRAMING, null, -32700, `Parse error: ${message}`));
+}
+
+// Reads the header block of a Content-Length frame without consuming it.
+// Returns { status: 'wait' } until a full header block is buffered, then
+// { status: 'length', length, consumed } or { status: 'error', message, consumed }.
+function readFrameHeader() {
+  let offset = 0;
+  let contentLength = null;
+  let malformed = null;
+  for (;;) {
+    const newline = buffer.indexOf(0x0a, offset);
+    if (newline === -1) return { status: 'wait' };
+    const line = buffer.toString('utf8', offset, newline).replace(/\r$/, '');
+    offset = newline + 1;
+    if (line === '') {
+      if (malformed) return { status: 'error', message: malformed, consumed: offset };
+      if (contentLength === null) {
+        return { status: 'error', message: 'missing Content-Length header', consumed: offset };
+      }
+      return { status: 'length', length: contentLength, consumed: offset };
+    }
+    const header = /^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/.exec(line);
+    if (!header) {
+      malformed ??= `malformed header line: ${line}`;
+      continue;
+    }
+    if (header[1].toLowerCase() !== 'content-length') continue;
+    const value = header[2].trim();
+    if (/^\d+$/.test(value)) contentLength = Number(value);
+    else malformed ??= `invalid Content-Length header: ${line}`;
+  }
+}
+
+function pump() {
+  for (;;) {
+    if (pendingBody !== null) {
+      if (buffer.length < pendingBody) return;
+      const body = buffer.subarray(0, pendingBody);
+      buffer = buffer.subarray(pendingBody);
+      pendingBody = null;
+      let message;
+      try {
+        message = JSON.parse(body.toString('utf8'));
+      } catch (err) {
+        enqueueFramingError(`invalid JSON body: ${err.message}`);
+        continue;
+      }
+      enqueueMessage(message, CONTENT_LENGTH_FRAMING);
+      continue;
+    }
+
+    // Blank separator lines between newline-delimited messages carry no data.
+    while (buffer.length > 0) {
+      if (buffer[0] === 0x0a) {
+        buffer = buffer.subarray(1);
+        continue;
+      }
+      if (buffer[0] === 0x0d && buffer[1] === 0x0a) {
+        buffer = buffer.subarray(2);
+        continue;
+      }
+      break;
+    }
+    if (buffer.length === 0) return;
+
+    const newline = buffer.indexOf(0x0a);
+    const firstLine = buffer.toString('utf8', 0, newline === -1 ? buffer.length : newline).replace(/\r$/, '');
+    if (/^[A-Za-z][A-Za-z0-9-]*\s*:/.test(firstLine)) {
+      const header = readFrameHeader();
+      if (header.status === 'wait') return;
+      buffer = buffer.subarray(header.consumed);
+      if (header.status === 'error') {
+        enqueueFramingError(header.message);
+        continue;
+      }
+      pendingBody = header.length;
+      continue;
+    }
+    if (newline === -1) return;
+    buffer = buffer.subarray(newline + 1);
+    enqueueLine(firstLine);
+  }
+}
+
 process.stdin.on('data', (chunk) => {
-  buffer += chunk;
-  const lines = buffer.split(/\r?\n/);
-  buffer = lines.pop() ?? '';
-  for (const line of lines) enqueueLine(line);
+  buffer = Buffer.concat([buffer, chunk]);
+  pump();
 });
 process.stdin.on('end', () => {
-  if (buffer.trim()) enqueueLine(buffer);
-  buffer = '';
+  if (pendingBody !== null) {
+    enqueueFramingError(`truncated Content-Length body: expected ${pendingBody} bytes, received ${buffer.length}`);
+    pendingBody = null;
+    buffer = Buffer.alloc(0);
+  } else if (buffer.length > 0) {
+    const text = buffer.toString('utf8');
+    buffer = Buffer.alloc(0);
+    if (/^[A-Za-z][A-Za-z0-9-]*\s*:/.test(text.split(/\r?\n/, 1)[0])) {
+      enqueueFramingError('truncated header block');
+    } else {
+      enqueueLine(text);
+    }
+  }
   queue.finally(() => {
     process.exitCode = 0;
   });
