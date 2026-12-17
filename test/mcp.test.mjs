@@ -3,65 +3,132 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'src', 'mcp.mjs');
+const CLI = path.join(ROOT, 'src', 'cli.mjs');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
 
-function startServer(t) {
+function frameMessage(payload) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8');
+  return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'utf8'), body]);
+}
+
+// `framing` selects how requests are written: 'line' (default) or
+// 'content-length'. Responses are parsed by auto-detecting each message, so a
+// test can assert which framing the server used for each reply.
+function startServer(t, { framing = 'line' } = {}) {
   const child = spawn(process.execPath, [SERVER], {
     cwd: ROOT,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const pending = new Map();
   const messages = [];
+  const framings = [];
   const waiters = [];
-  let buffer = '';
-  let stdoutRaw = '';
+  const stdoutChunks = [];
+  let outBuffer = Buffer.alloc(0);
   let stderr = '';
 
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    stdoutRaw += chunk;
-    buffer += chunk;
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch (err) {
-        for (const waiter of waiters) waiter.reject(new Error(`non-JSON stdout line: ${line} (${err.message})`));
+
+  function accept(message, messageFraming) {
+    messages.push(message);
+    framings.push(messageFraming);
+    if (message.id !== undefined && message.id !== null && pending.has(message.id)) {
+      pending.get(message.id)(message);
+      pending.delete(message.id);
+    }
+    for (const waiter of [...waiters]) waiter.check();
+  }
+
+  function rejectWaiters(error) {
+    for (const waiter of [...waiters]) waiter.reject(error);
+  }
+
+  function parseStdout() {
+    for (;;) {
+      if (outBuffer.length === 0) return;
+      if (outBuffer[0] === 0x7b) { // '{': newline-delimited JSON
+        const newline = outBuffer.indexOf(0x0a);
+        if (newline === -1) return;
+        const line = outBuffer.subarray(0, newline).toString('utf8');
+        outBuffer = outBuffer.subarray(newline + 1);
+        if (!line.trim()) continue;
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch (err) {
+          rejectWaiters(new Error(`non-JSON stdout line: ${line} (${err.message})`));
+          continue;
+        }
+        accept(message, 'line');
         continue;
       }
-      messages.push(message);
-      if (message.id !== undefined && message.id !== null && pending.has(message.id)) {
-        pending.get(message.id)(message);
-        pending.delete(message.id);
+      const headerEnd = outBuffer.indexOf('\r\n\r\n');
+      if (headerEnd === -1) {
+        const head = outBuffer.subarray(0, Math.min(outBuffer.length, 32)).toString('utf8');
+        if (head.length >= 16 && !/^Content-Length:/i.test(head)) {
+          rejectWaiters(new Error(`unexpected stdout framing: ${head}`));
+        }
+        return;
       }
-      for (const waiter of [...waiters]) waiter.check();
+      const header = outBuffer.subarray(0, headerEnd).toString('utf8');
+      const lengthMatch = /(?:^|\r\n)content-length\s*:\s*(\d+)\s*$/i.exec(header);
+      if (!lengthMatch) {
+        outBuffer = outBuffer.subarray(headerEnd + 4);
+        rejectWaiters(new Error(`stdout frame without Content-Length: ${header}`));
+        continue;
+      }
+      const length = Number(lengthMatch[1]);
+      if (outBuffer.length < headerEnd + 4 + length) return;
+      const body = outBuffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString('utf8');
+      outBuffer = outBuffer.subarray(headerEnd + 4 + length);
+      let message;
+      try {
+        message = JSON.parse(body);
+      } catch (err) {
+        rejectWaiters(new Error(`non-JSON stdout frame body: ${body} (${err.message})`));
+        continue;
+      }
+      accept(message, 'content-length');
     }
+  }
+
+  child.stdout.on('data', (chunk) => {
+    stdoutChunks.push(chunk);
+    outBuffer = Buffer.concat([outBuffer, chunk]);
+    parseStdout();
   });
+
+  function writeRaw(data) {
+    child.stdin.write(data);
+  }
+
+  function writeMessage(payload) {
+    if (framing === 'content-length') writeRaw(frameMessage(payload));
+    else writeRaw(`${JSON.stringify(payload)}\n`);
+  }
 
   let nextId = 0;
   const session = {
     child,
     messages,
+    framings,
     get stderr() { return stderr; },
-    get stdoutRaw() { return stdoutRaw; },
+    get stdoutRaw() { return Buffer.concat(stdoutChunks).toString('utf8'); },
+    writeRaw,
     request(method, params) {
       const id = nextId += 1;
       const promise = new Promise((resolve) => pending.set(id, resolve));
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      writeMessage({ jsonrpc: '2.0', id, method, params });
       return promise;
     },
     notify(method, params) {
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
+      writeMessage({ jsonrpc: '2.0', method, params });
     },
     waitFor(predicate, timeoutMs = 5000) {
       const existing = messages.find(predicate);
@@ -92,7 +159,7 @@ function startServer(t) {
           child.kill('SIGKILL');
           resolve(null);
         }, 5000);
-        child.once('exit', (code) => {
+        child.once('close', (code) => {
           clearTimeout(timer);
           resolve(code);
         });
@@ -113,6 +180,21 @@ function parseToolText(response) {
   assert.equal(response.result.isError, false);
   assert.equal(response.result.content[0].type, 'text');
   return response.result.content[0].text;
+}
+
+// Runs the CLI with an argv array (no shell) and returns its parsed --json
+// document. A failed command fails the test with the captured stderr.
+function runCliJson(args) {
+  const result = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(result.status, 0, `CLI ${args.join(' ')} failed (${result.status}): ${result.stderr}`);
+  assert.equal(result.stderr, '');
+  return JSON.parse(result.stdout);
+}
+
+function assertJsonRpcOnly(session) {
+  for (const line of session.stdoutRaw.trim().split(/\r?\n/)) {
+    assert.doesNotThrow(() => JSON.parse(line));
+  }
 }
 
 test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
@@ -229,4 +311,274 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
   for (const line of server.stdoutRaw.trim().split(/\r?\n/)) {
     assert.doesNotThrow(() => JSON.parse(line));
   }
+});
+
+test('Content-Length framed initialize, tools/list and tool call', async (t) => {
+  const server = startServer(t, { framing: 'content-length' });
+
+  const initialize = await server.request('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'horizon-port-kit-test', version: '0.1.0' },
+  });
+  assert.equal(initialize.jsonrpc, '2.0');
+  assert.equal(initialize.result.protocolVersion, '2025-06-18');
+  assert.equal(initialize.result.serverInfo.name, 'horizon-port-kit');
+  assert.ok(initialize.result.capabilities.tools);
+  assert.equal(initialize.error, undefined);
+
+  server.notify('notifications/initialized', {});
+
+  const listed = await server.request('tools/list', {});
+  assert.ok(listed.result.tools.some((tool) => tool.name === 'inspect'));
+  for (const tool of listed.result.tools) {
+    assert.equal(tool.inputSchema.type, 'object');
+  }
+
+  const inspect = await server.request('tools/call', { name: 'inspect', arguments: { input: FIXTURE } });
+  const inspectData = JSON.parse(parseToolText(inspect));
+  assert.equal(inspectData.metadata.id, 'samplecraft');
+  assert.equal(inspectData.metadata.loader, 'fabric');
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assert.ok(server.messages.length >= 3);
+  assert.deepEqual([...new Set(server.framings)], ['content-length']);
+  assert.match(server.stdoutRaw, /^Content-Length: \d+\r\n\r\n\{/);
+});
+
+test('Content-Length framing parses coalesced, split and multi-byte messages', async (t) => {
+  const server = startServer(t, { framing: 'content-length' });
+
+  // Two frames in one write.
+  server.writeRaw(Buffer.concat([
+    frameMessage({ jsonrpc: '2.0', id: 701, method: 'tools/list', params: {} }),
+    frameMessage({ jsonrpc: '2.0', id: 702, method: 'ping', params: {} }),
+  ]));
+  const listed = await server.waitFor((message) => message.id === 701);
+  assert.ok(listed.result.tools.length > 0);
+  const ping = await server.waitFor((message) => message.id === 702);
+  assert.deepEqual(ping.result, {});
+
+  // One frame split across writes, with a multi-byte UTF-8 body in the reply.
+  const raw = frameMessage({
+    jsonrpc: '2.0',
+    id: 703,
+    method: 'tools/call',
+    params: { name: 'missing-é', arguments: {} },
+  });
+  server.writeRaw(raw.subarray(0, 12));
+  await new Promise((resolve) => setImmediate(resolve));
+  server.writeRaw(raw.subarray(12));
+  const failed = await server.waitFor((message) => message.id === 703);
+  assert.equal(failed.error.code, -32602);
+  assert.match(failed.error.message, /missing-é/);
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.deepEqual([...new Set(server.framings)], ['content-length']);
+});
+
+test('framing is detected per message', async (t) => {
+  const server = startServer(t);
+
+  const initialize = await server.request('initialize', {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+  });
+  assert.equal(initialize.result.protocolVersion, '2024-11-05');
+
+  server.writeRaw(frameMessage({ jsonrpc: '2.0', id: 901, method: 'ping', params: {} }));
+  const ping = await server.waitFor((message) => message.id === 901);
+  assert.deepEqual(ping.result, {});
+
+  assert.deepEqual(server.framings, ['line', 'content-length']);
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+});
+
+test('malformed Content-Length framing returns protocol errors without crashing', async (t) => {
+  const server = startServer(t, { framing: 'content-length' });
+
+  server.writeRaw('Content-Length: nope\r\n\r\n');
+  const badHeader = await server.waitFor((message) => message.error?.code === -32700);
+  assert.equal(badHeader.id, null);
+  assert.match(badHeader.error.message, /invalid Content-Length header/);
+
+  server.writeRaw('Content-Length: 4\r\n\r\nnope');
+  const badBody = await server.waitFor((message) => message.error?.message.includes('invalid JSON body'));
+  assert.equal(badBody.id, null);
+
+  server.writeRaw('Content-Type: application/json\r\n\r\n');
+  const missingLength = await server.waitFor((message) => message.error?.message.includes('missing Content-Length'));
+  assert.equal(missingLength.id, null);
+
+  server.writeRaw('Content-Length: 40\r\n\r\n{"jsonrpc":"2.0"');
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  const truncated = await server.waitFor((message) => message.error?.message.includes('truncated'));
+  assert.equal(truncated.id, null);
+  assert.deepEqual([...new Set(server.framings)], ['content-length']);
+});
+
+test('initialize echoes supported protocol versions and falls back to the default', async (t) => {
+  const server = startServer(t);
+
+  const unknown = await server.request('initialize', { protocolVersion: '1999-01-01', capabilities: {} });
+  assert.equal(unknown.result.protocolVersion, '2025-06-18');
+
+  const older = await server.request('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
+  assert.equal(older.result.protocolVersion, '2024-11-05');
+
+  const missing = await server.request('initialize', { capabilities: {} });
+  assert.equal(missing.result.protocolVersion, '2025-06-18');
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assertJsonRpcOnly(server);
+});
+
+test('unknown methods return -32601 and notifications produce no response', async (t) => {
+  const server = startServer(t);
+
+  const initialize = await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  assert.equal(initialize.error, undefined);
+
+  server.notify('notifications/initialized', {});
+  server.notify('notifications/unknown-method', {});
+  const ping = await server.request('ping', {});
+  assert.deepEqual(ping.result, {});
+  // Both notifications were silent: only the initialize and ping replies exist.
+  assert.equal(server.messages.length, 2);
+  assert.ok(server.messages.every((message) => !('method' in message)));
+
+  const unknownMethod = await server.request('resources/subscribe', { uri: 'horizon://x' });
+  assert.equal(unknownMethod.error.code, -32601);
+  assert.match(unknownMethod.error.message, /Method not found/);
+  assert.equal(unknownMethod.jsonrpc, '2.0');
+
+  server.notify('notifications/another-unknown', {});
+  const pingAgain = await server.request('ping', {});
+  assert.deepEqual(pingAgain.result, {});
+  assert.equal(server.messages.filter((message) => message.id === undefined || message.id === null).length, 0);
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assertJsonRpcOnly(server);
+});
+
+test('tool argument validation fails cleanly and unknown tools return -32602', async (t) => {
+  const server = startServer(t);
+  await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+
+  const call = (name, args) => server.request('tools/call', { name, arguments: args });
+
+  const unknownTool = await call('nope', {});
+  assert.equal(unknownTool.error.code, -32602);
+  assert.match(unknownTool.error.message, /Unknown tool/);
+
+  for (const name of ['inspect', 'classify', 'report']) {
+    const response = await call(name, {});
+    assert.equal(response.result.isError, true, `${name} should reject missing input`);
+    assert.match(response.result.content[0].text, /Missing required string argument: input/);
+  }
+
+  const extractNoInput = await call('extract', {});
+  assert.equal(extractNoInput.result.isError, true);
+  assert.match(extractNoInput.result.content[0].text, /Missing required string argument: input/);
+
+  const extractNoOut = await call('extract', { input: FIXTURE });
+  assert.equal(extractNoOut.result.isError, true);
+  assert.match(extractNoOut.result.content[0].text, /Missing required string argument: out/);
+
+  const parityNoAction = await call('parity', {});
+  assert.equal(parityNoAction.result.isError, true);
+  assert.match(parityNoAction.result.content[0].text, /parity action must be "plan" or "compare"/);
+
+  const parityBadAction = await call('parity', { action: 'check', input: FIXTURE });
+  assert.equal(parityBadAction.result.isError, true);
+  assert.match(parityBadAction.result.content[0].text, /parity action must be "plan" or "compare"/);
+
+  const parityPlanNoInput = await call('parity', { action: 'plan' });
+  assert.equal(parityPlanNoInput.result.isError, true);
+  assert.match(parityPlanNoInput.result.content[0].text, /Missing required string argument: input/);
+
+  const compareNoPlan = await call('parity', { action: 'compare' });
+  assert.equal(compareNoPlan.result.isError, true);
+  assert.match(compareNoPlan.result.content[0].text, /requires plan or planPath/);
+
+  const compareNoEvidence = await call('parity', { action: 'compare', plan: { rows: [] } });
+  assert.equal(compareNoEvidence.result.isError, true);
+  assert.match(compareNoEvidence.result.content[0].text, /requires evidence or evidencePath/);
+
+  const invalidLimit = await call('search', { query: 'registry', limit: 0 });
+  assert.equal(invalidLimit.result.isError, true);
+  assert.match(invalidLimit.result.content[0].text, /local mod limit must be a positive integer or null/);
+
+  // search declares query required but accepts an empty string, which matches
+  // every entry. Non-integer or out-of-range options are rejected, not ignored.
+  const searchNoQuery = await call('search', {});
+  assert.equal(searchNoQuery.result.isError, true);
+  assert.match(searchNoQuery.result.content[0].text, /Missing required string argument: query/);
+  const searchEmpty = await call('search', { query: '' });
+  assert.equal(searchEmpty.result.isError, false);
+  assert.equal(JSON.parse(parseToolText(searchEmpty)).kind, 'horizon-port-search');
+  for (const args of [
+    { query: 'x', limit: 'many' },
+    { query: 'x', launcherTimeout: 0 },
+    { query: 'x', onlineLimit: 26 },
+  ]) {
+    const response = await call('search', args);
+    assert.equal(response.result.isError, true, `search should reject ${JSON.stringify(args)}`);
+  }
+  const envNoVersions = await call('env', { runVersions: false });
+  assert.equal(envNoVersions.result.isError, false);
+  assert.equal(JSON.parse(parseToolText(envNoVersions)).kind, 'horizon-port-env-probe');
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assertJsonRpcOnly(server);
+});
+
+test('CLI --json and MCP tool results are deep-equal', async (t) => {
+  const server = startServer(t);
+  await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  server.notify('notifications/initialized', {});
+
+  const mcpJson = async (name, args) => JSON.parse(parseToolText(await server.request('tools/call', { name, arguments: args })));
+
+  assert.deepEqual(await mcpJson('inspect', { input: FIXTURE }), runCliJson(['inspect', FIXTURE, '--json']));
+  assert.deepEqual(await mcpJson('classify', { input: FIXTURE }), runCliJson(['classify', FIXTURE, '--json']));
+
+  const cliPlan = runCliJson(['parity', 'plan', FIXTURE, '--json']);
+  assert.deepEqual(await mcpJson('parity', { action: 'plan', input: FIXTURE }), cliPlan);
+
+  // parity compare through file paths: the plan and evidence are written once
+  // and read by both the CLI and the MCP server.
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-mcp-parity-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const planPath = path.join(temp, 'plan.json');
+  fs.writeFileSync(planPath, `${JSON.stringify(cliPlan, null, 2)}\n`, 'utf8');
+  const evidencePath = path.join(temp, 'evidence.txt');
+  fs.writeFileSync(evidencePath, `${cliPlan.rows.map((row) => `PASS ${row.id} | cli mcp parity`).join('\n')}\n`, 'utf8');
+  const cliCompare = runCliJson(['parity', 'compare', planPath, evidencePath, '--json']);
+  const mcpCompare = await mcpJson('parity', { action: 'compare', planPath, evidencePath });
+  assert.deepEqual(mcpCompare, cliCompare);
+  assert.equal(mcpCompare.achieved, true);
+  assert.equal(mcpCompare.result, 'PARITY ACHIEVED');
+
+  assert.deepEqual(
+    await mcpJson('search', { query: 'registry', roots: [FIXTURE] }),
+    runCliJson(['search', 'registry', '--root', FIXTURE, '--json']),
+  );
+  assert.deepEqual(await mcpJson('env', { runVersions: false }), runCliJson(['env', '--no-versions', '--json']));
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assertJsonRpcOnly(server);
 });

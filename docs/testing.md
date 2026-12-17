@@ -35,8 +35,8 @@ node test/run-tests.mjs
 | Path | Covers |
 | --- | --- |
 | `test/core.test.mjs` | Inspection, classification, API and hook mapping schema, extraction, parity plan and compare, search, environment probe and reports |
-| `test/cli.test.mjs` | CLI commands, JSON output, extract and parity flow, usage errors |
-| `test/mcp.test.mjs` | Scripted stdio MCP initialize, notifications, tools/list, tools/call, errors and stdout cleanliness |
+| `test/cli.test.mjs` | CLI commands, JSON document contracts, exit codes, paths with spaces, relative paths, overwrite guards and failure cleanup |
+| `test/mcp.test.mjs` | Scripted stdio MCP initialize with protocol version negotiation and fallback, silent notifications, unknown methods, tools/list, tools/call, tool argument validation, error codes, framing, stdout cleanliness and CLI/MCP result parity |
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
@@ -92,6 +92,7 @@ digests only, never file bodies or absolute temporary paths.
 These supplement the suite and do not replace it:
 
 ```sh
+node src/cli.mjs help
 node src/cli.mjs inspect test/fixtures/sample-mod
 node src/cli.mjs classify test/fixtures/sample-mod
 node src/cli.mjs report test/fixtures/sample-mod
@@ -101,6 +102,14 @@ node test/run-tests.mjs
 ```
 
 For MCP changes, the scripted test in `test/mcp.test.mjs` sends raw JSON-RPC
-lines to `node src/mcp.mjs` and checks initialize, tools/list, inspect,
-classify, report, parity plan, parity compare, search, env and error paths.
-Stdout must contain JSON-RPC messages only. Diagnostics belong on stderr.
+messages to `node src/mcp.mjs` and checks initialize with supported and unknown
+protocol versions, notifications that produce no response, unknown methods
+(-32601), tools/list, inspect, classify, report, extract, parity plan, parity
+compare, search and env, unknown tools (-32602), missing or invalid tool
+arguments, and that parsed MCP tool text deep-equals CLI `--json` output for
+inspect, classify, parity plan, parity compare through file paths, search and
+env. It covers both newline-delimited and Content-Length framing, frames
+coalesced in one chunk, frames split across chunks, a multi-byte body,
+per-message framing detection and malformed or truncated Content-Length
+errors. Stdout must contain JSON-RPC messages only. Diagnostics belong on
+stderr, and the server exits 0 after stdin ends.

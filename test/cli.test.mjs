@@ -10,18 +10,44 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'src', 'cli.mjs');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
 
-function runCli(args, env = null) {
+function runCli(args, env = null, cwd = ROOT) {
   return spawnSync(process.execPath, [CLI, ...args], {
-    cwd: ROOT,
+    cwd,
     encoding: 'utf8',
     env: env ? { ...process.env, ...env } : undefined,
   });
 }
 
-function tempDir(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-cli-'));
+function runJson(args, cwd = ROOT) {
+  const result = runCli([...args, '--json'], null, cwd);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+function tempDir(t, prefix = 'hzk-cli-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+function copyFixture(t, parent, name = 'sample-mod') {
+  const dir = path.join(parent, name);
+  fs.cpSync(FIXTURE, dir, { recursive: true });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function listTree(root) {
+  const entries = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else entries.push(path.relative(root, full).split(path.sep).join('/'));
+    }
+  };
+  walk(root);
+  return entries.sort();
 }
 
 test('CLI inspect, classify and report run against the fixture', () => {
@@ -165,4 +191,273 @@ test('CLI search and env commands work and usage errors exit 2', (t) => {
   const missingOut = runCli(['extract', FIXTURE]);
   assert.equal(missingOut.status, 2);
   assert.ok(missingOut.stderr.includes('missing --out'));
+});
+
+test('CLI help forms exit 0 and print usage', () => {
+  for (const args of [[], ['help'], ['--help'], ['-h']]) {
+    const result = runCli(args);
+    assert.equal(result.status, 0, `${args.join(' ') || '(no args)'}: ${result.stderr}`);
+    assert.match(result.stdout, /Usage:/);
+    assert.match(result.stdout, /horizon-port <command> \[options\]/);
+    assert.equal(result.stderr, '');
+  }
+});
+
+test('CLI usage errors exit 2 with a message and no stdout', () => {
+  const cases = [
+    [['frobnicate'], /unknown command/],
+    [['inspect'], /inspect: missing <path>/],
+    [['classify'], /classify: missing <path>/],
+    [['report'], /report: missing <path>/],
+    [['extract', FIXTURE], /extract: missing --out <dir>/],
+    [['extract', FIXTURE, '--out'], /missing value for --out/],
+    [['inspect', FIXTURE, 'extra'], /inspect: expected one input path/],
+    [['inspect', FIXTURE, '--wat'], /unknown option/],
+    [['parity'], /parity: expected subcommand/],
+    [['parity', 'plan'], /parity plan: missing <path>/],
+    [['parity', 'compare', 'only-one'], /parity compare: expected <plan\.json> <evidence\.txt>/],
+    [['search'], /search: missing <query>/],
+    [['search', 'x', '--limit', '0'], /search: --limit must be a positive integer/],
+    [['search', 'x', '--launcher-timeout', 'nope'], /search: --launcher-timeout must be a positive integer/],
+    [['search', 'x', '--online-limit', '26'], /search: --online-limit must be an integer from 1 to 25/],
+    [['env', 'extra'], /env: unexpected positional arguments/],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = runCli(args);
+    const label = args.join(' ');
+    assert.equal(result.status, 2, `${label}: ${result.stderr}`);
+    assert.equal(result.stdout, '', label);
+    assert.match(result.stderr, /^horizon-port: /, label);
+    assert.match(result.stderr, pattern, label);
+  }
+});
+
+test('CLI runtime errors exit 1 with an actionable message and no stdout', (t) => {
+  const dir = tempDir(t);
+  const missing = path.join(dir, 'missing mod.jar');
+  const missingHmod = path.join(dir, 'missing mod.hmod');
+  const planPath = path.join(dir, 'plan.json');
+  const evidencePath = path.join(dir, 'evidence.txt');
+  const plan = runCli(['parity', 'plan', FIXTURE, '--out', planPath]);
+  assert.equal(plan.status, 0, plan.stderr);
+  fs.writeFileSync(evidencePath, 'PASS PAR-001 | cli test\n');
+  const badPlanPath = path.join(dir, 'bad-plan.json');
+  fs.writeFileSync(badPlanPath, '{not json');
+  const badMechanicsPath = path.join(dir, 'bad-mechanics.json');
+  fs.writeFileSync(badMechanicsPath, '{not json');
+  const textInput = path.join(dir, 'notes.txt');
+  fs.writeFileSync(textInput, 'not a mod');
+  const neverPlan = path.join(dir, 'never.json');
+
+  const cases = [
+    [['inspect', missing], /Not found:/],
+    [['inspect', missingHmod], /Not found:/],
+    [['classify', missing], /Not found:/],
+    [['report', missing], /Not found:/],
+    [['extract', missing, '--out', path.join(dir, 'out-missing')], /Not found:/],
+    [['inspect', textInput], /Expected a directory or one of/],
+    [['parity', 'plan', missing, '--out', neverPlan], /Not found:/],
+    [['parity', 'compare', path.join(dir, 'no-plan.json'), evidencePath], /Could not read plan/],
+    [['parity', 'compare', planPath, path.join(dir, 'no-evidence.txt')], /Could not read evidence/],
+    [['parity', 'compare', badPlanPath, evidencePath], /Invalid plan JSON/],
+    [['parity', 'plan', FIXTURE, '--mechanics', badMechanicsPath], /Invalid mechanics JSON/],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = runCli(args);
+    const label = args.join(' ');
+    assert.equal(result.status, 1, `${label}: ${result.stderr}`);
+    assert.equal(result.stdout, '', label);
+    assert.match(result.stderr, /^horizon-port: /, label);
+    assert.match(result.stderr, pattern, label);
+  }
+  assert.ok(!fs.existsSync(neverPlan), 'a failed parity plan must not write its output file');
+  assert.ok(!fs.existsSync(path.join(dir, 'out-missing')), 'a failed extract must not create its output');
+});
+
+test('CLI JSON documents parse with their documented kind and schemaVersion', (t) => {
+  const dir = tempDir(t);
+  const inspect = runJson(['inspect', FIXTURE]);
+  assert.equal(inspect.kind, 'horizon-port-inspection');
+  assert.equal(inspect.schemaVersion, 1);
+  assert.equal(inspect.input, path.resolve(FIXTURE));
+  assert.equal(inspect.metadata.id, 'samplecraft');
+
+  const classify = runJson(['classify', FIXTURE]);
+  assert.equal(classify.kind, 'horizon-port-classification');
+  assert.equal(classify.schemaVersion, 1);
+  assert.equal(classify.classification, 'Partly');
+
+  const report = runJson(['report', FIXTURE]);
+  assert.ok(report.report.startsWith('# Horizon Port Report:'));
+  assert.equal(report.inspection.kind, 'horizon-port-inspection');
+  assert.equal(report.classification.kind, 'horizon-port-classification');
+  assert.equal(report.plan.kind, 'horizon-port-parity-plan');
+  assert.ok(Array.isArray(report.mapping.mappings));
+
+  const out = path.join(dir, 'extracted');
+  const extract = runJson(['extract', FIXTURE, '--out', out, '--inventory']);
+  assert.equal(extract.kind, 'horizon-port-extraction');
+  assert.equal(extract.schemaVersion, 1);
+  assert.equal(extract.outDir, out);
+  assert.equal(extract.reportPath, path.join(out, 'extraction-report.txt'));
+  assert.deepEqual(extract.files, [...extract.files].sort());
+  assert.deepEqual(Object.keys(extract.digests).sort(), [...extract.files].sort());
+  assert.ok(!extract.report.includes(dir));
+  assert.equal(extract.inventory.total, extract.inventory.files.length);
+  assert.equal(
+    extract.inventory.counts.java + extract.inventory.counts.kotlin + extract.inventory.counts.class,
+    extract.inventory.total,
+  );
+  assert.ok(!extract.inventory.report.includes(dir));
+  assert.ok(extract.inventory.files.every((file) => file.path && file.kind && file.sha256 && file.bytes >= 0));
+
+  const planPath = path.join(dir, 'plan.json');
+  const plan = runJson(['parity', 'plan', FIXTURE, '--out', planPath]);
+  assert.equal(plan.kind, 'horizon-port-parity-plan');
+  assert.equal(plan.schemaVersion, 1);
+  assert.match(plan.planDigest, /^sha256:[0-9a-f]{64}$/);
+  const evidencePath = path.join(dir, 'evidence.txt');
+  fs.writeFileSync(evidencePath, plan.rows.map((row) => `PASS ${row.id} | cli contract test`).join('\n'));
+  const compare = runJson(['parity', 'compare', planPath, evidencePath]);
+  assert.equal(compare.kind, 'horizon-port-parity-comparison');
+  assert.equal(compare.schemaVersion, 1);
+  assert.equal(compare.achieved, true);
+
+  const search = runJson(['search', 'registry']);
+  assert.equal(search.kind, 'horizon-port-search');
+  assert.equal(search.schemaVersion, 1);
+  assert.equal(search.summary.total, search.results.length);
+
+  const env = runJson(['env', '--no-versions']);
+  assert.equal(env.kind, 'horizon-port-env-probe');
+  assert.equal(env.schemaVersion, 1);
+});
+
+test('CLI accepts paths with spaces without shell quoting', (t) => {
+  const dir = tempDir(t, 'hzk cli ');
+  const input = copyFixture(t, dir, 'sample mod');
+  const out = path.join(dir, 'extract out');
+
+  const inspect = runJson(['inspect', input]);
+  assert.equal(inspect.metadata.id, 'samplecraft');
+
+  const extract = runCli(['extract', input, '--inventory', `--out=${out}`]);
+  assert.equal(extract.status, 0, extract.stderr);
+  assert.ok(fs.existsSync(path.join(out, 'resources', 'fabric.mod.json')));
+  assert.ok(fs.existsSync(path.join(out, 'inventory-report.txt')));
+  for (const reportName of ['extraction-report.txt', 'inventory-report.txt']) {
+    const text = fs.readFileSync(path.join(out, reportName), 'utf8');
+    assert.ok(!text.includes(dir), `${reportName} leaked a temporary path`);
+    assert.ok(!text.includes(out), `${reportName} leaked the output path`);
+  }
+
+  const planPath = path.join(dir, 'plan file.json');
+  const plan = runCli(['parity', 'plan', input, '--out', planPath]);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.ok(!plan.stdout.includes(dir));
+  const planObject = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+  const evidencePath = path.join(dir, 'evidence file.txt');
+  fs.writeFileSync(evidencePath, planObject.rows.map((row) => `PASS ${row.id} | spaces`).join('\n'));
+  const compare = runCli(['parity', 'compare', planPath, evidencePath]);
+  assert.equal(compare.status, 0, compare.stderr);
+  assert.ok(compare.stdout.includes('Result: PARITY ACHIEVED'));
+
+  const report = runCli(['report', input]);
+  assert.equal(report.status, 0, report.stderr);
+  assert.ok(!report.stdout.includes(dir));
+
+  const search = runJson(['search', 'samplecraft', '--root', input]);
+  assert.ok(search.results.some((item) => item.kind === 'mod' && item.id === 'samplecraft'));
+
+  const gameDir = path.join(dir, 'game dir');
+  fs.mkdirSync(gameDir);
+  const env = runJson(['env', '--no-versions', '--game', gameDir]);
+  assert.equal(env.paths.gameDir.path, gameDir);
+  assert.equal(env.paths.gameDir.source, 'option');
+});
+
+test('CLI resolves relative input and output paths against the working directory', (t) => {
+  const dir = tempDir(t);
+  copyFixture(t, dir, 'mod');
+
+  const inspect = runJson(['inspect', 'mod'], dir);
+  assert.equal(inspect.input, path.join(dir, 'mod'));
+
+  const extract = runJson(['extract', './mod', '--out', 'out dir'], dir);
+  assert.equal(extract.outDir, path.resolve(dir, 'out dir'));
+  assert.ok(fs.existsSync(path.join(dir, 'out dir', 'extraction-report.txt')));
+
+  const plan = runCli(['parity', 'plan', 'mod', '--out', 'plan.json'], null, dir);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.ok(fs.existsSync(path.join(dir, 'plan.json')));
+
+  const search = runJson(['search', 'samplecraft', '--root', 'mod'], dir);
+  assert.ok(search.results.some((item) => item.kind === 'mod' && item.id === 'samplecraft'));
+});
+
+test('CLI extract refuses to overwrite without --force and keeps the old output', (t) => {
+  const dir = tempDir(t);
+  const out = path.join(dir, 'extracted');
+  const first = runCli(['extract', FIXTURE, '--out', out]);
+  assert.equal(first.status, 0, first.stderr);
+  const reportPath = path.join(out, 'extraction-report.txt');
+  const reportBefore = fs.readFileSync(reportPath, 'utf8');
+  const sentinel = path.join(out, 'sentinel.txt');
+  fs.writeFileSync(sentinel, 'keep me');
+
+  const refused = runCli(['extract', FIXTURE, '--out', out]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /Output already exists/);
+  assert.ok(refused.stderr.includes(out));
+  assert.match(refused.stderr, /--force/);
+  assert.equal(fs.readFileSync(reportPath, 'utf8'), reportBefore);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'keep me');
+
+  const forced = runCli(['extract', FIXTURE, '--out', out, '--force']);
+  assert.equal(forced.status, 0, forced.stderr);
+  assert.ok(!fs.existsSync(sentinel), '--force must replace the previous output');
+
+  const input = copyFixture(t, dir, 'input mod');
+  const inside = runCli(['extract', input, '--out', path.join(input, 'inside')]);
+  assert.equal(inside.status, 1);
+  assert.match(inside.stderr, /inside the input/);
+  assert.ok(!fs.existsSync(path.join(input, 'inside')));
+
+  const contains = runCli(['extract', input, '--out', dir]);
+  assert.equal(contains.status, 1);
+  assert.match(contains.stderr, /contains the input/);
+});
+
+test('CLI failures leave no partial output, staging directory or changed input tree', (t) => {
+  const dir = tempDir(t);
+  const input = copyFixture(t, dir, 'sample mod');
+  const treeBefore = listTree(input);
+  const missing = path.join(dir, 'missing.jar');
+
+  const out = path.join(dir, 'failed out');
+  const failed = runCli(['extract', missing, '--out', out]);
+  assert.equal(failed.status, 1);
+  assert.ok(!fs.existsSync(out));
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((name) => name.startsWith(`.${path.basename(out)}.tmp-`)),
+    [],
+  );
+
+  const planPath = path.join(dir, 'never.json');
+  const failedPlan = runCli(['parity', 'plan', missing, '--out', planPath]);
+  assert.equal(failedPlan.status, 1);
+  assert.ok(!fs.existsSync(planPath));
+
+  const indexMissing = runJson(['search', 'registry', '--index', path.join(dir, 'no-index.json')]);
+  assert.match(indexMissing.index.error, /missing or not valid JSON/);
+  assert.ok(!fs.existsSync(path.join(dir, 'no-index.json')));
+  const indexMissingText = runCli(['search', 'registry', '--index', path.join(dir, 'no-index.json')]);
+  assert.equal(indexMissingText.status, 0);
+  assert.match(indexMissingText.stdout, /^Index: .*missing or not valid JSON/m);
+
+  assert.equal(runCli(['extract', input, '--out', path.join(dir, 'ok out')]).status, 0);
+  assert.equal(runCli(['report', input]).status, 0);
+  assert.equal(runCli(['parity', 'plan', input, '--out', path.join(dir, 'ok plan.json')]).status, 0);
+  assert.deepEqual(listTree(input), treeBefore, 'commands must not write into the input tree');
 });

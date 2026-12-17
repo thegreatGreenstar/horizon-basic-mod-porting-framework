@@ -41,6 +41,7 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
     'docs/porting-playbook.md',
     'docs/research-notes.md',
     'docs/env-probe.md',
+    'docs/cli.md',
     'docs/policy.md',
     'docs/parity-plan-schema.md',
     'docs/todo.md',
