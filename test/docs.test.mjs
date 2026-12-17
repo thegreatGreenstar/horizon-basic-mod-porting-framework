@@ -115,6 +115,9 @@ test('pilot selection records three tiers, licences and evidence sources', () =>
   }
   assert.match(flat, /outside this repository/);
   assert.match(flat, /nothing from the workspace is committed/i);
+  assert.match(flat, /## Triage results/);
+  for (const number of ['#119', '#120', '#121']) assert.ok(flat.includes(number), `missing pilot brief ${number}`);
+  assert.match(flat, /no toolkit bug was observed/i);
   const record = fs.readFileSync(path.join(ROOT, 'docs/pilot-ports.md'));
   assert.equal(record.includes(0), false, 'the pilot record must be text');
   assert.doesNotMatch(record.toString('utf8'), /UEsDB|JVBERi0|data:[a-z/+]+;base64/, 'the pilot record must not embed a mod binary');
