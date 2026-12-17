@@ -29,6 +29,32 @@ test('skills have valid frontmatter and required phase commands', () => {
   }
 });
 
+test('skill examples are real transcripts and licence gates match policy', () => {
+  for (const name of ['triage', 'convert', 'build-verify', 'parity']) {
+    const file = `skills/${name}/SKILL.md`;
+    const text = read(file);
+    const example = text.match(/## Example\n([\s\S]*)$/);
+    assert.ok(example, `${file} has no Example section`);
+    const block = example[1].match(/```(?:text|sh)\n([\s\S]*?)```/);
+    assert.ok(block, `${file} example is not a fenced transcript`);
+    const transcript = block[1];
+    assert.match(transcript, /^\$ .+/m, `${file} example has no command line`);
+    assert.doesNotMatch(transcript, /\/home\/|\/Users\/|\/tmp\/|[A-Za-z]:\\|\bgreenstar\b/, `${file} example leaks a machine path`);
+    for (const match of text.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+      const target = match[1];
+      if (/^(?:https?:|#|mailto:)/.test(target)) continue;
+      const [rel] = target.split('#');
+      assert.ok(fs.existsSync(path.resolve(ROOT, 'skills', name, rel)), `${file} links to missing ${rel}`);
+    }
+  }
+  for (const name of ['triage', 'convert']) {
+    const text = read(`skills/${name}/SKILL.md`);
+    for (const needle of ['Licence and clean-room gate', 'docs/policy.md', 'Permissive', 'Copyleft', 'All rights reserved', 'No-derivatives', 'Unknown']) {
+      assert.match(text, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `${name} licence gate missing ${needle}`);
+    }
+  }
+});
+
 test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   const agents = fs.lstatSync(path.join(ROOT, 'AGENTS.md'));
   assert.ok(agents.isFile());

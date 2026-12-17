@@ -22,6 +22,28 @@ assets or port crate to this repository.
 - parity plan JSON with row ids such as `PAR-001`;
 - local environment probe output from `skills/build-verify`.
 
+## Licence and clean-room gate
+
+Before writing code, confirm the triage licence decision against
+[docs/policy.md](../../docs/policy.md):
+
+- Permissive or copyleft open source: source may be read for requirements and
+  the original may be run as an oracle, but the Rust implementation is still
+  written independently. Publish under the original terms with attribution and
+  `ported_from`, or with the required notices for copyleft.
+- All rights reserved or no licence file: use jar metadata, resources, public
+  docs and observed behaviour only. Do not copy code. Publish only an
+  independently written port after checking the legal position.
+- No-derivatives or non-commercial: private research and observation only,
+  never published without written permission.
+- Unknown: treat as all rights reserved until verified, and record the
+  maintainer decision.
+- Never vendor, copy or closely paraphrase Horizon-Translator code, and never
+  copy Horizon source without checking its licence.
+
+Record the licence decision, the evidence source and the `ported_from` fields
+in the manifest and the issue notes.
+
 ## Steps
 
 1. Create the Horizon package layout. A `.hmod` is a zip whose root contains
@@ -86,3 +108,28 @@ assets or port crate to this repository.
 - Do not include real mod assets or game content in this repository. Work in a
   separate port workspace.
 - Do not silently enable native trust flags.
+
+## Example
+
+Captured from the current CLI on the synthetic fixture (one digest line elided
+with `...`):
+
+```text
+$ horizon-port extract test/fixtures/sample-mod --out extracted --force
+# Horizon port kit extraction report
+# Deterministic output: sorted relative paths and SHA-256 digests, no timestamps.
+mod: samplecraft (SampleCraft) version=1.2.3 loader=fabric
+manifest: fabric.mod.json
+assets: 2
+data: 2
+files: 6
+sha256 645d646d3cf54d5e83f7ac03f667624ba749ed295211347efbf4044f24a8d358  assets/samplecraft/lang/en_us.json
+...
+sha256 5d23728265080fcc6bbf879e9ee6049cae422840344720959c41b9be3d0dcf91  data/samplecraft/loot_tables/blocks/ruby_ore.json
+sha256 0608875609b3c6442009dba66c50bf7ec3ce2ff85a03cf87cac17fe6421bc45d  data/samplecraft/recipes/ruby_block.json
+sha256 0e6a2b95dbf5df1d8e1f4faff1118c349ab82dfd83e545511a9da321b5d971dc  fabric.mod.json
+sha256 e1386dc06b28cd12b6ca7d27aae24cd040522d09ad6e256b6ec8399e28db848c  samplecraft.mixins.json
+```
+
+The out directory is a workspace path and never appears in the report.
+

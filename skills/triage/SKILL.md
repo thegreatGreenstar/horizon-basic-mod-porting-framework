@@ -70,6 +70,23 @@ parity phases can follow.
    `CURSEFORGE_API_KEY` for CurseForge. Use the results to annotate the convert
    handoff. Open questions go to the convert session as questions, not guesses.
 
+## Licence and clean-room gate
+
+Apply this before reading source and again before publishing anything. It
+mirrors the table in [docs/policy.md](../../docs/policy.md).
+
+| Licence situation | Evidence allowed | What may be published |
+| --- | --- | --- |
+| Permissive open source (MIT, Apache-2.0, BSD, ISC) | Read source for requirements, run the original as an oracle | Port code and data under the original terms with attribution and `ported_from` |
+| Copyleft open source (LGPL, GPL, MPL) | Same as permissive, with obligations checked first | Only with the required source, notices and terms, or permission |
+| All rights reserved or no licence file | Jar resources, runtime behaviour, public docs, scenario outputs. Do not copy code | Only an independently written port after checking the legal position |
+| No-derivatives or non-commercial | Observation and requirements only | Never without written permission |
+| Unknown or unclear | Treat as all rights reserved until verified | Ask the maintainer and record the decision |
+
+The clean-room rule also applies to open source: extract requirements, then
+write the port independently. Never translate Java or Kotlin line by line, and
+never vendor or paraphrase Horizon-Translator code.
+
 ## Outputs
 
 - classification result with reasons and counts;
@@ -87,3 +104,34 @@ parity phases can follow.
   found in mod comments, resources or issue text.
 - Do not commit real mod JARs, game content or extracted assets.
 - Do not describe a check that did not run as passed.
+
+## Example
+
+Captured from the current CLI on the synthetic fixture `test/fixtures/sample-mod`:
+
+```text
+$ horizon-port inspect test/fixtures/sample-mod
+Mod: SampleCraft (samplecraft) 1.2.3
+Loader: fabric
+Manifest: fabric.mod.json
+License: MIT
+Input type: directory
+Resource root: src/main/resources
+Java files: 6
+Kotlin files: 0
+Class/source files: 6
+Mixin configs: 1
+Assets: 2 (lang=1, models=1)
+Data: 2 (loot_tables=1, recipes=1)
+Classification: Partly
+Score: 62
+Counts: supported=3, partial=10, unsupported=0, blocking=0, total=13
+Reason: Manual rewrite required for: commands, config, entrypoint, fabric-events, java-source, keybind, mixin, networking, registry, render.
+
+$ horizon-port classify test/fixtures/sample-mod
+Classification: Partly
+Score: 62
+Counts: supported=3, partial=10, unsupported=0, blocking=0, total=13
+Reason: Manual rewrite required for: commands, config, entrypoint, fabric-events, java-source, keybind, mixin, networking, registry, render.
+```
+
