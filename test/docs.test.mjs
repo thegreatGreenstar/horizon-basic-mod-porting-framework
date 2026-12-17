@@ -153,6 +153,9 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   const flat = (rel) => read(rel).replace(/\s+/g, ' ');
   assert.match(flat('docs/policy.md'), /support every mod in theory/i);
   assert.match(flat('docs/policy.md'), /Ported mods.*never committed here/i);
+  assert.match(flat('docs/horizon.md'), /--json` is a global launcher option/);
+  assert.ok(!flat('docs/horizon.md').includes('global flag placement is *(unverified)*'), 'the launcher JSON placement is resolved');
+  assert.match(flat('docs/research-notes.md'), /Windows and macOS Horizon home defaults are still unverified/);
   assert.match(flat('docs/policy.md'), /Ported mods stay outside this repository/i);
   const notices = flat('THIRD_PARTY_NOTICES.md');
   assert.match(notices, /Horizon.*GNU LGPL version 3/, 'notices must record the verified Horizon licence');

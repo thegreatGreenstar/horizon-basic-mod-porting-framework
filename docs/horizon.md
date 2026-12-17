@@ -210,15 +210,17 @@ the count fields.
   docs state no default home for any platform, so the Windows
   (`%LOCALAPPDATA%\horizon`) and macOS
   (`~/Library/Application Support/horizon`) layouts are platform conventions
-  marked *(unverified)* [HORIZON-INSTALL][HORIZON-LAUNCHER]. The probe reports
+  from [MS-KNOWN-FOLDERS] and [APPLE-FILE-SYSTEM] marked *(unverified)*
+  [HORIZON-INSTALL][HORIZON-LAUNCHER]. The probe reports
   `HORIZON_SDK_BASE` but never resolves it. `docs/env-probe.md` has the full
   resolution order and JSON contract.
 - Launcher commands observed include `versions [--installed]`,
   `instance list`, `mods list`, `mods search [TEXT] [--source horizon]`,
   `mods check`, `mods install`, `mods enable`, `mods disable`, `mods remove`,
   `modpack import`, `modpack port`, `native-build [--trust-native-code]`,
-  `mcp` and `agent-config`. The `--json` form is documented for launcher MCP
-  tools; the exact global flag placement is *(unverified)* [HORIZON-LAUNCHER].
+  `mcp` and `agent-config`. `--json` is a global launcher option:
+  `launcher/src/cli.rs` declares it with `#[arg(long, global = true)]`, so it
+  may follow the subcommand as the toolkit passes it [HORIZON-LAUNCHER].
 - Native building and launching require explicit trust for native code. Do not
   enable that flag silently for unknown mods.
 

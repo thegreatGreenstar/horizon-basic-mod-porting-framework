@@ -314,6 +314,24 @@ Read for task 7.1.2.2 [HORIZON-NATIVE-MIXINS][HORIZON-LICENSE]:
   `LICENSES/GPL-3.0.txt` contains the GNU GPL version 3 text. The brief's
   LGPL-3.0-or-later claim is not confirmed by the licence file.
 
+## Platform paths and launcher JSON
+
+Read for task 7.1.2.3 [HORIZON-INSTALL][HORIZON-LAUNCHER]:
+
+- `docs/modding/src/start/installing.md` at `54699dc` defines the game folder
+  as the folder that holds `options.txt` and states no default home for any
+  platform. The Windows (`%LOCALAPPDATA%\horizon`) and macOS
+  (`~/Library/Application Support/horizon`) layouts are therefore OS
+  conventions [MS-KNOWN-FOLDERS][APPLE-FILE-SYSTEM] and stay *(unverified)* as
+  Horizon behaviour. A real install or the launcher source on those platforms
+  is the next source.
+- `docs/launcher-commands.md` at `54699dc` says an MCP tool runs its command
+  with `--json` and returns what it printed, but does not show where the flag
+  goes. `launcher/src/cli.rs` at the same commit declares the top-level `Cli`
+  field `json: bool` with `#[arg(long, global = true)]`, so `--json` is a
+  global option accepted before or after the subcommand. The toolkit's
+  `horizon-launcher ... --json` calls are therefore correct.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:
@@ -321,8 +339,11 @@ These are tracked as roadmap issues under documentation and research:
 - The Part page is read. The full trait method list still needs the
   `horizon-mod-api` SDK source [HORIZON-PARTS]. The native-route mixin fields
   and kinds are verified at the pinned commit.
-- Verify Windows and macOS Horizon game home defaults on those platforms and
-  the launcher `--json` flag placement [HORIZON-INSTALL][HORIZON-LAUNCHER].
+- The launcher `--json` placement is resolved: it is a global option
+  [HORIZON-LAUNCHER]. Windows and macOS Horizon home defaults are still
+  unverified because Horizon documents no default home for any platform. The
+  next source is a real install or the launcher source on those platforms
+  [HORIZON-INSTALL].
 - Horizon licence files are read and the notices are updated. Whether the
   project grants "or later" still needs its distribution notice or repository
   metadata [HORIZON-LICENSE].
