@@ -357,3 +357,9 @@ These are tracked as roadmap issues under documentation and research:
   any request rate limit, with a key [CURSEFORGE-API].
 - Confirm the Modrinth search hit schema if it becomes formally documented
   [MODRINTH-API].
+- Run the P1 content pilot in a real Horizon client or server and prove the 40
+  blocked parity rows. The host on 2026-12-17 had the launcher and a display,
+  but no signed-in Minecraft account was available to launch a client, and the
+  EULA and server world decision belongs to the user. The package validates and
+  the metadata and licence-gate rows pass; the rest stay BLOCKED. Follow-up:
+  #124.
