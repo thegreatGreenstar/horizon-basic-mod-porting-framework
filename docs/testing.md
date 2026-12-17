@@ -42,6 +42,8 @@ action allowlist.
 | `test/parity.test.mjs` | CLI and MCP parity compare agreement for achieved and every weak evidence case |
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
 | `test/workflows.test.mjs` | Test workflow matrix, permissions, action allowlist and the PR sign-off contract |
+| `test/exports.test.mjs` | Direct calls and error paths for every exported helper and constant |
+| `test/fixture-build.test.mjs` | Deterministic rebuild of `samplecraft-1.2.3.jar` and inspection of the built jar |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
 | `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, hybrid Fabric+Forge, conflicting-id and Forge coremod manifests with loader source patterns for metadata and classification coverage |
@@ -52,8 +54,25 @@ They cover valid extraction, `..` and absolute-path entries, symlink entries,
 entry-count and size limits, a missing `unzip` binary and temp-directory
 cleanup after each failure. Malformed archives (too small, no end of central
 directory, corrupt local entry header) must fail with a clear error and leave
-no temp directory behind. Nested archive tests build jar-in-jar fixtures in
-temp directories for Fabric `META-INF/jars` and Forge `META-INF/jarjar` paths.
+no temp directory behind.
+
+The synthetic `test/fixtures/samplecraft-1.2.3.jar` is rebuilt from
+`test/fixtures/sample-mod/src/main/resources` plus a synthetic class stub:
+
+```sh
+node scripts/build-fixture-jar.mjs            # rewrite the committed fixture
+node scripts/build-fixture-jar.mjs --check    # verify it is current
+node scripts/build-fixture-jar.mjs --out /tmp/samplecraft.jar
+```
+
+The build fixes entry order, DOS timestamps and Unix modes, so two builds in
+the same runtime are byte-identical. Deflate output can differ between the zlib
+versions bundled with Node releases, so `--check` and `test/fixture-build.test.mjs`
+compare the archive entries (name, data, timestamp and mode) instead of whole-file
+bytes, and a freshly built jar is inspected like the committed fixture.
+
+Nested archive tests build jar-in-jar fixtures in temp directories for Fabric
+`META-INF/jars` and Forge `META-INF/jarjar` paths.
 They check the inner manifest and class counts with the nested jar recorded as
 the class origin, skipping jars deeper than the depth limit with a recorded
 reason, entry and size limits on nested archives, and temp-directory cleanup
