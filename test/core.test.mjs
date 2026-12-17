@@ -356,6 +356,33 @@ test('materialize reports a missing unzip binary and cleans up', (t) => {
   assert.deepEqual(fs.readdirSync(scratch), []);
 });
 
+test('inspectMod rejects malformed archives with a clear error and no temp leftovers', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const scratchBefore = fs.readdirSync(scratch);
+
+  const tooSmall = path.join(dir, 'too-small.jar');
+  fs.writeFileSync(tooSmall, 'not a zip');
+  assert.throws(() => inspectMod(tooSmall), /Not a zip archive \(too small\)/);
+
+  const noEocd = path.join(dir, 'no-eocd.jar');
+  fs.writeFileSync(noEocd, Buffer.alloc(64, 0x41));
+  assert.throws(() => inspectMod(noEocd), /Not a zip archive \(no end of central directory\)/);
+
+  // A valid central directory whose local entry header is corrupted reaches
+  // unzip and must surface its failure instead of a partial inspection.
+  const valid = makeZip(path.join(dir, 'valid.jar'), [{ name: 'a.txt', data: 'a' }]);
+  const corrupt = path.join(dir, 'corrupt.jar');
+  const bytes = fs.readFileSync(valid);
+  assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+  bytes.writeUInt32LE(0, 0);
+  fs.writeFileSync(corrupt, bytes);
+  assert.throws(() => inspectMod(corrupt), /unzip failed for .*corrupt\.jar/);
+
+  assert.deepEqual(fs.readdirSync(scratch), scratchBefore, 'failed extraction left temp files behind');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['corrupt.jar', 'no-eocd.jar', 'too-small.jar', 'valid.jar']);
+});
+
 test('inspectMod opens nested jars, records metadata and scans classes by origin', (t) => {
   const dir = tempDir(t);
   const scratch = useScratchTmp(t);
@@ -1058,6 +1085,23 @@ test('per-loader heuristics map Quilt, Forge and NeoForge signals honestly', () 
   assert.equal(coremodMapping.status, 'unsupported');
   assert.equal(coremodMapping.blocking, true);
   assert.ok(coremodMapping.evidence.some((line) => line.includes('FMLCorePlugin')));
+});
+
+test('every loader fixture classifies into its expected mapping categories', () => {
+  const expected = {
+    'quilt-mod': { classification: 'Partly', ids: ['access-widener', 'entrypoint', 'java-source', 'loader-manifest'] },
+    'forge-mod': { classification: 'Partly', ids: ['entrypoint', 'java-source', 'loader-manifest', 'neoforge-events'] },
+    'neoforge-mod': { classification: 'Partly', ids: ['access-widener', 'entrypoint', 'java-source', 'loader-manifest', 'neoforge-events'] },
+    'horizon-mod': { classification: 'Works', ids: ['horizon-native'] },
+  };
+  for (const [dir, want] of Object.entries(expected)) {
+    const inspection = inspectMod(path.join(LOADERS, dir));
+    const mapping = mapJavaToHorizon(inspection);
+    const result = classifyInspection(inspection, mapping);
+    assert.equal(result.classification, want.classification, dir);
+    assert.deepEqual(result.blockers, [], dir);
+    assert.deepEqual(mapping.mappings.map((entry) => entry.id).sort(), want.ids, dir);
+  }
 });
 
 test('extractMod writes deterministic resources, digests and report', (t) => {
