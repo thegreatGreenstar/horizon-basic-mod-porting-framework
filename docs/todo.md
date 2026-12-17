@@ -60,12 +60,16 @@ unchecked with a concrete reason written as `N/A: <reason>`. A bare `N/A`, an
 empty reason and a placeholder such as `N/A: none` fail the check, and so does
 dropping an item.
 
-`.github/workflows/pr-signoff.yml` enforces this. It runs on
-`pull_request_target` with read-only permissions, checks out the pull request's
-base commit and passes the body to `scripts/check-pr-signoff.mjs` through the
-`PR_BODY` environment variable. The workflow and checker therefore come from
-the base commit, and a pull request cannot edit the validator that judges it.
-The workflow never checks out or runs code from the pull request head.
+`.github/workflows/pr-signoff.yml` enforces this. It runs on `pull_request`
+with read-only permissions, checks out the pull request's base commit and
+passes the body to `scripts/check-pr-signoff.mjs` through the `PR_BODY`
+environment variable. The checker and the template come from the base commit,
+so a pull request cannot edit the validator that judges it, and the workflow
+never checks out or runs code from the pull request head. `pull_request_target`
+is blocked by default in public repositories [GH-PR-TARGET], so the workflow
+uses the read-only `pull_request` token. Under that event the workflow file
+itself comes from the pull request head, so the required status check and
+review are the security boundary, not the workflow file.
 
 The check runs locally too:
 
@@ -73,10 +77,8 @@ The check runs locally too:
 PR_BODY="$(gh pr view --json body -q .body)" node scripts/check-pr-signoff.mjs
 ```
 
-Because `pull_request_target` reads the workflow from the default branch, the
-check starts running only after this workflow is merged. Maintainers should
-then add the `PR sign-off / signoff` status check to the required checks in
-the `main` branch protection rule, next to the `Tests` workflow.
+Maintainers should add the `PR sign-off / signoff` status check to the required
+checks in the `main` branch protection rule, next to the `Tests` workflow.
 
 ## Labels and hierarchy
 

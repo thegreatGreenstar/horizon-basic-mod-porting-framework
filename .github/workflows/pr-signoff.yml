@@ -1,16 +1,18 @@
 name: PR sign-off
 
-# pull_request_target runs the workflow file from the default branch, and the
-# checkout below pins the base commit, so a pull request cannot change the
-# checker that judges it. The job only reads the PR body and never checks out
-# or runs code from the pull request head.
+# pull_request_target is blocked by default in public repositories since
+# December 2, 2026 [GH-PR-TARGET]. This job only reads the PR body and runs a
+# checker with a read-only token, so it uses pull_request instead. The base
+# commit is checked out for the checker and the template, and the job never
+# checks out or runs code from the pull request head. The workflow file itself
+# comes from the head under this event, so the required status check and review
+# are the security boundary, not this file.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   signoff:
