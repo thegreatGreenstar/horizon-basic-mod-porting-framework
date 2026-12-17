@@ -332,6 +332,16 @@ Read for task 7.1.2.3 [HORIZON-INSTALL][HORIZON-LAUNCHER]:
   global option accepted before or after the subcommand. The toolkit's
   `horizon-launcher ... --json` calls are therefore correct.
 
+## Wasm and native conversion
+
+- `readWasmSections()` reads a wasm binary as data, without compiling or
+  executing it. A synthetic 61 byte fixture (one `env.log` function import,
+  `run` and `memory` exports, memory min 1 max 2) is the test evidence.
+- A wasm artifact exposes imports, exports and memory limits only, so a native
+  rebuild without source is a clean-room reimplementation. The brief is
+  `docs/wasm-to-native-conversion.md`; the sized leaves are #126, #127 and
+  #128.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:
