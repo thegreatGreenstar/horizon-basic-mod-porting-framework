@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +9,72 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function read(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+const TASK_SECTIONS = ['References', 'Research', 'On-device data', 'Plan', 'How to prove it', 'Source checks', 'Gaps and open questions'];
+
+function missingTaskSections(text) {
+  return TASK_SECTIONS.filter((label) => !text.includes(label));
+}
+
+function refKeys(text) {
+  return [...text.matchAll(/^\* \*\*\[([A-Z0-9-]+)\]\*\*/gm)].map((match) => match[1]);
+}
+
+function duplicateValues(values) {
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const value of values) {
+    if (seen.has(value)) duplicates.add(value);
+    seen.add(value);
+  }
+  return [...duplicates].sort();
+}
+
+function unknownCitedKeys(text, keys) {
+  const stripped = text.replace(/`[^`]*`/g, '');
+  const cited = new Set([...stripped.matchAll(/\[([A-Z][A-Z0-9-]+)\]/g)].map((match) => match[1]));
+  return [...cited].filter((key) => key !== 'KEY' && !keys.includes(key)).sort();
+}
+
+function skillErrors(text, dirName) {
+  const errors = [];
+  const match = text.match(/^---\n([\s\S]+?)\n---\n/);
+  if (!match) return ['missing frontmatter'];
+  const frontmatter = match[1];
+  const name = frontmatter.match(/^name: (.+)$/m)?.[1];
+  if (name !== dirName) errors.push(`frontmatter name ${name ?? '(none)'} does not match directory ${dirName}`);
+  if (!/^description: .*Use it when .+$/m.test(frontmatter)) errors.push('missing description with a "Use it when" clause');
+  return errors;
+}
+
+function claudeSymlinkErrors(dir) {
+  const target = path.join(dir, 'CLAUDE.md');
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch {
+    return ['CLAUDE.md missing'];
+  }
+  if (!stat.isSymbolicLink()) return ['CLAUDE.md is not a symlink'];
+  const link = fs.readlinkSync(target);
+  const errors = [];
+  if (link !== 'AGENTS.md') errors.push(`CLAUDE.md points to ${link} instead of AGENTS.md`);
+  if (!fs.existsSync(path.resolve(dir, link))) {
+    errors.push(`CLAUDE.md target ${link} does not exist`);
+  } else if (fs.readFileSync(target, 'utf8') !== fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8')) {
+    errors.push('CLAUDE.md content differs from AGENTS.md');
+  }
+  return errors;
+}
+
+function findNode(node, predicate) {
+  if (predicate(node)) return node;
+  for (const child of node.children ?? []) {
+    const found = findNode(child, predicate);
+    if (found) return found;
+  }
+  return null;
 }
 
 test('skills have valid frontmatter and required phase commands', () => {
@@ -21,10 +88,7 @@ test('skills have valid frontmatter and required phase commands', () => {
     const file = `skills/${name}/SKILL.md`;
     assert.ok(fs.existsSync(path.join(ROOT, file)), `missing ${file}`);
     const text = read(file);
-    assert.match(text, /^---\nname: [a-z-]+\ndescription: .+\n---\n/);
-    const frontmatter = text.match(/^---\n([\s\S]+?)\n---\n/)[1];
-    assert.match(frontmatter, new RegExp(`^name: ${name}$`, 'm'));
-    assert.match(frontmatter, /^description: .*Use it when .+$/m);
+    assert.deepEqual(skillErrors(text, name), [], `${file} frontmatter is invalid`);
     for (const needle of needles) assert.ok(text.includes(needle), `${file} missing ${needle}`);
   }
 });
@@ -32,10 +96,7 @@ test('skills have valid frontmatter and required phase commands', () => {
 test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   const agents = fs.lstatSync(path.join(ROOT, 'AGENTS.md'));
   assert.ok(agents.isFile());
-  const claude = fs.lstatSync(path.join(ROOT, 'CLAUDE.md'));
-  assert.ok(claude.isSymbolicLink(), 'CLAUDE.md must be a symlink to AGENTS.md');
-  assert.equal(fs.readlinkSync(path.join(ROOT, 'CLAUDE.md')), 'AGENTS.md');
-  assert.equal(fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8'), read('AGENTS.md'));
+  assert.deepEqual(claudeSymlinkErrors(ROOT), []);
 
   const requiredDocs = [
     'docs/porting-playbook.md',
@@ -77,9 +138,7 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
 
 test('issue templates, PR contract and workflow carry the required contract', () => {
   const task = read('.github/ISSUE_TEMPLATE/task.yml');
-  for (const label of ['References', 'Research', 'On-device data', 'Plan', 'How to prove it', 'Source checks', 'Gaps and open questions']) {
-    assert.ok(task.includes(label), `task template missing ${label}`);
-  }
+  assert.deepEqual(missingTaskSections(task), [], 'task template is missing a required section');
   const tracker = read('.github/ISSUE_TEMPLATE/tracker.yml');
   assert.ok(tracker.includes('Goal'));
   assert.ok(tracker.includes('Children'));
@@ -100,23 +159,12 @@ test('issue templates, PR contract and workflow carry the required contract', ()
 
 test('refs keys are unique and cited keys in roadmap exist', () => {
   const refs = read('docs/refs.md');
-  const keys = [...refs.matchAll(/^\* \*\*\[([A-Z0-9-]+)\]\*\*/gm)].map((m) => m[1]);
+  const keys = refKeys(refs);
   assert.ok(keys.length >= 20);
-  assert.equal(new Set(keys).size, keys.length, 'duplicate refs key');
-  const stripCode = (text) => text.replace(/`[^`]*`/g, '');
-  const roadmapText = stripCode(read('docs/roadmap.json'));
-  const cited = new Set([...roadmapText.matchAll(/\[([A-Z][A-Z0-9-]+)\]/g)].map((m) => m[1]));
-  for (const key of cited) {
-    if (key === 'KEY') continue;
-    assert.ok(keys.includes(key), `roadmap cites unknown ref key [${key}]`);
-  }
+  assert.deepEqual(duplicateValues(keys), [], 'duplicate refs key');
+  assert.deepEqual(unknownCitedKeys(read('docs/roadmap.json'), keys), [], 'roadmap cites unknown ref key');
   for (const doc of ['docs/horizon.md', 'docs/upstream.md', 'docs/research-notes.md', 'docs/porting-playbook.md', 'docs/policy.md', 'docs/parity-plan-schema.md']) {
-    const text = stripCode(read(doc));
-    for (const match of text.matchAll(/\[([A-Z][A-Z0-9-]+)\]/g)) {
-      const key = match[1];
-      if (key === 'KEY') continue;
-      assert.ok(keys.includes(key), `${doc} cites unknown ref key [${key}]`);
-    }
+    assert.deepEqual(unknownCitedKeys(read(doc), keys), [], `${doc} cites unknown ref key`);
   }
 });
 
@@ -133,6 +181,56 @@ test('roadmap.json is a valid complete tree with one-session leaves', async () =
   for (const node of nodes) {
     assert.ok(node.references && node.research && node.plan && node.proof && node.sourceChecks && node.gaps, `${node.key} incomplete`);
   }
+});
+
+test('docs validators reject broken inputs', async () => {
+  const { validateRoadmap, flattenTree } = await import('../scripts/sync-issues.mjs');
+  const data = JSON.parse(read('docs/roadmap.json'));
+  const clone = () => JSON.parse(JSON.stringify(data));
+
+  const roadmap = clone();
+  findNode(roadmap.root, (node) => node.kind === 'leaf').plan = '';
+  assert.ok(validateRoadmap(roadmap).some((error) => /missing plan/.test(error)), 'empty leaf plan must fail');
+
+  const withChild = clone();
+  findNode(withChild.root, (node) => node.kind === 'leaf').children = [{ key: 'extra', title: 'Extra', kind: 'leaf' }];
+  assert.ok(validateRoadmap(withChild).some((error) => /must not have children/.test(error)), 'leaf with children must fail');
+
+  const childless = clone();
+  findNode(childless.root, (node) => node.kind === 'subsector').children = [];
+  assert.ok(validateRoadmap(childless).some((error) => /has no children/.test(error)), 'tracker without children must fail');
+
+  const duplicated = clone();
+  const sectorTitle = flattenTree(duplicated.root).find((node) => node.kind === 'sector').title;
+  findNode(duplicated.root, (node) => node.kind === 'leaf').title = sectorTitle;
+  assert.ok(validateRoadmap(duplicated).some((error) => /duplicate title/.test(error)), 'duplicate title must fail');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-docs-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Rules\n');
+    assert.deepEqual(claudeSymlinkErrors(dir), ['CLAUDE.md missing']);
+    fs.symlinkSync('AGENTS.md', path.join(dir, 'CLAUDE.md'));
+    assert.deepEqual(claudeSymlinkErrors(dir), []);
+    fs.unlinkSync(path.join(dir, 'CLAUDE.md'));
+    fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# Rules\n');
+    assert.deepEqual(claudeSymlinkErrors(dir), ['CLAUDE.md is not a symlink']);
+    fs.unlinkSync(path.join(dir, 'CLAUDE.md'));
+    fs.symlinkSync('README.md', path.join(dir, 'CLAUDE.md'));
+    assert.ok(claudeSymlinkErrors(dir).some((error) => /points to README\.md/.test(error)), 'wrong symlink target must fail');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  assert.deepEqual(skillErrors('---\nname: triage\ndescription: Port mods. Use it when porting.\n---\n', 'triage'), []);
+  assert.ok(skillErrors('---\nname: convert\ndescription: Port mods. Use it when porting.\n---\n', 'triage').some((error) => /does not match directory/.test(error)), 'mismatched skill name must fail');
+  assert.ok(skillErrors('---\nname: triage\ndescription: Port mods.\n---\n', 'triage').some((error) => /missing description/.test(error)), 'skill without a "Use it when" clause must fail');
+
+  const fullTemplate = TASK_SECTIONS.join('\n');
+  assert.deepEqual(missingTaskSections(fullTemplate), []);
+  assert.deepEqual(missingTaskSections(TASK_SECTIONS.filter((label) => label !== 'How to prove it').join('\n')), ['How to prove it']);
+
+  assert.deepEqual(duplicateValues(['A', 'B', 'A']), ['A']);
+  assert.deepEqual(unknownCitedKeys('see [KNOWN] and `[CODE]` and [MISSING]', ['KNOWN']), ['MISSING']);
 });
 
 test('runtime sources have zero third-party imports and package metadata is clean', async () => {
