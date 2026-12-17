@@ -2370,14 +2370,12 @@ test('runHorizonModCommand captures normalized deterministic success output', (t
   fs.mkdirSync(home, { recursive: true });
   writeMockCargo(bin, [
     "const args = process.argv.slice(2);",
-    "if (args[0] === 'horizon-mod' && args[1] === '--help') { console.log('usage: cargo horizon-mod'); process.exit(0); }",
-    "if (args[0] === 'horizon-mod' && args[1] === 'build') {",
+    "if (args[0] === 'horizon-mod' && args[1] === '--help') { console.log('usage: cargo horizon-mod'); }",
+    "else if (args[0] === 'horizon-mod' && args[1] === 'build') {",
     "  console.log(`   Compiling port at ${process.cwd()}`);",
     "  console.log('2026-01-02T03:04:05Z warning: volatile timestamp');",
     "  console.log('    Finished dev profile in 1.25s');",
-    "  process.exit(0);",
-    "}",
-    "process.exit(1);",
+    "} else process.exit(1);",
   ].join('\n'));
   const env = { PATH: bin, HOME: home };
   fs.mkdirSync(path.join(dir, 'one'), { recursive: true });
@@ -2441,9 +2439,7 @@ test('runHorizonModCommand builds the check command and bounds output', (t) => {
     "if (args[0] === 'horizon-mod' && args[1] === 'check') {",
     "  console.log(args.slice(1).join(' '));",
     "  for (let i = 0; i < 300; i += 1) console.log(`line ${i}`);",
-    "  process.exit(0);",
-    "}",
-    "process.exit(1);",
+    "} else process.exit(1);",
   ].join('\n'));
   const env = { PATH: bin, HOME: home };
   assert.throws(() => runHorizonModCommand({ action: 'check', env, cwd: dir }), /check requires a \.hmod path/);
