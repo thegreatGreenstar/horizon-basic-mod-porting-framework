@@ -96,6 +96,11 @@ still be copyrighted even when code is not. Do not redistribute original assets
 without permission or a compatible licence. No game files or real mod JARs
 belong in this repository.
 
+`horizon-port report` prints the classifier's tier, allowed evidence sources and
+publication gate. `horizon-port parity plan` adds a `licence-gate` row with the
+same fields plus a `ported_from` reminder. The classifier is a workflow hint, not
+legal advice, so the decision recorded in the port notes stays authoritative.
+
 ## 3. Triage a mod
 
 Probe the local environment first:
@@ -273,6 +278,11 @@ rows add structured fields:
   `source`. Pass values with `--mechanics <values.json>` (an array or an object
   with a `mechanics` array) to record gameplay numbers as sourced claims that
   tests can check, rather than guessed constants in Rust code [CRAFT-MECHANICS].
+- `licenseGate` on `licence-gate` rows: `tier`, `label`, `evidenceSources`,
+  `publication`, `publishable`, `cleanRoom`, `portedFrom` and
+  `portedFromMissing`. The row never blocks triage. Restrictive tiers carry a
+  publication checkpoint instead of refusing to plan, and `portedFromMissing`
+  names the `horizon-mod.toml` provenance fields still to fill.
 
 New row groups are appended after the existing metadata, content and mapping
 rows, so existing row ids and their order do not change. Rows are sorted by

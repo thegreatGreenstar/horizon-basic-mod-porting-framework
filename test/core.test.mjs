@@ -593,6 +593,60 @@ test('classifyLicense maps common licence strings to policy tiers conservatively
   assert.deepEqual(classifyLicense('GPL-3.0'), classifyLicense('GPL-3.0'));
 });
 
+test('parity plans carry a non-blocking licence gate and ported_from reminder for every tier', (t) => {
+  const cases = [
+    ['MIT', 'permissive', false],
+    ['All Rights Reserved', 'all-rights-reserved', true],
+    ['CC-BY-ND-4.0', 'no-derivatives', true],
+    ['CC-BY-NC-4.0', 'non-commercial', true],
+    ['mystery terms', 'unknown', true],
+  ];
+  for (const [license, tier, cleanRoom] of cases) {
+    const dir = tempDir(t, `hzk-licence-${tier}-`);
+    writeFile(dir, 'fabric.mod.json', JSON.stringify({
+      schemaVersion: 1,
+      id: `licence_${tier.replace(/-/g, '_')}`,
+      version: '1.0.0',
+      name: 'Licence Case',
+      license,
+      environment: '*',
+      entrypoints: {},
+    }));
+    writeFile(dir, 'src/main/java/dev/example/Thing.java', 'package dev.example;\nclass Thing {}\n');
+    const inspection = inspectMod(dir);
+    const plan = createParityPlan(inspection, mapJavaToHorizon(inspection));
+    const gate = plan.rows.find((row) => row.category === 'licence-gate');
+    assert.ok(gate, `${tier} plan has no licence-gate row`);
+    assert.equal(gate.mappingStatus, 'supported', 'the gate must never block triage');
+    assert.equal(gate.licenseGate.tier, tier);
+    assert.equal(gate.licenseGate.cleanRoom, cleanRoom);
+    assert.deepEqual(gate.licenseGate.portedFromMissing, ['id', 'version', 'license', 'url']);
+    // A restrictive licence still produces every feature row.
+    assert.ok(plan.rows.some((row) => row.mappingId === 'java-source'), `${tier} plan lost the java-source row`);
+    assert.equal(plan.rows.at(-1).category, 'licence-gate', 'the gate is appended last');
+    assert.deepEqual(validateParityPlan(plan), []);
+    assert.equal(plan.mod.licenseTier, tier);
+    if (tier === 'permissive') {
+      assert.doesNotMatch(gate.licenseGate.publication, /checkpoint/);
+    } else {
+      assert.match(gate.licenseGate.publication, /checkpoint/);
+    }
+  }
+
+  // A Horizon package with complete ported_from passes the provenance reminder.
+  const horizon = inspectMod(path.join(LOADERS, 'horizon-mod'));
+  const horizonPlan = createParityPlan(horizon, mapJavaToHorizon(horizon));
+  const horizonGate = horizonPlan.rows.find((row) => row.category === 'licence-gate');
+  assert.deepEqual(horizonGate.licenseGate.portedFromMissing, []);
+  assert.deepEqual(horizonGate.licenseGate.portedFrom, {
+    id: 'originalsample',
+    version: '1.0.0',
+    license: 'MIT',
+    url: 'https://example.invalid/originalsample',
+  });
+  assert.match(horizonGate.requirement, /ported_from is complete/);
+});
+
 test('parseTomlLite handles quoted comments, arrays, inline tables, duplicates and multiline strings', () => {
   const toml = parseTomlLite([
     '# leading comment',
@@ -1352,7 +1406,7 @@ test('parity plans add data migration, hook semantics and mechanics rows determi
   assert.ok(!plan.rows.some((row) => row.category === 'mechanics'), 'mechanics rows need an explicit input');
 
   // New row groups are appended, so every earlier row keeps its id and order.
-  const newCategories = new Set(['data-migration', 'hook-semantics', 'mechanics']);
+  const newCategories = new Set(['data-migration', 'hook-semantics', 'mechanics', 'licence-gate']);
   const firstNew = plan.rows.findIndex((row) => newCategories.has(row.category));
   assert.ok(firstNew > 0);
   assert.ok(plan.rows.slice(firstNew).every((row) => newCategories.has(row.category)));
@@ -1580,6 +1634,8 @@ test('buildReport, renderReport and reportMod are deterministic text without tim
   assert.ok(report.includes('- Licence tier: permissive (Permissive open source)'));
   assert.ok(report.includes('- Allowed evidence: source, jar-metadata, resource-files, runtime-oracle, public-docs, logs, scenario-outputs'));
   assert.match(report, /- Publication gate: publish with attribution.*ported_from/);
+  assert.ok(report.includes('- Clean-room: not required for this licence tier'));
+  assert.ok(report.includes('- Ported from: missing from horizon-mod.toml (required fields: id, version, license, url)'));
   assert.ok(!report.includes(ROOT));
   assert.ok(!/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(report));
   const classification = classifyInspection(parts.inspection, parts.mapping);
