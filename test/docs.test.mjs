@@ -93,6 +93,17 @@ test('skills have valid frontmatter and required phase commands', () => {
   }
 });
 
+test('build docs warn about native trust and install locations', () => {
+  const flat = (rel) => read(rel).replace(/\s+/g, ' ');
+  for (const rel of ['skills/build-verify/SKILL.md', 'docs/porting-playbook.md']) {
+    assert.match(flat(rel), /horizon-mods\//i, `${rel} must name the content install directory`);
+    assert.match(flat(rel), /horizon-native-mods\//i, `${rel} must name the native install directory`);
+    assert.match(flat(rel), /horizon-mods\.txt/i, `${rel} must name the enable file`);
+    assert.match(flat(rel), /--trust-native-code/, `${rel} must name the native trust flag`);
+    assert.match(flat(rel), /unsandboxed|cannot be sandboxed/i, `${rel} must warn that native code is unsandboxed`);
+  }
+});
+
 test('skill examples are real transcripts and licence gates match policy', () => {
   for (const name of ['triage', 'convert', 'build-verify', 'parity']) {
     const file = `skills/${name}/SKILL.md`;

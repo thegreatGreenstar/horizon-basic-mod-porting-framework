@@ -97,6 +97,12 @@ with and without the launcher alternative), path and timestamp normalization,
 digest stability across working directories, the check command arguments and
 output bounding. A blocked or timed-out result never counts as a pass.
 
+`.hmod` layout tests build synthetic packages. They cover manifest presence and
+id pattern, forward-slash paths, symlink rejection, archive traversal rejection,
+assets/data namespace agreement with declared namespaces, native pins and
+refused native fields, native/wasm marker conflicts, wasm binary/table pairing,
+icon limits and the install directory, enable line and native trust flag.
+
 Online search tests inject a fake transport into `searchRegistryOnline`.
 They cover URL construction, one request per source, response parsing, source
 labels, deduplication, rate-limit and error reporting, a missing CurseForge key

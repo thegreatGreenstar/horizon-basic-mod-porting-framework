@@ -50,6 +50,10 @@ import {
   BUILD_ACTIONS,
   BUILD_STATUSES,
   BUILD_OUTPUT_LIMITS,
+  validateHmodLayout,
+  hmodInstallTarget,
+  HMOD_LAYOUT_KIND,
+  HMOD_LAYOUT_SCHEMA_VERSION,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2461,4 +2465,180 @@ test('runHorizonModCommand builds the check command and bounds output', (t) => {
   assert.equal(result.output.truncated, true);
   assert.match(result.output.text, /\.\.\. 292 line\(s\) omitted \.\.\./);
   assert.match(result.output.text, /line 299$/);
+});
+
+const NATIVE_HMOD_MANIFEST = [
+  'id = "sample_port"',
+  'name = "Sample Port"',
+  'version = "1.0.0"',
+  'api = "0.2"',
+  'side = "both"',
+  '',
+  '[native]',
+  'game = "26.3"',
+  `horizon = "${'a'.repeat(40)}"`,
+  `mixins = "${'b'.repeat(40)}"`,
+].join('\n');
+
+function fakePng(width, height, extraBytes = 0) {
+  const buffer = Buffer.alloc(24 + extraBytes);
+  Buffer.from('89504e470d0a1a0a', 'hex').copy(buffer, 0);
+  buffer.writeUInt32BE(13, 8);
+  buffer.write('IHDR', 12, 'ascii');
+  buffer.writeUInt32BE(width, 16);
+  buffer.writeUInt32BE(height, 20);
+  return buffer;
+}
+
+test('validateHmodLayout accepts content, native, wasm and archive packages', (t) => {
+  const contentRoot = tempDir(t, 'hzk-hmod-');
+  writeFile(contentRoot, 'horizon-mod.toml', 'id = "sample_port"\nname = "Sample Port"\nversion = "1.0.0"\n');
+  writeFile(contentRoot, 'assets/sample_port/lang/en_us.json', '{}');
+  writeFile(contentRoot, 'data/sample_port/horizon/recipes/ruby.json', '{}');
+  const content = validateHmodLayout(contentRoot);
+  assert.equal(content.kind, HMOD_LAYOUT_KIND);
+  assert.equal(content.schemaVersion, HMOD_LAYOUT_SCHEMA_VERSION);
+  assert.equal(content.sourceType, 'directory');
+  assert.equal(content.valid, true);
+  assert.deepEqual(content.errors, []);
+  assert.deepEqual(content.markers, { content: true, native: false, wasm: false });
+  assert.deepEqual(content.namespaces.assets, ['sample_port']);
+  assert.deepEqual(content.namespaces.data, ['sample_port']);
+  assert.equal(content.manifest.id, 'sample_port');
+  assert.equal(content.counts.assets, 1);
+  assert.equal(content.counts.data, 1);
+  assert.equal(content.install.directory, 'horizon-mods');
+  assert.equal(content.install.enableFile, 'horizon-mods.txt');
+  assert.equal(content.install.enableLine, 'mod.sample_port:true');
+  assert.equal(content.install.trustNativeCode, false);
+  assert.equal(content.install.warning, null);
+
+  const nativeRoot = tempDir(t, 'hzk-hmod-');
+  writeFile(nativeRoot, 'horizon-mod.toml', NATIVE_HMOD_MANIFEST);
+  writeFile(nativeRoot, 'Cargo.toml', '[package]\nname = "sample_port"\n');
+  writeFile(nativeRoot, 'src/lib.rs', '// port\n');
+  const native = validateHmodLayout(nativeRoot);
+  assert.equal(native.valid, true);
+  assert.deepEqual(native.markers, { content: false, native: true, wasm: false });
+  assert.equal(native.install.directory, 'horizon-native-mods');
+  assert.equal(native.install.trustNativeCode, true);
+  assert.match(native.install.warning, /unsandboxed/);
+
+  const wasmRoot = tempDir(t, 'hzk-hmod-');
+  writeFile(wasmRoot, 'horizon-mod.toml', 'id = "sample_wasm"\nname = "Wasm"\nversion = "1"\n[wasm]\nsha512 = "00"\ntoolchain = "x"\n');
+  writeFile(wasmRoot, 'mod.wasm', 'wasm');
+  const wasm = validateHmodLayout(wasmRoot);
+  assert.equal(wasm.valid, true);
+  assert.deepEqual(wasm.markers, { content: false, native: false, wasm: true });
+  assert.equal(wasm.install.directory, 'horizon-mods');
+
+  const archive = path.join(tempDir(t, 'hzk-hmod-'), 'sample.hmod');
+  makeZip(archive, [
+    { name: 'horizon-mod.toml', data: 'id = "sample_zip"\n' },
+    { name: 'assets/sample_zip/lang/en_us.json', data: '{}' },
+  ]);
+  const archived = validateHmodLayout(archive);
+  assert.equal(archived.sourceType, 'archive');
+  assert.equal(archived.valid, true);
+  assert.deepEqual(archived.namespaces.assets, ['sample_zip']);
+});
+
+test('validateHmodLayout rejects bad packages', (t) => {
+  const codes = (result) => result.errors.map((issue) => issue.code);
+  const emptyRoot = () => tempDir(t, 'hzk-hmod-');
+
+  const missing = emptyRoot();
+  assert.deepEqual(codes(validateHmodLayout(missing)), ['HMOD_MANIFEST_MISSING']);
+
+  const badId = emptyRoot();
+  writeFile(badId, 'horizon-mod.toml', 'id = "Bad-Id"\n');
+  assert.ok(codes(validateHmodLayout(badId)).includes('HMOD_ID_INVALID'));
+
+  const missingId = emptyRoot();
+  writeFile(missingId, 'horizon-mod.toml', 'name = "No Id"\n');
+  assert.ok(codes(validateHmodLayout(missingId)).includes('HMOD_ID_MISSING'));
+
+  const wrongNamespace = emptyRoot();
+  writeFile(wrongNamespace, 'horizon-mod.toml', 'id = "sample_port"\n');
+  writeFile(wrongNamespace, 'assets/other/lang/en_us.json', '{}');
+  assert.ok(codes(validateHmodLayout(wrongNamespace)).includes('HMOD_NAMESPACE_MISMATCH'));
+
+  const declared = emptyRoot();
+  writeFile(declared, 'horizon-mod.toml', 'id = "sample_port"\nnamespaces = ["other"]\n');
+  writeFile(declared, 'assets/other/lang/en_us.json', '{}');
+  assert.equal(validateHmodLayout(declared).valid, true);
+  assert.deepEqual(validateHmodLayout(declared).namespaces.declared, ['other']);
+
+  const badNative = emptyRoot();
+  writeFile(badNative, 'horizon-mod.toml', 'id = "sample_port"\n[native]\nhorizon = "abc"\nmixins = "def"\n[native.state]\nkey = "x"\n');
+  writeFile(badNative, 'Cargo.toml', '');
+  writeFile(badNative, 'src/lib.rs', '');
+  const badNativeCodes = codes(validateHmodLayout(badNative));
+  assert.ok(badNativeCodes.includes('HMOD_NATIVE_PIN_INVALID'));
+  assert.ok(badNativeCodes.includes('HMOD_NATIVE_STATE_REFUSED'));
+
+  const missingPins = emptyRoot();
+  writeFile(missingPins, 'horizon-mod.toml', 'id = "sample_port"\n[native]\ngame = "26.3"\n');
+  writeFile(missingPins, 'Cargo.toml', '');
+  writeFile(missingPins, 'src/lib.rs', '');
+  const missingPinCodes = codes(validateHmodLayout(missingPins));
+  assert.equal(missingPinCodes.filter((code) => code === 'HMOD_NATIVE_PIN_MISSING').length, 2);
+
+  const conflict = emptyRoot();
+  writeFile(conflict, 'horizon-mod.toml', `${NATIVE_HMOD_MANIFEST}\n[wasm]\nsha512 = "00"\n`);
+  writeFile(conflict, 'Cargo.toml', '');
+  writeFile(conflict, 'src/lib.rs', '');
+  writeFile(conflict, 'mod.wasm', 'wasm');
+  assert.ok(codes(validateHmodLayout(conflict)).includes('HMOD_MARKER_CONFLICT'));
+
+  const wasmNoBinary = emptyRoot();
+  writeFile(wasmNoBinary, 'horizon-mod.toml', 'id = "sample_wasm"\n[wasm]\nsha512 = "00"\n');
+  assert.ok(codes(validateHmodLayout(wasmNoBinary)).includes('HMOD_WASM_BINARY_MISSING'));
+
+  const binaryNoTable = emptyRoot();
+  writeFile(binaryNoTable, 'horizon-mod.toml', 'id = "sample_wasm"\n');
+  writeFile(binaryNoTable, 'mod.wasm', 'wasm');
+  assert.ok(codes(validateHmodLayout(binaryNoTable)).includes('HMOD_WASM_TABLE_MISSING'));
+
+  const badIcon = emptyRoot();
+  writeFile(badIcon, 'horizon-mod.toml', 'id = "sample_port"\n');
+  fs.writeFileSync(path.join(badIcon, 'icon.png'), fakePng(64, 32));
+  assert.ok(codes(validateHmodLayout(badIcon)).includes('HMOD_ICON_INVALID'));
+
+  const hugeIcon = emptyRoot();
+  writeFile(hugeIcon, 'horizon-mod.toml', 'id = "sample_port"\n');
+  fs.writeFileSync(path.join(hugeIcon, 'icon.png'), fakePng(32, 32, 256 * 1024));
+  assert.ok(codes(validateHmodLayout(hugeIcon)).includes('HMOD_ICON_INVALID'));
+
+  if (process.platform !== 'win32') {
+    const symlinked = emptyRoot();
+    writeFile(symlinked, 'horizon-mod.toml', 'id = "sample_port"\n');
+    fs.symlinkSync('horizon-mod.toml', path.join(symlinked, 'link.toml'));
+    assert.ok(codes(validateHmodLayout(symlinked)).includes('HMOD_SYMLINK'));
+
+    const backslash = emptyRoot();
+    writeFile(backslash, 'horizon-mod.toml', 'id = "sample_port"\n');
+    writeFile(backslash, 'assets/sample_port/lang\\en_us.json', '{}');
+    assert.ok(codes(validateHmodLayout(backslash)).includes('HMOD_PATH_SEPARATOR'));
+
+    const archive = path.join(emptyRoot(), 'evil.hmod');
+    makeZip(archive, [{ name: '../evil.txt', data: 'x' }]);
+    assert.throws(() => validateHmodLayout(archive), /escapes the extraction directory/);
+  }
+});
+
+test('hmodInstallTarget names the install directory, enable line and trust flag', () => {
+  assert.deepEqual(hmodInstallTarget({ id: 'sample_port' }), {
+    directory: 'horizon-mods',
+    enableFile: 'horizon-mods.txt',
+    enableLine: 'mod.sample_port:true',
+    trustNativeCode: false,
+    warning: null,
+  });
+  const native = hmodInstallTarget({ id: 'sample_port', native: true });
+  assert.equal(native.directory, 'horizon-native-mods');
+  assert.equal(native.trustNativeCode, true);
+  assert.match(native.warning, /unsandboxed/);
+  assert.throws(() => hmodInstallTarget({ id: 'Bad-Id' }), /invalid Horizon mod id/);
+  assert.throws(() => hmodInstallTarget(), /invalid Horizon mod id/);
 });
