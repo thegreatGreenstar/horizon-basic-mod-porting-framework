@@ -7,7 +7,9 @@ Run the full suite from the repository root:
 node test/run-tests.mjs
 ```
 
-`npm test` runs the same wrapper. CI runs the wrapper on Node 20, 22 and 24.
+`npm test` runs the same wrapper. CI runs the wrapper on Node 20, 22 and 24, and
+`test/workflows.test.mjs` guards the workflow trigger, matrix, permissions and
+action allowlist.
 
 ## Rules
 
@@ -39,6 +41,7 @@ node test/run-tests.mjs
 | `test/mcp.test.mjs` | Scripted stdio MCP initialize with protocol version negotiation and fallback, silent notifications, unknown methods, tools/list, tools/call, tool argument validation, error codes, framing, stdout cleanliness and CLI/MCP result parity |
 | `test/parity.test.mjs` | CLI and MCP parity compare agreement for achieved and every weak evidence case |
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
+| `test/workflows.test.mjs` | Test workflow matrix, permissions, action allowlist and the PR sign-off contract |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
 | `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, hybrid Fabric+Forge, conflicting-id and Forge coremod manifests with loader source patterns for metadata and classification coverage |

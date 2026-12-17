@@ -14,6 +14,57 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE_PATH = path.join(ROOT, '.github', 'PULL_REQUEST_TEMPLATE.md');
 const TEMPLATE = fs.readFileSync(TEMPLATE_PATH, 'utf8');
+const TEST_WORKFLOW_PATH = path.join(ROOT, '.github', 'workflows', 'test.yml');
+const TEST_WORKFLOW = fs.readFileSync(TEST_WORKFLOW_PATH, 'utf8');
+
+const ALLOWED_ACTIONS = ['actions/checkout', 'actions/setup-node'];
+
+// Returns every way the test workflow is weaker than the CI contract. Kept as
+// a pure function so the guard itself is tested against mutated copies.
+function ciWorkflowProblems(text) {
+  const workflow = text.replace(/\r\n/g, '\n');
+  const problems = [];
+  if (!/^on:\s*$/m.test(workflow)) problems.push('missing on block');
+  if (!/^\s{2}push:\s*$/m.test(workflow) || !/^\s{4}branches: \[main\]\s*$/m.test(workflow)) {
+    problems.push('push trigger must be limited to main');
+  }
+  if (!/^\s{2}pull_request:\s*$/m.test(workflow)) problems.push('missing pull_request trigger');
+  if (/pull_request_target/.test(workflow)) problems.push('test workflow must not use pull_request_target');
+  if (!/^permissions:\s*$/m.test(workflow) || !/^\s{2}contents: read\s*$/m.test(workflow)) {
+    problems.push('missing read-only contents permission');
+  }
+  if (/^\s{2}[a-z-]+: write\s*$/m.test(workflow)) problems.push('workflow requests a write permission');
+
+  const matrix = workflow.match(/node-version: \[([^\]]+)\]/);
+  if (!matrix) {
+    problems.push('missing node-version matrix');
+  } else {
+    const versions = matrix[1].split(',').map((value) => value.trim()).filter(Boolean);
+    for (const version of ['20', '22', '24']) {
+      if (!versions.includes(version)) problems.push(`matrix missing Node ${version}`);
+    }
+    if (new Set(versions).size !== versions.length) problems.push('matrix repeats a Node version');
+  }
+
+  if (!/^\s*run: node test\/run-tests\.mjs\s*$/m.test(workflow)) problems.push('missing test command');
+  if (/\b(?:npm (?:install|ci)|yarn(?: install)?|pnpm install)\b/.test(workflow)) {
+    problems.push('workflow installs dependencies');
+  }
+  const actions = [...workflow.matchAll(/uses:\s*([^\s@]+)@/g)].map((match) => match[1]);
+  for (const action of actions) {
+    if (!ALLOWED_ACTIONS.includes(action)) problems.push(`third-party action ${action}`);
+  }
+  for (const action of ALLOWED_ACTIONS) {
+    if (!actions.includes(action)) problems.push(`missing ${action}`);
+  }
+  if (!/persist-credentials: false/.test(workflow)) problems.push('checkout must not persist credentials');
+  return problems;
+}
+
+function mutateWorkflow(from, to) {
+  assert.ok(TEST_WORKFLOW.includes(from), `test workflow no longer contains ${from}`);
+  return TEST_WORKFLOW.replace(from, to);
+}
 
 function bodyWith(mutate = () => {}) {
   const items = parseChecklist(TEMPLATE).map((item) => ({ ...item }));
@@ -105,4 +156,23 @@ test('PR sign-off workflow judges the base commit and keeps read-only permission
   assert.match(workflow, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
   assert.match(workflow, /run: node scripts\/check-pr-signoff\.mjs/);
   assert.match(workflow, /persist-credentials: false/);
+});
+
+test('test workflow runs the suite on the Node matrix with read-only permissions', () => {
+  assert.deepEqual(ciWorkflowProblems(TEST_WORKFLOW), []);
+});
+
+test('test workflow guard rejects every weakened variant', () => {
+  const cases = [
+    ['node-version: [20, 22, 24]', 'node-version: [20, 22]', /matrix missing Node 24/],
+    ['run: node test/run-tests.mjs', 'run: npm ci && node test/run-tests.mjs', /installs dependencies/],
+    ['contents: read', 'contents: write', /write permission/],
+    ['actions/checkout@v4', 'evil/action@v1', /third-party action evil\/action/],
+    ['pull_request:', 'pull_request_target:', /pull_request_target/],
+    ['persist-credentials: false', 'persist-credentials: true', /persist credentials/],
+  ];
+  for (const [from, to, expected] of cases) {
+    const problems = ciWorkflowProblems(mutateWorkflow(from, to));
+    assert.ok(problems.some((problem) => expected.test(problem)), `${from} -> ${to} was not rejected: ${problems}`);
+  }
 });
