@@ -104,6 +104,19 @@ test('build docs warn about native trust and install locations', () => {
   }
 });
 
+test('black-box guidance keeps clean-room and observation requirements', () => {
+  const flat = (rel) => read(rel).replace(/\s+/g, ' ');
+  for (const rel of ['docs/porting-playbook.md', 'skills/triage/SKILL.md', 'docs/observation-evidence.md']) {
+    assert.match(flat(rel), /all rights reserved|no licence/i, `${rel} must name the restrictive licence case`);
+    assert.match(flat(rel), /permission/i, `${rel} must name the publication permission gate`);
+    assert.match(flat(rel), /redact/i, `${rel} must require redaction`);
+    assert.match(flat(rel), /limitations/i, `${rel} must require recorded limitations`);
+  }
+  const template = fs.readFileSync(path.join(ROOT, 'docs/observation-evidence.md'));
+  assert.equal(template.includes(0), false, 'the evidence template must be text');
+  assert.doesNotMatch(template.toString('utf8'), /data:[a-z/+]+;base64|UEsDB|JVBERi0/, 'the template must not embed a copied binary');
+});
+
 test('skill examples are real transcripts and licence gates match policy', () => {
   for (const name of ['triage', 'convert', 'build-verify', 'parity']) {
     const file = `skills/${name}/SKILL.md`;

@@ -101,6 +101,39 @@ publication gate. `horizon-port parity plan` adds a `licence-gate` row with the
 same fields plus a `ported_from` reminder. The classifier is a workflow hint, not
 legal advice, so the decision recorded in the port notes stays authoritative.
 
+### Black-box workflow for closed-source and unlicensed mods
+
+When no source is available, or the licence forbids reading it, recover
+requirements from permitted observation only [REA-SKILL][CRAFT-CLEANROOM].
+Allowed sources are public documentation, the mod's own metadata and resource
+files, runtime logs, and scenario inputs and outputs. Do not decompile, read
+code as source, translate it or copy strings and structure from the original
+into the port. Class metadata may be counted, never read as source.
+
+1. Record the licence decision first: all rights reserved, no derivatives,
+   non-commercial or unknown. Unknown is treated as all rights reserved until
+   verified.
+2. Write the observation scenario before running it: the mod file name and
+   SHA-256, the game and Horizon versions, the config, the exact inputs, the
+   expected observable outputs and what is out of scope.
+3. Run the original in an isolated game folder, capture the log and outputs,
+   and measure numbers (damage, cooldown, drop rate, tick timing) over several
+   runs. Record a range or the exact distribution, not one lucky sample.
+4. Redact account names, hostnames, tokens and absolute home paths from every
+   capture.
+5. Turn observations into parity plan rows: one row per observable behaviour,
+   with the scenario id and measurement as the evidence note.
+6. Reimplement the behaviour independently against the Horizon API. The
+   observation record is the specification; the original code is never the
+   input.
+7. Record limitations: what could not be observed, what is ambiguous, and
+   which rows stay `PENDING` or `BLOCKED`.
+
+`docs/observation-evidence.md` is the record template. No-licence and
+all-rights-reserved ports may stay private or be authorized by the
+rightsholder. Publishing needs permission; without it, keep the port in the
+external workspace and do not distribute it.
+
 ## 3. Triage a mod
 
 Probe the local environment first:
