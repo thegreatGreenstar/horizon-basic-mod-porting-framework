@@ -104,6 +104,22 @@ test('build docs warn about native trust and install locations', () => {
   }
 });
 
+test('pilot selection records three tiers, licences and evidence sources', () => {
+  const text = read('docs/pilot-ports.md');
+  const flat = text.replace(/\s+/g, ' ');
+  for (const name of ["Farmer's Delight", 'AppleSkin', 'Comforts']) assert.ok(flat.includes(name), `missing pilot ${name}`);
+  for (const tier of ['data/content', 'logic/client', 'block entity/machine']) assert.ok(flat.includes(tier), `missing tier ${tier}`);
+  for (const licence of ['MIT', 'The Unlicense', 'LGPL-3.0-or-later']) assert.ok(flat.includes(licence), `missing licence ${licence}`);
+  for (const evidence of ['Source for requirements', 'original as oracle', 'independently written port']) {
+    assert.ok(flat.includes(evidence), `missing evidence source ${evidence}`);
+  }
+  assert.match(flat, /outside this repository/);
+  assert.match(flat, /nothing from the workspace is committed/i);
+  const record = fs.readFileSync(path.join(ROOT, 'docs/pilot-ports.md'));
+  assert.equal(record.includes(0), false, 'the pilot record must be text');
+  assert.doesNotMatch(record.toString('utf8'), /UEsDB|JVBERi0|data:[a-z/+]+;base64/, 'the pilot record must not embed a mod binary');
+});
+
 test('black-box guidance keeps clean-room and observation requirements', () => {
   const flat = (rel) => read(rel).replace(/\s+/g, ' ');
   for (const rel of ['docs/porting-playbook.md', 'skills/triage/SKILL.md', 'docs/observation-evidence.md']) {
@@ -161,6 +177,8 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
     'docs/horizon.md',
     'docs/upstream.md',
     'docs/roadmap.json',
+    'docs/observation-evidence.md',
+    'docs/pilot-ports.md',
     'README.md',
     '.github/ISSUE_TEMPLATE/task.yml',
     '.github/ISSUE_TEMPLATE/tracker.yml',
