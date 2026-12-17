@@ -34,6 +34,23 @@ The clean-room rule applies to all three. Extract requirements and observed
 behaviour, then write the port independently. Do not translate or copy the
 original code, and do not vendor assets without a compatible licence.
 
+## Triage results
+
+The three pilots were triaged in an external workspace with the toolkit CLI on
+2026-12-17. The jars were verified against the SHA-512 hashes above before any
+command ran. No real mod file is committed here.
+
+| Pilot | Classification | Score | Plan rows | Assets | Data | Class/source files | Brief |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P1 | Partly | 75 | 42 | 995 | 927 | 292 | #119 |
+| P2 | Partly | 70 | 10 | 22 | 0 | 677 | #120 |
+| P3 | Partly | 80 | 19 | 173 | 170 | 117 | #121 |
+
+`inspect`, `classify`, `report`, `extract --inventory` and `parity plan` all
+completed for every pilot. No blocking feature was found and no toolkit bug was
+observed, so no bug issue was filed. Commands and artifacts live in the external
+workspace; only counts are recorded here.
+
 ## Why these three
 
 - **P1 Farmer's Delight** is mostly JSON assets and data with recipes, loot
