@@ -116,3 +116,31 @@ rows.
 - Do not copy third-party code, game content or assets into evidence.
 - Do not hide a blocked feature by removing its plan row.
 - Do not report a passed check that was not executed.
+
+## Example
+
+Captured from the current CLI on `test/fixtures/sample-mod`, with two `PASS`
+rows in `parity-evidence.txt` and the plan table rows elided:
+
+```text
+$ horizon-port parity plan test/fixtures/sample-mod --out parity-plan.json
+# Parity Plan: SampleCraft (samplecraft) 1.2.3
+
+- Classification: Partly
+- Plan digest: sha256:6affb0ac0eaa9331fc32a075bb7918a997e8b805d20b07aa158328e8864e7b40
+- Loader: fabric
+- License: MIT
+- Rows: 23 (supported=7, partial=16, unsupported=0)
+...
+
+$ horizon-port parity compare parity-plan.json parity-evidence.txt
+# Parity Comparison: SampleCraft (samplecraft) 1.2.3
+
+Result: NOT ACHIEVED
+Plan digest: sha256:6affb0ac0eaa9331fc32a075bb7918a997e8b805d20b07aa158328e8864e7b40
+Rows: total=23 pass=2 fail=0 blocked=0 missing=21 invalid=0 pending=0 unplanned=0
+```
+
+Two passing rows are not parity. The result stays `NOT ACHIEVED` until every
+row passes with evidence.
+

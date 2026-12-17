@@ -67,3 +67,17 @@ real mods into the framework repository.
   absent.
 - Do not include real mod binaries, game content or personal paths in the
   repository or issue text.
+
+## Example
+
+The subcommand surface on the current toolchain:
+
+```text
+$ cargo horizon-mod
+error: usage: cargo horizon-mod new <path> [--name "Name"] [--template content|native|wasm [--horizon <build>]] | update [--horizon <build>] | internals sync [--repo <path>] | internals add <path>… [--kind <kind>] | build [--wasm] | wasm-std <out.wasm> | run [--game <horizon-client>] [-- <game args>] | check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json] | hooks <text> [--all] | sdk diff <build> <build> | fits [<file.hmod>] [--build <name>]… | registry build|review|check|list | use-jar <path> [--take <prefix>]...
+```
+
+`horizon-port env` also prints host-specific tool paths and versions, so it is
+not quoted here. Run it on the target host, redact personal paths, and paste
+only the lines that decide build readiness into the port issue.
+
