@@ -96,6 +96,24 @@ every feature row for them. Record `ported_from = { id, version, license, url }`
 in `horizon-mod.toml`. Port outputs always go to an external workspace and are
 never committed to this repository.
 
+## Black-box observation
+
+When source is unavailable or not permitted, use observation only:
+
+- Allowed: public docs, the mod's metadata and resource files, runtime logs and
+  scenario inputs and outputs.
+- Not allowed: decompiled or copied code, translated logic, or strings lifted
+  from the original into the port.
+- Record each scenario with the mod file digest, game version, config, inputs,
+  observed outputs and measurements over several runs, plus limitations.
+- Redact account names, hostnames, tokens and absolute home paths.
+- Keep the port private unless the licence or written permission allows
+  publication. All-rights-reserved and no-licence ports may be private or
+  authorized.
+
+The evidence record template is `docs/observation-evidence.md`. The full
+workflow is in `docs/porting-playbook.md`.
+
 ## Outputs
 
 - classification result with reasons and counts;
