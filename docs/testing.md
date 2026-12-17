@@ -84,10 +84,10 @@ wrong summary count and a missing rows array. The schema is documented in
 
 Parity interface tests in `test/parity.test.mjs` run the same `parity compare`
 through the CLI (`--json` and the default text output) and the MCP `parity`
-tool, and assert both parse to the same object. They cover complete evidence
-and every weak case: missing, failed, blocked, pending, malformed, duplicate,
-empty-note and unplanned evidence all produce `NOT ACHIEVED` through both
-interfaces. CLI tests in `test/cli.test.mjs` also cover unreadable plan and
+tool, and assert both parse to the same object. They cover complete text and
+object evidence and every weak case: missing, failed, blocked, pending,
+malformed, duplicate, empty-note and unplanned evidence all produce
+`NOT ACHIEVED` through both interfaces. CLI tests in `test/cli.test.mjs` also cover unreadable plan and
 evidence files, invalid plan JSON and the usage exit code. MCP tests in
 `test/mcp.test.mjs` cover `planPath` and `evidencePath` input and missing
 operands.

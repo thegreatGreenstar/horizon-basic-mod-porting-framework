@@ -49,8 +49,10 @@ test('CLI and MCP parity compare agree for achieved and every weak evidence case
   const ids = plan.rows.map((row) => row.id);
   const allPass = ids.map((id) => `PASS ${id} | evidence for ${id}`).join('\n');
   const passRest = ids.slice(1).map((id) => `PASS ${id} | ok`).join('\n');
+  const objectEvidence = JSON.stringify(Object.fromEntries(ids.map((id) => [id, { status: 'pass', evidence: 'object evidence' }])));
   const cases = [
     ['all pass', allPass, true],
+    ['object evidence', objectEvidence, true],
     ['missing', allPass.split('\n').slice(1).join('\n'), false],
     ['failed', `FAIL ${ids[0]} | regression observed\n${passRest}`, false],
     ['blocked', `BLOCKED ${ids[0]} | waiting on pinned build\n${passRest}`, false],
