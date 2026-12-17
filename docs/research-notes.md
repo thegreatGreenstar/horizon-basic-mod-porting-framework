@@ -341,6 +341,12 @@ Read for task 7.1.2.3 [HORIZON-INSTALL][HORIZON-LAUNCHER]:
   rebuild without source is a clean-room reimplementation. The brief is
   `docs/wasm-to-native-conversion.md`; the sized leaves are #126, #127 and
   #128.
+- A native fixture with `[native]` pins, HEAD and OVERWRITE mixins, a loop,
+  `rayon`/`ureq` dependencies and `std` fs/net/thread uses validates as a
+  native package. Native mixins, threads, filesystem, sockets and the
+  native-only `http` and `world_control` capabilities are hard blockers for
+  wasm. Brief: `docs/native-to-wasm-conversion.md`; leaves #130, #131 and
+  #132.
 
 ## Open research questions
 
