@@ -382,6 +382,24 @@ subcommand, so build verification could not run there during the scaffold.
 Follow `skills/build-verify/SKILL.md`. Capture exact command lines, exit codes
 and relevant output excerpts for evidence.
 
+### When the build toolchain is missing
+
+A content-only package can still be assembled and validated without
+`cargo horizon-mod`:
+
+1. Build the package in the external workspace with `horizon-mod.toml`
+   (`ported_from`, licence, `api = "0.2"`), assets and migrated data.
+2. Validate the layout with `validateHmodLayout()` from `src/core.mjs`. It
+   checks the manifest, id pattern, slash paths, symlinks, namespaces, markers
+   and install target, and it accepts a directory or a `.hmod` archive.
+3. Record the exact command you could not run, for example
+   `cargo horizon-mod check <workspace>/<id>.hmod --json`, as "not run".
+4. On a host with the toolchain, run that command and keep the JSON result
+   outside this repository.
+
+Layout validation is not feature parity. A package that validates still needs
+every parity row proved with real evidence.
+
 ## 8. Prove parity
 
 Create an evidence file with one line per plan row:
