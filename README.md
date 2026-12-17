@@ -30,6 +30,15 @@ source references.
 All runtime code uses Node.js 20 or newer built-in modules only. There are no
 third-party dependencies.
 
+## Tests and CI
+
+`node test/run-tests.mjs` runs the dependency-free suite. The
+`.github/workflows/test.yml` workflow runs the same wrapper on Node 20, 22 and
+24 with read-only permissions, no install step and only the checkout and
+setup-node actions. `test/workflows.test.mjs` guards that configuration and
+`test/docs.test.mjs` guards the dependency-free import rule and the bin
+metadata. Release steps are in `docs/release.md`.
+
 ## Quick start
 
 ```sh
@@ -121,6 +130,7 @@ mod JARs. Read `docs/policy.md` for the full policy.
 | `docs/cli.md` | CLI commands, JSON contracts, path rules and exit codes |
 | `docs/todo.md` | Issue roadmap contract and hierarchy |
 | `docs/testing.md` | Test rules and layout |
+| `docs/release.md` | Release checklist: version, tests, docs, licence and tag |
 | `docs/horizon.md` | Horizon mod best practice and sources |
 | `docs/upstream.md` | Upstream Java mod behaviour notes |
 | `docs/roadmap.json` | Machine-readable issue tree |

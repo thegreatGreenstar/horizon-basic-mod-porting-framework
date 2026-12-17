@@ -301,7 +301,10 @@ test('runtime sources have zero third-party imports and package metadata is clea
   assert.ok(pkg.bin['horizon-port']);
   assert.ok(pkg.bin['horizon-port-mcp']);
   for (const [name, target] of Object.entries(pkg.bin)) {
-    assert.ok(fs.existsSync(path.join(ROOT, target)), `bin ${name} missing ${target}`);
+    const full = path.join(ROOT, target);
+    assert.ok(fs.existsSync(full), `bin ${name} missing ${target}`);
+    assert.match(fs.readFileSync(full, 'utf8').split('\n')[0], /^#!\/usr\/bin\/env node$/, `bin ${name} needs a node shebang`);
+    assert.ok(fs.statSync(full).mode & 0o111, `bin ${name} (${target}) is not executable`);
   }
 
   const files = [];
