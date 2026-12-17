@@ -65,10 +65,14 @@ node scripts/build-fixture-jar.mjs --check    # verify it is current
 node scripts/build-fixture-jar.mjs --out /tmp/samplecraft.jar
 ```
 
-The build fixes entry order, DOS timestamps and Unix modes, so two builds are
-byte-identical. `test/fixture-build.test.mjs` asserts the committed jar is the
-current build output and that a freshly built jar inspects like the fixture. Nested archive tests build jar-in-jar fixtures in
-temp directories for Fabric `META-INF/jars` and Forge `META-INF/jarjar` paths.
+The build fixes entry order, DOS timestamps and Unix modes, so two builds in
+the same runtime are byte-identical. Deflate output can differ between the zlib
+versions bundled with Node releases, so `--check` and `test/fixture-build.test.mjs`
+compare the archive entries (name, data, timestamp and mode) instead of whole-file
+bytes, and a freshly built jar is inspected like the committed fixture.
+
+Nested archive tests build jar-in-jar fixtures in temp directories for Fabric
+`META-INF/jars` and Forge `META-INF/jarjar` paths.
 They check the inner manifest and class counts with the nested jar recorded as
 the class origin, skipping jars deeper than the depth limit with a recorded
 reason, entry and size limits on nested archives, and temp-directory cleanup

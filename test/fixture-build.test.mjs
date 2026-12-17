@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildFixtureJar, fixtureEntries, FIXTURE_JAR } from '../scripts/build-fixture-jar.mjs';
+import { buildFixtureJar, fixtureEntries, readZipEntries, sameFixtureEntries, FIXTURE_JAR } from '../scripts/build-fixture-jar.mjs';
 import { inspectMod } from '../src/core.mjs';
 
 function digest(bytes) {
@@ -30,10 +30,11 @@ test('fixture jar build is deterministic', () => {
   assert.equal(digest(first), digest(second));
 });
 
-test('the committed fixture jar is the current build output', () => {
-  const committed = fs.readFileSync(FIXTURE_JAR);
-  const built = buildFixtureJar();
-  assert.equal(digest(committed), digest(built), 'rebuild with node scripts/build-fixture-jar.mjs');
+test('the committed fixture jar matches a fresh build entry for entry', () => {
+  const committed = readZipEntries(fs.readFileSync(FIXTURE_JAR));
+  const fresh = readZipEntries(buildFixtureJar());
+  assert.deepEqual(fresh.map((entry) => entry.name), fixtureEntries().map((entry) => entry.name));
+  assert.ok(sameFixtureEntries(fresh, committed), 'rebuild with node scripts/build-fixture-jar.mjs');
 });
 
 test('a freshly built jar inspects like the committed fixture', (t) => {

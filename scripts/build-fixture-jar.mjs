@@ -124,6 +124,63 @@ export function buildFixtureJar(entries = fixtureEntries()) {
   return Buffer.concat([...locals, directory, end]);
 }
 
+// Reads a zip written without data descriptors back into its entries. Used to
+// compare a fresh build with the committed fixture: deflate output can differ
+// between the zlib versions bundled with Node releases, so whole-file bytes are
+// only stable within one runtime, while entries are stable everywhere.
+export function readZipEntries(bytes) {
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= 0; i -= 1) {
+    if (bytes.readUInt32LE(i) === 0x06054b50 && i + 22 + bytes.readUInt16LE(i + 20) === bytes.length) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('not a zip: no end of central directory');
+  const count = bytes.readUInt16LE(eocd + 10);
+  let offset = bytes.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    if (bytes.readUInt32LE(offset) !== 0x02014b50) throw new Error(`not a zip: bad central header at ${offset}`);
+    const method = bytes.readUInt16LE(offset + 10);
+    const time = bytes.readUInt16LE(offset + 12);
+    const date = bytes.readUInt16LE(offset + 14);
+    const compressedSize = bytes.readUInt32LE(offset + 20);
+    const nameLength = bytes.readUInt16LE(offset + 28);
+    const extraLength = bytes.readUInt16LE(offset + 30);
+    const commentLength = bytes.readUInt16LE(offset + 32);
+    const externalAttr = bytes.readUInt32LE(offset + 38);
+    const localOffset = bytes.readUInt32LE(offset + 42);
+    const name = bytes.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+    const localExtra = bytes.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + bytes.readUInt16LE(localOffset + 26) + localExtra;
+    const data = bytes.subarray(dataStart, dataStart + compressedSize);
+    entries.push({
+      name,
+      method,
+      time,
+      date,
+      externalAttr,
+      data: method === 8 ? zlib.inflateRawSync(data) : Buffer.from(data),
+    });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+export function sameFixtureEntries(actual, expected) {
+  if (actual.length !== expected.length) return false;
+  return actual.every((entry, index) => {
+    const other = expected[index];
+    return entry.name === other.name
+      && entry.method === other.method
+      && entry.time === other.time
+      && entry.date === other.date
+      && entry.externalAttr === other.externalAttr
+      && entry.data.equals(other.data);
+  });
+}
+
 function main(argv) {
   const check = argv.includes('--check');
   const outIndex = argv.indexOf('--out');
@@ -131,11 +188,12 @@ function main(argv) {
   const bytes = buildFixtureJar();
   if (check) {
     const current = fs.existsSync(FIXTURE_JAR) ? fs.readFileSync(FIXTURE_JAR) : null;
-    if (!current || !current.equals(bytes)) {
+    const currentEntries = current ? readZipEntries(current) : [];
+    if (!sameFixtureEntries(readZipEntries(bytes), currentEntries)) {
       process.stderr.write(`fixture jar is stale: rebuild with node scripts/build-fixture-jar.mjs\n`);
       process.exit(1);
     }
-    process.stdout.write(`fixture jar is current: ${path.relative(ROOT, FIXTURE_JAR)} (${bytes.length} bytes)\n`);
+    process.stdout.write(`fixture jar is current: ${path.relative(ROOT, FIXTURE_JAR)} (${currentEntries.length} entries)\n`);
     return;
   }
   fs.writeFileSync(out, bytes);
