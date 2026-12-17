@@ -275,12 +275,33 @@ Read for task 2.2.1 [HORIZON-HOOKS-DIR][HORIZON-NEOFORGE]:
 - Counts move with every Horizon commit. These numbers describe the pinned
   snapshot only, so quote the commit whenever the table is used.
 
+## Part traits
+
+Read for task 7.1.2.1 [HORIZON-PARTS]:
+
+- `docs/modding/src/concepts/parts.md` at `54699dc` names six part traits:
+  `BlockPart`, `BlockEntityPart`, `ItemPart`, `MenuPart`, `FluidPart` and
+  `EntityPart`. A part attaches behaviour to one registry type instead of every
+  event of that kind, and is attached once in `Hooks::register`.
+- Implementations use `#[mod_api::horizon_part]`. `BlockEntityPart` extends
+  `BlockPart`, so both implementations are annotated, and parts implement
+  `Send + Sync + 'static`.
+- The page shows `has_analog_output(&self, &dyn LevelHost, &mut
+  HasAnalogOutputEvent)` and `analog_output(&self, &dyn LevelHost, &mut
+  AnalogOutputEvent)` on a `BlockPart`, plus `entity_inside` for the
+  client-side local player. `has_analog_output` answers from the block state,
+  `analog_output` must not change the world, the game clamps the comparator
+  signal to 0 to 15, and client code checks `host.is_client_side()`.
+- The page names example methods, not the complete trait surface. The full
+  method list still needs the `horizon-mod-api` SDK source.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:
 
-- Read the Part trait pages to verify exact method names [HORIZON-PARTS]. The
-  native-route mixin fields and kinds are verified at the pinned commit.
+- The Part page is read. The full trait method list still needs the
+  `horizon-mod-api` SDK source [HORIZON-PARTS]. The native-route mixin fields
+  and kinds are verified at the pinned commit.
 - Verify Windows and macOS Horizon game home defaults on those platforms and
   the launcher `--json` flag placement [HORIZON-INSTALL][HORIZON-LAUNCHER].
 - Verify Horizon licence files and update `THIRD_PARTY_NOTICES.md` if needed
