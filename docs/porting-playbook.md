@@ -446,7 +446,134 @@ Good evidence for a code mod combines:
 Follow `skills/parity/SKILL.md`. Re-run the plan and evidence when the Horizon
 commit changes, because native mixins and hooks target specific builds.
 
-## 9. Current limitations
+## 9. Walkthrough: the sample fixture
+
+`test/fixtures/sample-mod` is a synthetic Fabric mod, so every command below can
+be run in this repository. Send outputs to a workspace outside the repository,
+for example `WORK="$(mktemp -d)"`, and keep generated files out of git.
+
+Triage:
+
+```sh
+horizon-port inspect test/fixtures/sample-mod
+horizon-port classify test/fixtures/sample-mod
+```
+
+```text
+Mod: SampleCraft (samplecraft) 1.2.3
+Loader: fabric
+Manifest: fabric.mod.json
+License: MIT
+Input type: directory
+Resource root: src/main/resources
+Java files: 6
+Kotlin files: 0
+Class/source files: 6
+Mixin configs: 1
+Assets: 2 (lang=1, models=1)
+Data: 2 (loot_tables=1, recipes=1)
+Classification: Partly
+Score: 62
+Counts: supported=3, partial=10, unsupported=0, blocking=0, total=13
+Reason: Manual rewrite required for: commands, config, entrypoint, fabric-events, java-source, keybind, mixin, networking, registry, render.
+```
+
+The report adds the licence gate from section 2:
+
+```sh
+horizon-port report test/fixtures/sample-mod
+```
+
+```text
+- License: MIT
+- Licence tier: permissive (Permissive open source)
+- Allowed evidence: source, jar-metadata, resource-files, runtime-oracle, public-docs, logs, scenario-outputs
+- Publication gate: publish with attribution, the original licence terms and ported_from
+- Clean-room: not required for this licence tier
+- Ported from: missing from horizon-mod.toml (required fields: id, version, license, url)
+```
+
+Extract the content:
+
+```sh
+horizon-port extract test/fixtures/sample-mod --out "$WORK/extracted"
+```
+
+```text
+# Horizon port kit extraction report
+# Deterministic output: sorted relative paths and SHA-256 digests, no timestamps.
+mod: samplecraft (SampleCraft) version=1.2.3 loader=fabric
+manifest: fabric.mod.json
+assets: 2
+data: 2
+files: 6
+sha256 645d646d3cf54d5e83f7ac03f667624ba749ed295211347efbf4044f24a8d358  assets/samplecraft/lang/en_us.json
+sha256 fe56b9a6b889b07ce952608afaeb098880df59633f84b75b8484574d53a7b226  assets/samplecraft/models/item/ruby.json
+sha256 5d23728265080fcc6bbf879e9ee6049cae422840344720959c41b9be3d0dcf91  data/samplecraft/loot_tables/blocks/ruby_ore.json
+sha256 0608875609b3c6442009dba66c50bf7ec3ce2ff85a03cf87cac17fe6421bc45d  data/samplecraft/recipes/ruby_block.json
+sha256 0e6a2b95dbf5df1d8e1f4faff1118c349ab82dfd83e545511a9da321b5d971dc  fabric.mod.json
+sha256 e1386dc06b28cd12b6ca7d27aae24cd040522d09ad6e256b6ec8399e28db848c  samplecraft.mixins.json
+```
+
+The report names no output directory, so the same excerpt appears wherever
+`$WORK` points.
+
+Build the plan:
+
+```sh
+horizon-port parity plan test/fixtures/sample-mod --out "$WORK/parity-plan.json"
+```
+
+```text
+# Parity Plan: SampleCraft (samplecraft) 1.2.3
+
+- Classification: Partly
+- Plan digest: sha256:9545fd78327e35cc88ba50c046d8b2da2253fdd06f588be9e8a8ba80b1707079
+- Loader: fabric
+- License: MIT
+- Rows: 24 (supported=8, partial=16, unsupported=0)
+```
+
+Write evidence for two rows and compare:
+
+```sh
+cat > "$WORK/evidence.txt" <<'EOF'
+PASS PAR-001 | manifest fields inspected in the walkthrough
+PENDING PAR-002 | walkthrough example only
+EOF
+horizon-port parity compare "$WORK/parity-plan.json" "$WORK/evidence.txt"
+```
+
+```text
+# Parity Comparison: SampleCraft (samplecraft) 1.2.3
+
+Result: NOT ACHIEVED
+Plan digest: sha256:9545fd78327e35cc88ba50c046d8b2da2253fdd06f588be9e8a8ba80b1707079
+Rows: total=24 pass=1 fail=0 blocked=0 missing=22 invalid=0 pending=1 unplanned=0
+
+| ID | Category | Status | Evidence |
+| --- | --- | --- | --- |
+| PAR-001 | metadata | pass | manifest fields inspected in the walkthrough |
+| PAR-002 | assets | pending | walkthrough example only |
+| PAR-003 | assets | missing | (none) |
+| PAR-004 | data | missing | (none) |
+```
+
+The result stays `NOT ACHIEVED` because most rows have no evidence. Only a
+complete evidence file produces `PARITY ACHIEVED`.
+
+Build steps are blocked when the host has no `cargo horizon-mod` subcommand:
+
+```sh
+horizon-port env
+cargo horizon-mod build
+```
+
+`horizon-port env` reports which tool is missing. Record the build check as
+"blocked" or "not run", never as passed. The initial probe host had `cargo` and
+`rustc` but not the subcommand.
+
+## 10. Current limitations
 
 - The scaffold parses manifests heuristically and does not validate every
   loader field or schema version.
