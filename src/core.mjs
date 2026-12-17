@@ -2453,6 +2453,7 @@ export function validateParityPlan(plan) {
 export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspection), options = {}) {
   const metadata = inspection.metadata ?? {};
   const license = classifyLicense(metadata.license);
+  const publicationNote = `${license.publication.charAt(0).toUpperCase()}${license.publication.slice(1)}`;
   const portedFrom = normalizePortedFrom(metadata.portedFrom);
   const portedFromMissing = missingPortedFromFields(portedFrom);
   const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
@@ -2477,7 +2478,7 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
       category: 'metadata',
       mappingStatus: metadata.loader ? 'supported' : 'unsupported',
       requirement: metadata.loader
-        ? `Create horizon-mod.toml for the port with id, name, version, license, side and ported_from = { id, version, license, url }. Licence tier: ${license.tier} (${license.label}). Allowed evidence: ${license.evidenceSources.join(', ')}. ${license.publication}.`
+        ? `Create horizon-mod.toml for the port with id, name, version, license, side and ported_from = { id, version, license, url }. Licence tier: ${license.tier} (${license.label}). Allowed evidence: ${license.evidenceSources.join(', ')}. ${publicationNote}.`
         : 'Add a recognized mod manifest or document the missing manifest before porting.',
       horizonTarget: 'horizon-mod.toml (api = "0.2", side, license, ported_from)',
       originalEvidence: [metadata.manifestPath || 'no recognized manifest'],
