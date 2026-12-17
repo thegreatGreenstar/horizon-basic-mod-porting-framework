@@ -93,11 +93,15 @@ test('PR sign-off workflow judges the base commit and keeps read-only permission
   assert.ok(fs.existsSync(workflowPath), 'missing .github/workflows/pr-signoff.yml');
   assert.ok(fs.existsSync(scriptPath), 'missing scripts/check-pr-signoff.mjs');
   const workflow = fs.readFileSync(workflowPath, 'utf8');
-  assert.match(workflow, /pull_request_target:/);
+  // Public repositories block pull_request_target by default since 2026-12-02,
+  // so the sign-off job must stay on the read-only pull_request event.
+  assert.match(workflow, /^on:\n  pull_request:\n/m);
+  assert.ok(!/^\s*pull_request_target:/m.test(workflow), 'pull_request_target is blocked by default in public repositories');
   assert.match(workflow, /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
   assert.ok(!workflow.includes('head.sha'));
   assert.ok(!workflow.includes('head.ref'));
-  assert.match(workflow, /permissions:\s*\n\s*contents: read\s*\n\s*pull-requests: read/);
+  assert.match(workflow, /permissions:\s*\n\s*contents: read\s*\n/);
+  assert.ok(!/pull-requests:\s*write/.test(workflow), 'sign-off must not request a write permission');
   assert.match(workflow, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
   assert.match(workflow, /run: node scripts\/check-pr-signoff\.mjs/);
   assert.match(workflow, /persist-credentials: false/);

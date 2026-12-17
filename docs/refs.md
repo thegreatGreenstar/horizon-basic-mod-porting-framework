@@ -53,6 +53,10 @@ licence file and must be checked before reusing anything.
 * **[MS-KNOWN-FOLDERS]** Microsoft, "Known Folders", accessed 2026-12-16. Licence: docs site, not verified. It defines `FOLDERID_LocalAppData` (`%LOCALAPPDATA%`) for local, non-roaming user data. URL: https://learn.microsoft.com/en-us/windows/win32/shell/known-folders
 * **[APPLE-FILE-SYSTEM]** Apple, "File System Programming Guide: File System Overview", accessed 2026-12-16. Licence: docs site, not verified. It places per-user application data in `~/Library/Application Support`. URL: https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html
 
+## GitHub platform references
+
+* **[GH-PR-TARGET]** GitHub changelog, "pull_request_target blocked by default December 2", accessed 2026-12-17. Licence: GitHub blog content, not code. It states that from December 2, 2026 GitHub Actions blocks `pull_request_target` events by default in all public repositories unless an applicable Actions event policy explicitly allows them, and that private and internal repositories are not affected. URL: https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/
+
 ## Agent setup and methodology references
 
 * **[ULTRAKILL]** thegreatGreenstar/ULTRAKILL-my-crafting, accessed 2026-12-16. Licence: not verified during setup, reference only, no code copied. URL: https://github.com/thegreatGreenstar/ULTRAKILL-my-crafting
