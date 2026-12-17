@@ -397,13 +397,29 @@ blocks, pending rows, invalid rows, empty PASS notes, parse errors, duplicate
 rows and unplanned evidence ids all produce `NOT ACHIEVED`. Only a complete
 match produces `PARITY ACHIEVED`.
 
+`parity compare` exits 0 whenever the comparison ran, including a
+`NOT ACHIEVED` result, so read `result` or `achieved` instead of the exit code.
+A usage error exits 2. An unreadable plan or evidence file, or a plan that is
+not valid JSON, exits 1 with the message on stderr.
+
+The default output is a Markdown summary with the result, the plan digest, the
+row counts (`total`, `pass`, `fail`, `blocked`, `missing`, `invalid`, `pending`,
+`unplanned`), one table row per plan row, then any plan validation errors,
+unplanned evidence ids and evidence parse errors. `--json` prints the same
+comparison as an object with `achieved`, `result`, `planDigest`, `planErrors`,
+`mod`, `summary`, `rows`, `unplanned` and `parseErrors`. Each row carries `id`,
+`category`, `mappingStatus`, `status`, `evidence`, `requirement`, `authority`,
+`artifact`, `sha256`, `planDigest` and `requiredAuthority`. The MCP `parity`
+tool with action `compare` returns the same JSON object, so CLI and MCP results
+are interchangeable.
+
 The plan carries a deterministic `planDigest` over its canonical content. Keep
 the plan file unchanged while collecting evidence, or regenerate the digest
 after editing it. `parity compare` reports the digest and returns
 `NOT ACHIEVED` with a plan validation error when the embedded digest no longer
 matches the plan content. A missing digest is accepted for older plan files.
-Binding evidence text to the digest is evidence format v2 and still roadmap
-work. The schema, digest rules and comparison fields are documented in
+Evidence format v2 can bind a line to the digest and is rejected when it
+disagrees. The schema, digest rules and comparison fields are documented in
 `docs/parity-plan-schema.md`.
 
 Good evidence for a code mod combines:

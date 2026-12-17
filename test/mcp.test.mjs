@@ -313,6 +313,73 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
   }
 });
 
+test('MCP parity compare fails closed and reads planPath and evidencePath', async (t) => {
+  const server = startServer(t);
+  await server.request('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'horizon-port-kit-test', version: '0.1.0' },
+  });
+  server.notify('notifications/initialized', {});
+
+  const planResponse = await server.request('tools/call', { name: 'parity', arguments: { action: 'plan', input: FIXTURE } });
+  const plan = JSON.parse(parseToolText(planResponse));
+  const [first, second] = plan.rows.map((row) => row.id);
+
+  // Blocked evidence can never achieve parity.
+  const blockedResponse = await server.request('tools/call', {
+    name: 'parity',
+    arguments: { action: 'compare', plan, evidence: `BLOCKED ${first} | waiting on pinned build\nPASS ${second} | ok` },
+  });
+  const blocked = JSON.parse(parseToolText(blockedResponse));
+  assert.equal(blocked.achieved, false);
+  assert.equal(blocked.result, 'NOT ACHIEVED');
+  assert.equal(blocked.summary.blocked, 1);
+
+  // An empty PASS note is invalid rather than passing.
+  const emptyResponse = await server.request('tools/call', {
+    name: 'parity',
+    arguments: { action: 'compare', plan, evidence: `PASS ${first} | ` },
+  });
+  const empty = JSON.parse(parseToolText(emptyResponse));
+  assert.equal(empty.rows[0].status, 'invalid');
+  assert.equal(empty.achieved, false);
+
+  // planPath and evidencePath give the same result as inline arguments.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-mcp-parity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const planPath = path.join(dir, 'plan.json');
+  const evidencePath = path.join(dir, 'evidence.txt');
+  fs.writeFileSync(planPath, JSON.stringify(plan, null, 2));
+  const evidence = plan.rows.map((row) => `PASS ${row.id} | path evidence`).join('\n');
+  fs.writeFileSync(evidencePath, `${evidence}\n`);
+  const viaPathsResponse = await server.request('tools/call', {
+    name: 'parity',
+    arguments: { action: 'compare', planPath, evidencePath },
+  });
+  const viaPaths = JSON.parse(parseToolText(viaPathsResponse));
+  const inlineResponse = await server.request('tools/call', {
+    name: 'parity',
+    arguments: { action: 'compare', plan, evidence },
+  });
+  assert.deepEqual(viaPaths, JSON.parse(parseToolText(inlineResponse)));
+  assert.equal(viaPaths.achieved, true);
+
+  // Missing operands and missing files surface as tool errors.
+  const noEvidence = await server.request('tools/call', { name: 'parity', arguments: { action: 'compare', plan } });
+  assert.equal(noEvidence.result.isError, true);
+  assert.ok(noEvidence.result.content[0].text.includes('requires evidence or evidencePath'));
+  const missingPlanFile = await server.request('tools/call', {
+    name: 'parity',
+    arguments: { action: 'compare', planPath: path.join(dir, 'absent.json'), evidence },
+  });
+  assert.equal(missingPlanFile.result.isError, true);
+  assert.ok(missingPlanFile.result.content[0].text.includes('absent.json'));
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+});
+
 test('Content-Length framed initialize, tools/list and tool call', async (t) => {
   const server = startServer(t, { framing: 'content-length' });
 
