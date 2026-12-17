@@ -182,6 +182,7 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
     'docs/roadmap.json',
     'docs/observation-evidence.md',
     'docs/pilot-ports.md',
+    'docs/wasm-to-native-conversion.md',
     'README.md',
     '.github/ISSUE_TEMPLATE/task.yml',
     '.github/ISSUE_TEMPLATE/tracker.yml',

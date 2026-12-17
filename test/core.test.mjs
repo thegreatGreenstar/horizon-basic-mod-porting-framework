@@ -54,6 +54,8 @@ import {
   hmodInstallTarget,
   HMOD_LAYOUT_KIND,
   HMOD_LAYOUT_SCHEMA_VERSION,
+  readWasmSections,
+  WASM_SECTION_NAMES,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2637,4 +2639,35 @@ test('hmodInstallTarget names the install directory, enable line and trust flag'
   assert.match(native.warning, /unsandboxed/);
   assert.throws(() => hmodInstallTarget({ id: 'Bad-Id' }), /invalid Horizon mod id/);
   assert.throws(() => hmodInstallTarget(), /invalid Horizon mod id/);
+});
+
+// A valid 61 byte wasm module: one type, one env.log function import, one
+// defined function, one memory (min 1, max 2), run and memory exports and a
+// trivial code section. Synthetic, not a real mod.
+const WASM_FIXTURE_HEX = '0061736d01000000010401600000020b0103656e76036c6f670000030201000504010101020710020372756e0001066d656d6f727902000a040102000b';
+
+test('readWasmSections inventories a wasm module without running it', (t) => {
+  const bytes = Buffer.from(WASM_FIXTURE_HEX, 'hex');
+  assert.ok(new WebAssembly.Module(bytes), 'the fixture is a valid module');
+  const inventory = readWasmSections(bytes);
+  assert.equal(inventory.kind, 'horizon-port-wasm-inventory');
+  assert.equal(inventory.byteLength, 61);
+  assert.deepEqual(inventory.sections.map((section) => section.name), ['type', 'import', 'function', 'memory', 'export', 'code']);
+  assert.equal(WASM_SECTION_NAMES[10], 'code');
+  assert.deepEqual(inventory.imports, [{ module: 'env', field: 'log', kind: 'function', typeIndex: 0 }]);
+  assert.deepEqual(inventory.exports, [
+    { field: 'run', kind: 'function', index: 1 },
+    { field: 'memory', kind: 'memory', index: 0 },
+  ]);
+  assert.deepEqual(inventory.memories, [{ source: 'defined', index: 0, min: 1, max: 2, shared: false, memory64: false }]);
+  assert.equal(inventory.summary.hasStart, false);
+  assert.deepEqual(inventory.summary.importModules, ['env']);
+  assert.deepEqual(inventory.summary.customSections, []);
+
+  assert.throws(() => readWasmSections(Buffer.from('not wasm')), /Not a wasm module/);
+  assert.throws(() => readWasmSections(bytes.subarray(0, bytes.length - 3)), /Malformed wasm module: section 10 is truncated/);
+
+  const file = path.join(tempDir(t), 'sample.wasm');
+  fs.writeFileSync(file, bytes);
+  assert.deepEqual(readWasmSections(file), inventory);
 });
