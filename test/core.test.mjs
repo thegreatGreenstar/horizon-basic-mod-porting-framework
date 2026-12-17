@@ -10,6 +10,7 @@ import {
   inspectMod,
   scanSource,
   readModMetadata,
+  classifyLicense,
   parseTomlLite,
   classifyMod,
   classifyInspection,
@@ -542,6 +543,54 @@ test('readModMetadata covers Quilt, Forge, NeoForge and Horizon manifests', () =
   assert.equal(horizon.recommends.shared_lib, '^1.2');
   assert.equal(horizon.breaks.old_horizon, '<0.2');
   assert.equal(horizon.discouraged.legacy_ui, '<1.0');
+});
+
+test('classifyLicense maps common licence strings to policy tiers conservatively', () => {
+  const cases = [
+    ['MIT', 'permissive'],
+    ['Apache-2.0', 'permissive'],
+    ['BSD-3-Clause', 'permissive'],
+    ['ISC', 'permissive'],
+    ['MIT OR Apache-2.0', 'permissive'],
+    ['CC-BY-4.0', 'permissive'],
+    ['GPL-3.0-only', 'copyleft'],
+    ['LGPL-3.0-or-later', 'copyleft'],
+    ['MPL-2.0', 'copyleft'],
+    ['MIT AND GPL-3.0', 'copyleft'],
+    ['All Rights Reserved', 'all-rights-reserved'],
+    ['unlicensed', 'all-rights-reserved'],
+    ['CC-BY-NC-4.0', 'non-commercial'],
+    ['CC-BY-ND-4.0', 'no-derivatives'],
+    ['CC-BY-NC-ND-4.0', 'no-derivatives'],
+    [null, 'unknown'],
+    ['', 'unknown'],
+    ['custom licence see LICENSE.txt', 'unknown'],
+    ['LicenseRef-Custom', 'unknown'],
+  ];
+  for (const [value, tier] of cases) assert.equal(classifyLicense(value).tier, tier, `${value} should be ${tier}`);
+
+  // Unknown defaults to restrictive handling, never permissive.
+  const unknown = classifyLicense('mystery terms');
+  assert.equal(unknown.publishable, false);
+  assert.equal(unknown.cleanRoom, true);
+  assert.ok(unknown.evidenceSources.includes('jar-metadata'));
+  assert.ok(!unknown.evidenceSources.includes('source'));
+  assert.match(unknown.publication, /checkpoint/);
+
+  // A permissive licence allows source evidence and publication with attribution.
+  const mit = classifyLicense('MIT');
+  assert.equal(mit.publishable, true);
+  assert.equal(mit.cleanRoom, false);
+  assert.ok(mit.evidenceSources.includes('source'));
+  assert.match(mit.publication, /ported_from/);
+
+  // Ambiguous compound text keeps every matched term but picks the restrictive one.
+  const compound = classifyLicense('MIT OR GPL-3.0');
+  assert.deepEqual(compound.matched, ['copyleft', 'permissive']);
+  assert.equal(compound.tier, 'copyleft');
+
+  // Classification is deterministic for the same input.
+  assert.deepEqual(classifyLicense('GPL-3.0'), classifyLicense('GPL-3.0'));
 });
 
 test('parseTomlLite handles quoted comments, arrays, inline tables, duplicates and multiline strings', () => {
@@ -1528,6 +1577,9 @@ test('buildReport, renderReport and reportMod are deterministic text without tim
   assert.ok(report.includes('## Classification'));
   assert.ok(report.includes('## API Mapping'));
   assert.ok(report.includes('## Parity Plan'));
+  assert.ok(report.includes('- Licence tier: permissive (Permissive open source)'));
+  assert.ok(report.includes('- Allowed evidence: source, jar-metadata, resource-files, runtime-oracle, public-docs, logs, scenario-outputs'));
+  assert.match(report, /- Publication gate: publish with attribution.*ported_from/);
   assert.ok(!report.includes(ROOT));
   assert.ok(!/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(report));
   const classification = classifyInspection(parts.inspection, parts.mapping);
