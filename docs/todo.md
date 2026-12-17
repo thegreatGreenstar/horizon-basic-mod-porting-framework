@@ -52,6 +52,32 @@ When an issue closes, update this page and the roadmap issue status. If a
 leaf turns out larger than one session, split it and add a subsector instead of
 stretching the leaf.
 
+## Pull request sign-off
+
+Every pull request body keeps the checklist from
+`.github/PULL_REQUEST_TEMPLATE.md`. Each item is either checked or left
+unchecked with a concrete reason written as `N/A: <reason>`. A bare `N/A`, an
+empty reason and a placeholder such as `N/A: none` fail the check, and so does
+dropping an item.
+
+`.github/workflows/pr-signoff.yml` enforces this. It runs on
+`pull_request_target` with read-only permissions, checks out the pull request's
+base commit and passes the body to `scripts/check-pr-signoff.mjs` through the
+`PR_BODY` environment variable. The workflow and checker therefore come from
+the base commit, and a pull request cannot edit the validator that judges it.
+The workflow never checks out or runs code from the pull request head.
+
+The check runs locally too:
+
+```sh
+PR_BODY="$(gh pr view --json body -q .body)" node scripts/check-pr-signoff.mjs
+```
+
+Because `pull_request_target` reads the workflow from the default branch, the
+check starts running only after this workflow is merged. Maintainers should
+then add the `PR sign-off / signoff` status check to the required checks in
+the `main` branch protection rule, next to the `Tests` workflow.
+
 ## Labels and hierarchy
 
 Issues use labels for kind and area. The sync script in
