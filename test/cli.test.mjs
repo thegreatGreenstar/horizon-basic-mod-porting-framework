@@ -109,6 +109,64 @@ test('CLI extract and parity commands work end to end', (t) => {
   assert.ok(stale.stdout.includes('stale or modified plan'));
 });
 
+test('CLI parity compare reports weak evidence and file errors', (t) => {
+  const dir = tempDir(t);
+  const planPath = path.join(dir, 'plan.json');
+  const plan = runCli(['parity', 'plan', FIXTURE, '--out', planPath]);
+  assert.equal(plan.status, 0, plan.stderr);
+  const planObject = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+  const [first, second] = planObject.rows.map((row) => row.id);
+
+  // Not achieved: one failure, one block and the rest missing.
+  const weakPath = path.join(dir, 'weak.txt');
+  fs.writeFileSync(weakPath, `FAIL ${first} | regression observed\nBLOCKED ${second} | waiting on pinned build\n`);
+  const weak = runCli(['parity', 'compare', planPath, weakPath]);
+  assert.equal(weak.status, 0, weak.stderr);
+  assert.ok(weak.stdout.includes('Result: NOT ACHIEVED'));
+  assert.ok(weak.stdout.includes('fail=1'));
+  assert.ok(weak.stdout.includes('blocked=1'));
+  assert.ok(weak.stdout.includes(`missing=${planObject.rows.length - 2}`));
+  const weakJson = JSON.parse(runCli(['parity', 'compare', planPath, weakPath, '--json']).stdout);
+  assert.equal(weakJson.achieved, false);
+  assert.equal(weakJson.result, 'NOT ACHIEVED');
+  assert.equal(weakJson.summary.fail, 1);
+  assert.equal(weakJson.summary.blocked, 1);
+
+  // Malformed evidence is a parse error, not a crash or a pass.
+  const malformedPath = path.join(dir, 'malformed.txt');
+  fs.writeFileSync(malformedPath, 'this is not evidence\n');
+  const malformed = runCli(['parity', 'compare', planPath, malformedPath]);
+  assert.equal(malformed.status, 0, malformed.stderr);
+  assert.ok(malformed.stdout.includes('Result: NOT ACHIEVED'));
+  assert.ok(malformed.stdout.includes('Evidence parse errors:'));
+  assert.ok(malformed.stdout.includes('expected "<PASS|FAIL|BLOCKED|PENDING> <row-id>'));
+
+  // An empty PASS note is invalid.
+  const emptyPath = path.join(dir, 'empty.txt');
+  fs.writeFileSync(emptyPath, `PASS ${first} | \n`);
+  const empty = JSON.parse(runCli(['parity', 'compare', planPath, emptyPath, '--json']).stdout);
+  assert.equal(empty.rows[0].status, 'invalid');
+  assert.equal(empty.achieved, false);
+
+  // Unreadable files and an invalid plan are errors with exit code 1.
+  const missingPlan = runCli(['parity', 'compare', path.join(dir, 'absent.json'), weakPath]);
+  assert.equal(missingPlan.status, 1);
+  assert.match(missingPlan.stderr, /Could not read plan .*absent\.json/);
+  const missingEvidence = runCli(['parity', 'compare', planPath, path.join(dir, 'absent.txt')]);
+  assert.equal(missingEvidence.status, 1);
+  assert.match(missingEvidence.stderr, /Could not read evidence .*absent\.txt/);
+  const badPlanPath = path.join(dir, 'bad-plan.json');
+  fs.writeFileSync(badPlanPath, '{not json');
+  const badPlan = runCli(['parity', 'compare', badPlanPath, weakPath]);
+  assert.equal(badPlan.status, 1);
+  assert.match(badPlan.stderr, /Invalid plan JSON/);
+
+  // Missing operands are a usage error.
+  const usage = runCli(['parity', 'compare', planPath]);
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /expected <plan\.json> <evidence\.txt>/);
+});
+
 test('CLI search and env commands work and usage errors exit 2', (t) => {
   const search = runCli(['search', 'registry', '--root', FIXTURE]);
   assert.equal(search.status, 0, search.stderr);

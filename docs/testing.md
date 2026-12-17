@@ -37,6 +37,7 @@ node test/run-tests.mjs
 | `test/core.test.mjs` | Inspection, classification, API and hook mapping schema, extraction, parity plan and compare, search, environment probe and reports |
 | `test/cli.test.mjs` | CLI commands, JSON output, extract and parity flow, usage errors |
 | `test/mcp.test.mjs` | Scripted stdio MCP initialize, notifications, tools/list, tools/call, errors and stdout cleanliness |
+| `test/parity.test.mjs` | CLI and MCP parity compare agreement for achieved and every weak evidence case |
 | `test/docs.test.mjs` | Skill frontmatter, docs and refs, agent rule files, templates, workflow and dependency guard |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
@@ -80,6 +81,16 @@ and a stale digest blocking `PARITY ACHIEVED` even with complete evidence. They
 also cover schema rejection for duplicate row ids, an unknown mapping status, a
 wrong summary count and a missing rows array. The schema is documented in
 `docs/parity-plan-schema.md` and checked by `validateParityPlan()`.
+
+Parity interface tests in `test/parity.test.mjs` run the same `parity compare`
+through the CLI (`--json` and the default text output) and the MCP `parity`
+tool, and assert both parse to the same object. They cover complete text and
+object evidence and every weak case: missing, failed, blocked, pending,
+malformed, duplicate, empty-note and unplanned evidence all produce
+`NOT ACHIEVED` through both interfaces. CLI tests in `test/cli.test.mjs` also cover unreadable plan and
+evidence files, invalid plan JSON and the usage exit code. MCP tests in
+`test/mcp.test.mjs` cover `planPath` and `evidencePath` input and missing
+operands.
 
 Extraction tests also cover a `src/main/resources` source tree, binary byte and
 digest preservation, overlapping output refusal, `--force` replacement,

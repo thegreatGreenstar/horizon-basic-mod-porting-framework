@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { inspectMod, mapJavaToHorizon, createParityPlan, planToJson } from '../src/core.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = path.join(ROOT, 'src', 'cli.mjs');
+const SERVER = path.join(ROOT, 'src', 'mcp.mjs');
+const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
+
+function runCli(args) {
+  return spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
+}
+
+// Drive the MCP server over stdio and return the parsed parity compare result.
+function mcpCompare(plan, evidence) {
+  const request = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
+  const input = [
+    request(1, 'initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'parity-test', version: '0.1.0' },
+    }),
+    JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }),
+    request(2, 'tools/call', { name: 'parity', arguments: { action: 'compare', plan, evidence } }),
+  ].join('\n') + '\n';
+  const result = spawnSync(process.execPath, [SERVER], { cwd: ROOT, encoding: 'utf8', input });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const messages = result.stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  const response = messages.find((message) => message.id === 2);
+  assert.ok(response?.result, `missing tools/call response: ${result.stdout}`);
+  assert.equal(response.result.isError, false);
+  assert.equal(response.result.content[0].type, 'text');
+  return JSON.parse(response.result.content[0].text);
+}
+
+test('CLI and MCP parity compare agree for achieved and every weak evidence case', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-parity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const inspection = inspectMod(FIXTURE);
+  const plan = createParityPlan(inspection, mapJavaToHorizon(inspection));
+  const planPath = path.join(dir, 'plan.json');
+  fs.writeFileSync(planPath, planToJson(plan), 'utf8');
+  const ids = plan.rows.map((row) => row.id);
+  const allPass = ids.map((id) => `PASS ${id} | evidence for ${id}`).join('\n');
+  const passRest = ids.slice(1).map((id) => `PASS ${id} | ok`).join('\n');
+  const objectEvidence = JSON.stringify(Object.fromEntries(ids.map((id) => [id, { status: 'pass', evidence: 'object evidence' }])));
+  const cases = [
+    ['all pass', allPass, true],
+    ['object evidence', objectEvidence, true],
+    ['missing', allPass.split('\n').slice(1).join('\n'), false],
+    ['failed', `FAIL ${ids[0]} | regression observed\n${passRest}`, false],
+    ['blocked', `BLOCKED ${ids[0]} | waiting on pinned build\n${passRest}`, false],
+    ['pending', `PENDING ${ids[0]} | scenario not written\n${passRest}`, false],
+    ['malformed', `${allPass}\nthis is not evidence`, false],
+    ['duplicate', `${allPass}\nPASS ${ids[0]} | duplicate`, false],
+    ['empty note', `PASS ${ids[0]} | \n${passRest}`, false],
+    ['unplanned', `${allPass}\nPASS PAR-999 | unplanned`, false],
+  ];
+
+  for (const [name, evidence, achieved] of cases) {
+    const evidencePath = path.join(dir, `${name.replace(/ /g, '-')}.txt`);
+    fs.writeFileSync(evidencePath, `${evidence}\n`, 'utf8');
+
+    const cli = runCli(['parity', 'compare', planPath, evidencePath, '--json']);
+    assert.equal(cli.status, 0, `${name}: ${cli.stderr}`);
+    const cliResult = JSON.parse(cli.stdout);
+    assert.deepEqual(mcpCompare(plan, evidence), cliResult, name);
+    assert.equal(cliResult.achieved, achieved, name);
+    assert.equal(cliResult.result, achieved ? 'PARITY ACHIEVED' : 'NOT ACHIEVED', name);
+
+    const text = runCli(['parity', 'compare', planPath, evidencePath]);
+    assert.equal(text.status, 0, `${name}: ${text.stderr}`);
+    assert.ok(text.stdout.includes(`Result: ${achieved ? 'PARITY ACHIEVED' : 'NOT ACHIEVED'}`), name);
+  }
+});
