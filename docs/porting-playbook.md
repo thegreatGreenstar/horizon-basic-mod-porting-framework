@@ -320,11 +320,18 @@ Follow `skills/convert/SKILL.md`.
 
 ```sh
 horizon-port env
+horizon-port build build            # cargo horizon-mod build
+horizon-port build check --mod target/horizon-mod/<id>.hmod
 cargo horizon-mod new <port-dir> --template native
 # edit the generated crate and manifest
 cargo horizon-mod build
 cargo horizon-mod check target/horizon-mod/<id>.hmod --json
 ```
+
+`horizon-port build` wraps the cargo commands with a timeout, bounded
+deterministic output and an explicit blocked status. Use it when you want
+evidence you can paste into a port issue, and use cargo directly while
+iterating. The wrapper never turns a missing toolchain into a pass.
 
 `cargo horizon-mod` provides `new`, `build`, `check`, `run`, `hooks`, `sdk
 diff`, `fits`, `registry`, `use-jar`, `internals`, `update` and `wasm-std`
@@ -566,12 +573,13 @@ Build steps are blocked when the host has no `cargo horizon-mod` subcommand:
 
 ```sh
 horizon-port env
-cargo horizon-mod build
+horizon-port build build --json
 ```
 
-`horizon-port env` reports which tool is missing. Record the build check as
-"blocked" or "not run", never as passed. The initial probe host had `cargo` and
-`rustc` but not the subcommand.
+`horizon-port env` reports which tool is missing. `horizon-port build` returns
+`status: "blocked"` with a reason and never a fake pass. Record the build check
+as "blocked" or "not run", never as passed. The initial probe host had `cargo`
+and `rustc` but not the subcommand.
 
 ## 10. Current limitations
 

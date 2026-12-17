@@ -20,6 +20,9 @@ import {
   searchRegistryToText,
   probeHorizonEnv,
   probeHorizonEnvToText,
+  runHorizonModCommand,
+  buildEvidenceToText,
+  BUILD_ACTIONS,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -52,6 +55,11 @@ Commands:
       uses TLS 1.3 or later and one request per source.
   env [--game <dir>] [--no-versions] [--json]
       Probe the local Horizon environment and toolchain.
+  build [build|check] [--mod <file>] [--wasm] [--kind <kind>] [--cargo <path>]
+        [--timeout <ms>] [--json]
+      Run cargo horizon-mod build or check with a timeout and print
+      deterministic evidence. A missing cargo horizon-mod subcommand is
+      reported as blocked, never as a pass.
   help
       Show this help.
 
@@ -318,6 +326,35 @@ async function run(argv) {
     });
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(probeHorizonEnvToText(result));
+    return;
+  }
+
+  if (command === 'build') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['mod', 'kind', 'cargo', 'timeout'],
+      boolean: ['json', 'wasm'],
+    });
+    const action = positional[0] ?? 'build';
+    if (!BUILD_ACTIONS.includes(action)) throw new UsageError(`build: unknown action "${action}" (expected build or check)`);
+    if (positional.length > 1) throw new UsageError('build: expected at most one action');
+    if (action === 'check' && !values.mod) throw new UsageError('build check: missing --mod <file.hmod>');
+    if (action === 'build' && values.mod) throw new UsageError('build: --mod only applies to check');
+    let timeout;
+    if (values.timeout !== undefined) {
+      timeout = Number(values.timeout);
+      if (!Number.isInteger(timeout) || timeout < 1) throw new UsageError('build: --timeout must be a positive integer');
+    }
+    const result = runHorizonModCommand({
+      action,
+      modPath: values.mod ?? null,
+      wasm: flags.has('wasm'),
+      kind: values.kind ?? null,
+      cargoPath: values.cargo ?? null,
+      timeout,
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(buildEvidenceToText(result));
+    if (result.status === 'failed' || result.status === 'timeout') process.exitCode = 1;
     return;
   }
 

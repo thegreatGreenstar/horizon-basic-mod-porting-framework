@@ -19,6 +19,7 @@ import {
   searchRegistry,
   searchRegistryOnline,
   probeHorizonEnv,
+  runHorizonModCommand,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -144,6 +145,22 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'build',
+    description: 'Run cargo horizon-mod build or check with a timeout and return deterministic evidence. A missing subcommand is reported as blocked.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['build', 'check'], default: 'build' },
+        modPath: { type: 'string', description: 'The .hmod file to check. Required for check.' },
+        wasm: { type: 'boolean', description: 'Build wasm output for a wasm mod.' },
+        kind: { type: 'string', description: 'Optional check --kind value.' },
+        cargoPath: { type: 'string', description: 'Optional cargo executable path.' },
+        timeout: { type: 'integer', minimum: 1, description: 'Timeout in milliseconds.' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -238,6 +255,19 @@ async function callTool(name, args = {}) {
       return asText(probeHorizonEnv({
         gameDir: typeof args.gameDir === 'string' ? args.gameDir : null,
         runVersions: args.runVersions !== false,
+      }));
+    }
+    case 'build': {
+      const action = args.action ?? 'build';
+      if (action !== 'build' && action !== 'check') throw new Error(`Unknown build action: ${action}`);
+      if (action === 'check' && typeof args.modPath !== 'string') throw new Error('Missing required string argument: modPath');
+      return asText(runHorizonModCommand({
+        action,
+        modPath: typeof args.modPath === 'string' ? args.modPath : null,
+        wasm: args.wasm === true,
+        kind: typeof args.kind === 'string' ? args.kind : null,
+        cargoPath: typeof args.cargoPath === 'string' ? args.cargoPath : null,
+        timeout: Number.isInteger(args.timeout) ? args.timeout : undefined,
       }));
     }
     default:

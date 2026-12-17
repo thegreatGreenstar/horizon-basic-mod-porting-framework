@@ -217,7 +217,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -643,6 +643,12 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
     runCliJson(['search', 'registry', '--root', FIXTURE, '--json']),
   );
   assert.deepEqual(await mcpJson('env', { runVersions: false }), runCliJson(['env', '--no-versions', '--json']));
+
+  const missingCargo = path.join(temp, 'missing-cargo');
+  assert.deepEqual(
+    await mcpJson('build', { action: 'build', cargoPath: missingCargo }),
+    runCliJson(['build', '--cargo', missingCargo, '--json']),
+  );
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);

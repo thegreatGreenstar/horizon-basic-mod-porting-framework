@@ -21,8 +21,11 @@ real mods into the framework repository.
 
 2. If `cargo horizon-mod` is missing, record build checks as blocked or not run.
    Do not install system packages, do not use `sudo` and do not pretend a build
-   succeeded. Follow the Horizon documentation to install the build tool when
-   the host owner allows it [HORIZON-COMMANDS][HORIZON-MANIFEST].
+   succeeded. `horizon-port build build --json` (MCP `build`) returns
+   `status: "blocked"` with a reason, and reports the launcher native-build
+   route as an alternative when `horizon-launcher` is present on the host.
+   Follow the Horizon documentation to install the build tool when the host
+   owner allows it [HORIZON-COMMANDS][HORIZON-MANIFEST].
 
 3. Confirm the SDK and manifest pins. New native and wasm mods can be created
    with `cargo horizon-mod new <path> --template native` or `--template
@@ -34,13 +37,16 @@ real mods into the framework repository.
 
 4. Build the package with `cargo horizon-mod build`, adding `--wasm` for wasm
    output. Capture the exit code and the relevant error or success lines. Output
-   goes to `target/horizon-mod/<id>.hmod` [HORIZON-COMMANDS].
+   goes to `target/horizon-mod/<id>.hmod` [HORIZON-COMMANDS]. Prefer
+   `horizon-port build build --json` when you need a deterministic evidence
+   record: it captures the exit code, bounded normalized output and a digest.
 
 5. Validate the package with `cargo horizon-mod check
    target/horizon-mod/<id>.hmod --json` and `cargo horizon-mod check` without
    `--json` when a readable report is useful. Save the JSON result outside
    generated reports or reference its path and hash. A check that did not run is
-   recorded as not run.
+   recorded as not run. `horizon-port build check --mod <file> --json` wraps the
+   same command with a timeout.
 
 6. Install and run only in a controlled workspace or game folder. Content and
    wasm `.hmod` files go in the game folder's `horizon-mods/` directory, native

@@ -251,6 +251,29 @@ test('CLI search and env commands work and usage errors exit 2', (t) => {
   assert.ok(missingOut.stderr.includes('missing --out'));
 });
 
+test('CLI build command returns blocked evidence and usage errors', (t) => {
+  const dir = tempDir(t);
+  const missingCargo = path.join(dir, 'missing-cargo');
+  const blocked = runCli(['build', '--cargo', missingCargo, '--json']);
+  assert.equal(blocked.status, 0, blocked.stderr);
+  const json = JSON.parse(blocked.stdout);
+  assert.equal(json.kind, 'horizon-port-build-evidence');
+  assert.equal(json.status, 'blocked');
+  assert.match(json.blockedReason, /probe timed out or failed/);
+  assert.match(json.digest, /^sha256:/);
+
+  const text = runCli(['build', '--cargo', missingCargo]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Status: blocked/);
+
+  const missingMod = runCli(['build', 'check']);
+  assert.equal(missingMod.status, 2);
+  assert.match(missingMod.stderr, /missing --mod/);
+  const badAction = runCli(['build', 'publish']);
+  assert.equal(badAction.status, 2);
+  assert.match(badAction.stderr, /unknown action/);
+});
+
 test('CLI help forms exit 0 and print usage', () => {
   for (const args of [[], ['help'], ['--help'], ['-h']]) {
     const result = runCli(args);

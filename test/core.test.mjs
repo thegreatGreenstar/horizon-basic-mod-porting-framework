@@ -45,6 +45,11 @@ import {
   probeHorizonEnv,
   probeHorizonEnvToText,
   resolveDataHome,
+  runHorizonModCommand,
+  buildEvidenceToText,
+  BUILD_ACTIONS,
+  BUILD_STATUSES,
+  BUILD_OUTPUT_LIMITS,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2299,4 +2304,161 @@ test('result documents carry stable kind and schemaVersion identifiers', (t) => 
   assert.equal(extraction.kind, EXTRACTION_KIND);
   assert.equal(extraction.schemaVersion, RESULT_SCHEMA_VERSION);
   assert.ok(extraction.files.length > 0);
+});
+
+function writeMockCargo(dir, body) {
+  const file = path.join(dir, 'cargo');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
+test('build evidence constants stay frozen and documented', () => {
+  assert.ok(Object.isFrozen(BUILD_ACTIONS));
+  assert.deepEqual(BUILD_ACTIONS, ['build', 'check']);
+  assert.ok(Object.isFrozen(BUILD_STATUSES));
+  assert.deepEqual(BUILD_STATUSES, ['passed', 'failed', 'blocked', 'timeout']);
+  assert.ok(Object.isFrozen(BUILD_OUTPUT_LIMITS));
+  assert.deepEqual(BUILD_OUTPUT_LIMITS, { maxLines: 200, maxBytes: 64 * 1024, probeTimeout: 10000 });
+});
+
+test('runHorizonModCommand reports a missing cargo horizon-mod as blocked', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeMockCargo(bin, "const args = process.argv.slice(2);\nif (args[0] === 'horizon-mod') { console.error('error: no such command: horizon-mod'); process.exit(1); }\nprocess.exit(1);");
+  const env = { PATH: bin, HOME: home };
+
+  const blocked = runHorizonModCommand({ action: 'build', env, cwd: dir });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.exitCode, null);
+  assert.match(blocked.blockedReason, /cargo horizon-mod unavailable \(exit status 1\)/);
+  assert.equal(blocked.alternative, null);
+  assert.match(blocked.digest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(blocked.output.text, '');
+  const text = buildEvidenceToText(blocked);
+  assert.match(text, /Status: blocked/);
+  assert.match(text, /Digest: sha256:/);
+
+  const launcher = path.join(bin, 'horizon-launcher');
+  fs.writeFileSync(launcher, `#!${process.execPath}\nprocess.exit(0);\n`, { mode: 0o755 });
+  const withLauncher = runHorizonModCommand({ action: 'build', env, cwd: dir });
+  assert.match(withLauncher.alternative, /native-build route/);
+
+  const noCargo = runHorizonModCommand({ action: 'build', env: { PATH: '', HOME: home }, cwd: dir });
+  assert.equal(noCargo.status, 'blocked');
+  assert.equal(noCargo.blockedReason, 'cargo not found on PATH');
+});
+
+test('runHorizonModCommand captures normalized deterministic success output', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeMockCargo(bin, [
+    "const args = process.argv.slice(2);",
+    "if (args[0] === 'horizon-mod' && args[1] === '--help') { console.log('usage: cargo horizon-mod'); process.exit(0); }",
+    "if (args[0] === 'horizon-mod' && args[1] === 'build') {",
+    "  console.log(`   Compiling port at ${process.cwd()}`);",
+    "  console.log('2026-01-02T03:04:05Z warning: volatile timestamp');",
+    "  console.log('    Finished dev profile in 1.25s');",
+    "  process.exit(0);",
+    "}",
+    "process.exit(1);",
+  ].join('\n'));
+  const env = { PATH: bin, HOME: home };
+  fs.mkdirSync(path.join(dir, 'one'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'two'), { recursive: true });
+  const first = runHorizonModCommand({ action: 'build', env, cwd: path.join(dir, 'one') });
+  const second = runHorizonModCommand({ action: 'build', env, cwd: path.join(dir, 'two') });
+  assert.equal(first.status, 'passed');
+  assert.equal(first.exitCode, 0);
+  assert.equal(first.command, 'cargo horizon-mod build');
+  assert.match(first.output.text, /Compiling port at <workspace>/);
+  assert.match(first.output.text, /<timestamp> warning/);
+  assert.match(first.output.text, /Finished dev profile in <duration>/);
+  assert.ok(!first.output.text.includes(dir), 'no temp root leaks into the output');
+  assert.equal(first.digest, second.digest);
+  assert.equal(first.output.text, second.output.text);
+});
+
+test('runHorizonModCommand records failures and timeouts without a pass', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeMockCargo(bin, [
+    "const args = process.argv.slice(2);",
+    "if (args[0] === 'horizon-mod' && args[1] === '--help') process.exit(0);",
+    "if (args[0] === 'horizon-mod' && args[1] === 'build') { console.error('error: linker exploded'); process.exit(3); }",
+    "if (args[0] === 'horizon-mod' && args[1] === 'check') { setTimeout(() => {}, 5000); }",
+    "else process.exit(1);",
+  ].join('\n'));
+  const env = { PATH: bin, HOME: home };
+
+  const failed = runHorizonModCommand({ action: 'build', env, cwd: dir });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.exitCode, 3);
+  assert.match(failed.output.text, /error: linker exploded/);
+  assert.equal(failed.timedOut, false);
+
+  const timedOut = runHorizonModCommand({ action: 'check', modPath: path.join(dir, 'sample.hmod'), env, cwd: dir, timeout: 150 });
+  assert.equal(timedOut.status, 'timeout');
+  assert.equal(timedOut.timedOut, true);
+  assert.equal(timedOut.command, 'cargo horizon-mod check sample.hmod --json');
+  assert.notEqual(timedOut.status, 'passed');
+});
+
+test('runHorizonModCommand builds the check command and bounds output', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeMockCargo(bin, [
+    "const args = process.argv.slice(2);",
+    "if (args[0] === 'horizon-mod' && args[1] === '--help') process.exit(0);",
+    "if (args[0] === 'horizon-mod' && args[1] === 'check') {",
+    "  console.log(args.slice(1).join(' '));",
+    "  for (let i = 0; i < 300; i += 1) console.log(`line ${i}`);",
+    "  process.exit(0);",
+    "}",
+    "process.exit(1);",
+  ].join('\n'));
+  const env = { PATH: bin, HOME: home };
+  assert.throws(() => runHorizonModCommand({ action: 'check', env, cwd: dir }), /check requires a \.hmod path/);
+  assert.throws(() => runHorizonModCommand({ action: 'publish', env, cwd: dir }), /unsupported build action/);
+
+  const result = runHorizonModCommand({
+    action: 'check',
+    modPath: path.join(dir, 'out', 'sample.hmod'),
+    kind: 'native',
+    env,
+    cwd: dir,
+    maxLines: 10,
+  });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.command, 'cargo horizon-mod check out/sample.hmod --kind native --json');
+  assert.match(result.output.text, /^check <workspace>\/out\/sample\.hmod --kind native --json/);
+  assert.equal(result.output.lines, 301);
+  assert.equal(result.output.omitted, 292);
+  assert.equal(result.output.truncated, true);
+  assert.match(result.output.text, /\.\.\. 292 line\(s\) omitted \.\.\./);
+  assert.match(result.output.text, /line 299$/);
 });
