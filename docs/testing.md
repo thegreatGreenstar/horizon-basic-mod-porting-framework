@@ -91,6 +91,12 @@ a missing launcher and the `--no-versions` opt-out. Path tests cover `--game`,
 `HORIZON_HOME`, `HORIZON_GAME_DIR`, `HORIZON_SDK_BASE`, missing directories and
 the schema 1 key contract documented in `docs/env-probe.md`.
 
+Build evidence tests build a mock `cargo` script. They cover a passed build, a
+failed build, a timeout, a missing `cargo horizon-mod` subcommand (blocked,
+with and without the launcher alternative), path and timestamp normalization,
+digest stability across working directories, the check command arguments and
+output bounding. A blocked or timed-out result never counts as a pass.
+
 Online search tests inject a fake transport into `searchRegistryOnline`.
 They cover URL construction, one request per source, response parsing, source
 labels, deduplication, rate-limit and error reporting, a missing CurseForge key

@@ -221,3 +221,26 @@ queries. `--json` returns the contract documented in `docs/env-probe.md`
 (`schemaVersion: 1`, `kind: "horizon-port-env-probe"`). The text form is a
 human view and is not part of the contract. Positional arguments are a usage
 error.
+
+## build
+
+```sh
+horizon-port build [build|check] [--mod <file>] [--wasm] [--kind <kind>]
+                   [--cargo <path>] [--timeout <ms>] [--json]
+```
+
+Runs `cargo horizon-mod build` or `cargo horizon-mod check <file> --json`
+through `runHorizonModCommand()` and prints deterministic build evidence
+(`schemaVersion: 1`, `kind: "horizon-port-build-evidence"`). `--mod` is
+required for `check` and rejected for `build`. `--wasm` adds `--wasm` to a
+build. `--cargo` overrides the cargo executable and `--timeout` is in
+milliseconds.
+
+`status` is one of `passed`, `failed`, `blocked` or `timeout`. A host without
+the `cargo horizon-mod` subcommand produces `blocked`, never a pass. When
+`horizon-launcher` is on `PATH`, a blocked result also reports the launcher
+native-build route as an `alternative`. Captured output is bounded (200 lines
+and 64 KiB by default), machine roots become `<workspace>`, `<home>`, `<tmp>`,
+`<bin>` and `<sdk>` labels, timestamps and durations are masked, and `digest`
+is the SHA-256 of the canonical evidence. A `failed` or `timeout` result exits
+`1`; a `blocked` result exits `0` because the command itself ran correctly.
