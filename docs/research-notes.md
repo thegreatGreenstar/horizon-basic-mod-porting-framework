@@ -275,14 +275,35 @@ Read for task 2.2.1 [HORIZON-HOOKS-DIR][HORIZON-NEOFORGE]:
 - Counts move with every Horizon commit. These numbers describe the pinned
   snapshot only, so quote the commit whenever the table is used.
 
+## Platform paths and launcher JSON
+
+Read for task 7.1.2.3 [HORIZON-INSTALL][HORIZON-LAUNCHER]:
+
+- `docs/modding/src/start/installing.md` at `54699dc` defines the game folder
+  as the folder that holds `options.txt` and states no default home for any
+  platform. The Windows (`%LOCALAPPDATA%\horizon`) and macOS
+  (`~/Library/Application Support/horizon`) layouts are therefore OS
+  conventions [MS-KNOWN-FOLDERS][APPLE-FILE-SYSTEM] and stay *(unverified)* as
+  Horizon behaviour. A real install or the launcher source on those platforms
+  is the next source.
+- `docs/launcher-commands.md` at `54699dc` says an MCP tool runs its command
+  with `--json` and returns what it printed, but does not show where the flag
+  goes. `launcher/src/cli.rs` at the same commit declares the top-level `Cli`
+  field `json: bool` with `#[arg(long, global = true)]`, so `--json` is a
+  global option accepted before or after the subcommand. The toolkit's
+  `horizon-launcher ... --json` calls are therefore correct.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:
 
 - Read the Part trait pages to verify exact method names [HORIZON-PARTS]. The
   native-route mixin fields and kinds are verified at the pinned commit.
-- Verify Windows and macOS Horizon game home defaults on those platforms and
-  the launcher `--json` flag placement [HORIZON-INSTALL][HORIZON-LAUNCHER].
+- The launcher `--json` placement is resolved: it is a global option
+  [HORIZON-LAUNCHER]. Windows and macOS Horizon home defaults are still
+  unverified because Horizon documents no default home for any platform. The
+  next source is a real install or the launcher source on those platforms
+  [HORIZON-INSTALL].
 - Verify Horizon licence files and update `THIRD_PARTY_NOTICES.md` if needed
   [HORIZON-LICENSE].
 - Inspect universal-modder and modporter only if a concrete feature needs them.
