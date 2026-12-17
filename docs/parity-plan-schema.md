@@ -40,6 +40,7 @@ proof binding and dependency scope idea in [REA-COVERAGE].
 | `originalEvidence` | array of strings | yes | Paths, counts or observations from the original mod. May be empty. |
 | `verification` | string | yes | How the row is proven in Horizon. |
 | `mappingId` | string | no | Mapping table id when the row came from the Java-to-Horizon map. |
+| `requiredAuthority` | string | no | Minimum evidence authority tier for a PASS. One of the tiers in `docs/porting-playbook.md`. |
 
 Row ids are unique within a plan. Row order is part of the plan content and is
 preserved by the digest.
@@ -71,9 +72,9 @@ edited after its digest was written.
 A missing `planDigest` is accepted for older plan files. The comparison result
 always reports the digest computed from the plan that was actually compared, so
 a caller can detect a stale plan by comparing that value with the revision the
-evidence was written against. Binding evidence text to a plan digest is
-evidence format v2, tracked separately in the roadmap, and is not implemented
-here.
+evidence was written against. Evidence format v2 can bind a line to a plan
+digest, and `compareParity()` rejects a mismatch. See
+`docs/porting-playbook.md`.
 
 ## Comparison object
 
@@ -85,7 +86,7 @@ here.
 | `planErrors` | array of strings | Schema and stale-digest errors from `validateParityPlan()`. Empty means valid. |
 | `mod` | object or null | Copied from the plan. |
 | `summary` | object | Counts for `total`, `pass`, `fail`, `blocked`, `missing`, `invalid`, `pending` and `unplanned`. |
-| `rows` | array | One result per plan row with `id`, `category`, `mappingStatus`, `status`, `evidence` and `requirement`. |
+| `rows` | array | One result per plan row with `id`, `category`, `mappingStatus`, `status`, `evidence`, `requirement`, `authority`, `artifact`, `sha256`, `planDigest` and `requiredAuthority`. |
 | `unplanned` | array of strings | Evidence ids that are not plan rows, sorted. |
 | `parseErrors` | array of strings | Evidence syntax errors, sorted. |
 

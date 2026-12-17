@@ -52,6 +52,16 @@ this framework repository.
    dependency, and `PENDING` for unfinished work. JSON evidence objects with
    `status` and `evidence` fields are also accepted.
 
+   Version 2 adds optional attributes before the `|`:
+   `authority=<tier>`, `artifact=<path>`, `sha256=<64 hex>` and
+   `plan=<plan digest>`. Known authority tiers, strongest first, are
+   `shipped-artifact`, `controlled-replay`, `live-observation` and `external`.
+   Authority is required when the other v2 fields are present. A row with
+   `requiredAuthority` only passes on evidence at least that strong, and a
+   `plan` value that disagrees with the plan's `planDigest` is rejected as
+   stale. Lines without these attributes keep their v1 meaning. The full
+   format is in `docs/porting-playbook.md`.
+
 4. Compare with the CLI:
 
    ```sh
