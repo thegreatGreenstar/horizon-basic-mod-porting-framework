@@ -907,6 +907,20 @@ export function classifyLicense(value) {
   };
 }
 
+function normalizePortedFrom(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const fields = {};
+  for (const key of ['id', 'version', 'license', 'url']) {
+    const text = asText(value[key]);
+    if (text) fields[key] = text;
+  }
+  return Object.keys(fields).length ? fields : null;
+}
+
+function missingPortedFromFields(portedFrom) {
+  return ['id', 'version', 'license', 'url'].filter((key) => !portedFrom?.[key]);
+}
+
 export function readMixinConfigs(resRoot, metadata) {
   const configs = [];
   const seen = new Set();
@@ -2438,6 +2452,9 @@ export function validateParityPlan(plan) {
 
 export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspection), options = {}) {
   const metadata = inspection.metadata ?? {};
+  const license = classifyLicense(metadata.license);
+  const portedFrom = normalizePortedFrom(metadata.portedFrom);
+  const portedFromMissing = missingPortedFromFields(portedFrom);
   const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
   const classification = classifyInspection(inspection, mapping);
   const rows = [];
@@ -2450,7 +2467,7 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
     addRow({
       category: 'metadata',
       mappingStatus: 'supported',
-      requirement: 'Verify the existing Horizon manifest, package layout and content inventory.',
+      requirement: 'Verify the existing Horizon manifest, package layout and content inventory. Record ported_from (id, version, license, url) when this package ports another mod.',
       horizonTarget: 'horizon-mod.toml (api 0.2) and a valid .hmod archive',
       originalEvidence: [metadata.manifestPath || 'horizon-mod.toml'],
       verification: 'Run cargo horizon-mod check <file.hmod> --json and compare the manifest fields with this plan.',
@@ -2460,7 +2477,7 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
       category: 'metadata',
       mappingStatus: metadata.loader ? 'supported' : 'unsupported',
       requirement: metadata.loader
-        ? 'Create horizon-mod.toml for the port with id, name, version, license, side and ported_from fields.'
+        ? `Create horizon-mod.toml for the port with id, name, version, license, side and ported_from = { id, version, license, url }. Licence tier: ${license.tier} (${license.label}). Allowed evidence: ${license.evidenceSources.join(', ')}. ${license.publication}.`
         : 'Add a recognized mod manifest or document the missing manifest before porting.',
       horizonTarget: 'horizon-mod.toml (api = "0.2", side, license, ported_from)',
       originalEvidence: [metadata.manifestPath || 'no recognized manifest'],
@@ -2555,6 +2572,32 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
     });
   }
 
+  // The licence gate never blocks inspection or planning. It records the
+  // evidence sources that are allowed and the publication checkpoint, and it
+  // reminds the porter to fill ported_from. It comes before mechanics so the
+  // mechanics rows stay the last appended group.
+  const portedFromEvidence = portedFrom
+    ? Object.entries(portedFrom).map(([key, value]) => `ported_from.${key}=${value}`)
+    : ['ported_from=missing'];
+  addRow({
+    category: 'licence-gate',
+    mappingStatus: 'supported',
+    requirement: `Record the licence gate for ${license.tier} (${license.label}): allowed evidence ${license.evidenceSources.join(', ')}; ${license.publication}. ${portedFromMissing.length ? `Fill ported_from = { id, version, license, url } in horizon-mod.toml (missing: ${portedFromMissing.join(', ')}).` : 'ported_from is complete.'}`,
+    horizonTarget: 'horizon-mod.toml ported_from and port notes with the licence decision',
+    originalEvidence: [`license=${metadata.license ?? 'unknown'}`, `tier=${license.tier}`, ...portedFromEvidence],
+    verification: 'Read horizon-mod.toml and the port notes, confirm ported_from matches the original mod, and publish only through the gate in this row.',
+    licenseGate: {
+      tier: license.tier,
+      label: license.label,
+      evidenceSources: license.evidenceSources,
+      publication: license.publication,
+      publishable: license.publishable,
+      cleanRoom: license.cleanRoom,
+      portedFrom,
+      portedFromMissing,
+    },
+  });
+
   // Mechanics values are sourced claims, never guessed constants in Rust code.
   for (const mechanics of normalizeMechanics(options?.mechanics)) {
     addRow({
@@ -2587,6 +2630,12 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
       loader: metadata.loader ?? null,
       license: metadata.license ?? null,
       manifest: metadata.manifestPath ?? null,
+      licenseTier: license.tier,
+      licenseLabel: license.label,
+      licenseEvidenceSources: license.evidenceSources,
+      licensePublication: license.publication,
+      portedFrom,
+      portedFromMissing,
     },
     classification: classification.classification,
     rows,
@@ -2934,6 +2983,7 @@ export function renderReport(parts) {
   const { inspection, mapping, classification, plan } = parts;
   const metadata = inspection.metadata ?? {};
   const license = classifyLicense(metadata.license);
+  const portedFrom = normalizePortedFrom(metadata.portedFrom);
   const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
   const deps = sortedObjectEntries(metadata.depends ?? {}).map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', ') || 'none';
   const mixinTargets = (inspection.mixins ?? []).reduce((sum, config) => sum + (config.mixins?.length ?? 0), 0);
@@ -2949,6 +2999,8 @@ export function renderReport(parts) {
     `- Licence tier: ${license.tier} (${license.label})`,
     `- Allowed evidence: ${license.evidenceSources.join(', ')}`,
     `- Publication gate: ${license.publication}`,
+    `- Clean-room: ${license.cleanRoom ? 'required' : 'not required for this licence tier'}`,
+    `- Ported from: ${portedFrom ? Object.entries(portedFrom).map(([key, value]) => `${key}=${value}`).join(', ') : 'missing from horizon-mod.toml (required fields: id, version, license, url)'}`,
     `- Environment: ${metadata.environment ?? 'unknown'}`,
     `- Dependencies: ${deps}`,
     `- Input type: ${inspection.sourceType}`,
@@ -2986,7 +3038,7 @@ export function renderReport(parts) {
     ...plan.rows.map((row) => `| ${markdownCell(row.id)} | ${markdownCell(row.category)} | ${markdownCell(row.mappingStatus)} | ${markdownCell(row.requirement)} |`),
     '',
     '## Next Steps',
-    '- Review the licence and clean-room decision in docs/policy.md before converting code.',
+    `- Review the licence gate in docs/policy.md (tier ${license.tier}) before converting code, and record ported_from in horizon-mod.toml.`,
     '- Run `horizon-port extract <input> --out <dir>` to carry over content files.',
     '- Run `horizon-port parity plan <input> --out <plan.json>` and record evidence for every row.',
     '- Follow skills/triage, skills/convert, skills/build-verify and skills/parity.',

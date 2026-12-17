@@ -87,6 +87,15 @@ The clean-room rule also applies to open source: extract requirements, then
 write the port independently. Never translate Java or Kotlin line by line, and
 never vendor or paraphrase Horizon-Translator code.
 
+`horizon-port report` and `horizon-port parity plan` print the classifier tier,
+the allowed evidence sources, the publication gate and a `ported_from` reminder.
+Treat them as the gate, not as legal advice. Permissive and copyleft licences may
+publish under their terms. All-rights-reserved, no-derivatives, non-commercial
+and unknown licences carry a publication checkpoint, and triage still produces
+every feature row for them. Record `ported_from = { id, version, license, url }`
+in `horizon-mod.toml`. Port outputs always go to an external workspace and are
+never committed to this repository.
+
 ## Outputs
 
 - classification result with reasons and counts;

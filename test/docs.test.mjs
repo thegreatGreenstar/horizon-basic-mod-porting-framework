@@ -153,6 +153,14 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   const flat = (rel) => read(rel).replace(/\s+/g, ' ');
   assert.match(flat('docs/policy.md'), /support every mod in theory/i);
   assert.match(flat('docs/policy.md'), /Ported mods.*never committed here/i);
+  assert.match(flat('docs/policy.md'), /Ported mods stay outside this repository/i);
+  assert.match(flat('docs/porting-playbook.md'), /never committed here/i);
+  assert.match(flat('docs/porting-playbook.md'), /caller-supplied workspace outside this repository/i);
+  assert.match(flat('skills/triage/SKILL.md'), /external workspace/i);
+  const ignore = read('.gitignore');
+  assert.match(ignore, /^\*\.hmod$/m, '.gitignore must ignore ported .hmod outputs');
+  assert.match(ignore, /^ports\/$/m, '.gitignore must ignore a local ports workspace');
+  assert.match(ignore, /^port-workspaces\/$/m, '.gitignore must ignore local port workspaces');
   assert.match(flat('AGENTS.md'), /Ported mods.*never be committed here/i);
   assert.match(flat('README.md'), /never committed to this repository/i);
   assert.match(read('docs/todo.md'), /What an issue must contain/);
