@@ -203,6 +203,23 @@ test('refs keys are unique and cited keys in roadmap exist', () => {
   }
 });
 
+test('playbook walkthrough commands exist in the CLI usage and stay path-free', () => {
+  const playbook = read('docs/porting-playbook.md');
+  const start = playbook.indexOf('## 9. Walkthrough');
+  const end = playbook.indexOf('## 10. Current limitations');
+  assert.ok(start >= 0 && end > start, 'walkthrough section missing');
+  const section = playbook.slice(start, end);
+  const cli = read('src/cli.mjs');
+  const commands = [...section.matchAll(/^horizon-port ([a-z][a-z-]*)(?: (plan|compare))?/gm)]
+    .map((match) => (match[2] ? `${match[1]} ${match[2]}` : match[1]));
+  assert.ok(new Set(commands).size >= 6, `expected at least 6 distinct CLI commands, saw ${new Set(commands).size}`);
+  for (const command of new Set(commands)) {
+    assert.ok(cli.includes(command), `walkthrough uses a CLI command missing from the usage: ${command}`);
+  }
+  assert.doesNotMatch(section, /\/home\/|\/Users\/|[A-Za-z]:\\/, 'walkthrough leaks a machine path');
+  assert.match(section, /blocked/, 'walkthrough must label unavailable build steps');
+});
+
 test('roadmap.json is a valid complete tree with one-session leaves', async () => {
   const { validateRoadmap, flattenTree } = await import('../scripts/sync-issues.mjs');
   const data = JSON.parse(read('docs/roadmap.json'));
