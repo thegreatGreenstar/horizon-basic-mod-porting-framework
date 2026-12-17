@@ -133,8 +133,12 @@ These reference fields remain unsupported and are not guessed:
 - Load phases are Packages, Registration, Setup, Config and World. There is no
   Host during Registration [HORIZON-PHASES].
 - Hosts are split into `ServerHost`, `ClientHost` and the shared `Host`.
-  Per-object behaviour uses Parts such as `BlockPart`, `ItemPart`,
-  `BlockEntityPart`, `MenuPart` and `EntityPart` [HORIZON-PARTS].
+  Per-object behaviour uses the Part traits `BlockPart`, `BlockEntityPart`,
+  `ItemPart`, `MenuPart`, `FluidPart` and `EntityPart`, implemented with
+  `#[mod_api::horizon_part]`. `BlockEntityPart` extends `BlockPart`, and parts
+  are `Send + Sync + 'static`. The page shows `has_analog_output` and
+  `analog_output` with a `LevelHost` and an event, and `entity_inside` running
+  on the client for the local player [HORIZON-PARTS].
 - Content mods use data-driven JSON under `data/<id>/horizon/` for blocks,
   items, creative tabs, mob effects, entity types, menus, fluids, tags,
   recipes, loot tables, models, blockstates, items and language

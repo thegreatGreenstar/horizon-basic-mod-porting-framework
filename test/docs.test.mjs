@@ -157,6 +157,10 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   assert.ok(!flat('docs/horizon.md').includes('global flag placement is *(unverified)*'), 'the launcher JSON placement is resolved');
   assert.match(flat('docs/research-notes.md'), /Windows and macOS Horizon home defaults are still unverified/);
   assert.match(flat('docs/policy.md'), /Ported mods stay outside this repository/i);
+  const notices = flat('THIRD_PARTY_NOTICES.md');
+  assert.match(notices, /Horizon.*GNU LGPL version 3/, 'notices must record the verified Horizon licence');
+  assert.match(notices, /code merged before the change stays MIT/, 'notices must record the pre-change MIT grant');
+  assert.ok(!read('docs/refs.md').includes('docs/modding/src/native-route/'), 'refs must not point at the stale native-route path');
   assert.match(flat('docs/porting-playbook.md'), /never committed here/i);
   assert.match(flat('docs/porting-playbook.md'), /caller-supplied workspace outside this repository/i);
   assert.match(flat('skills/triage/SKILL.md'), /external workspace/i);
@@ -204,6 +208,23 @@ test('refs keys are unique and cited keys in roadmap exist', () => {
   for (const doc of ['docs/horizon.md', 'docs/upstream.md', 'docs/research-notes.md', 'docs/porting-playbook.md', 'docs/policy.md', 'docs/parity-plan-schema.md']) {
     assert.deepEqual(unknownCitedKeys(read(doc), keys), [], `${doc} cites unknown ref key`);
   }
+});
+
+test('playbook walkthrough commands exist in the CLI usage and stay path-free', () => {
+  const playbook = read('docs/porting-playbook.md');
+  const start = playbook.indexOf('## 9. Walkthrough');
+  const end = playbook.indexOf('## 10. Current limitations');
+  assert.ok(start >= 0 && end > start, 'walkthrough section missing');
+  const section = playbook.slice(start, end);
+  const cli = read('src/cli.mjs');
+  const commands = [...section.matchAll(/^horizon-port ([a-z][a-z-]*)(?: (plan|compare))?/gm)]
+    .map((match) => (match[2] ? `${match[1]} ${match[2]}` : match[1]));
+  assert.ok(new Set(commands).size >= 6, `expected at least 6 distinct CLI commands, saw ${new Set(commands).size}`);
+  for (const command of new Set(commands)) {
+    assert.ok(cli.includes(command), `walkthrough uses a CLI command missing from the usage: ${command}`);
+  }
+  assert.doesNotMatch(section, /\/home\/|\/Users\/|[A-Za-z]:\\/, 'walkthrough leaks a machine path');
+  assert.match(section, /blocked/, 'walkthrough must label unavailable build steps');
 });
 
 test('roadmap.json is a valid complete tree with one-session leaves', async () => {
