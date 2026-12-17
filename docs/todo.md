@@ -86,3 +86,42 @@ bodies without calling GitHub. The sectors are:
 Each sector has subsector issues with leaf tasks. A leaf names its files,
 references, probe data where needed, ordered plan, proof commands and the
 source checks that changed the plan.
+
+## Keeping the issue tree in sync
+
+`scripts/sync-issues.mjs` is the only thing that creates or updates the roadmap
+issues and `docs/roadmap-links.json`. It matches issues by exact title, so a
+second run updates the issues it found instead of creating duplicates. Do not
+rename an issue by hand: change the title in `docs/roadmap.json` and run the
+sync, or the next run creates a second issue for the new title.
+
+Preview first, and read the output before touching GitHub:
+
+```sh
+node scripts/sync-issues.mjs --dry-run
+```
+
+The dry run validates `docs/roadmap.json`, renders every issue body in tree
+order and calls no network. Two dry runs of the same tree must print the same
+text.
+
+A real run costs GitHub API calls, roughly one per issue for the create or
+update, plus one per label that has to be created and one per parent-child
+sub-issue link. The script already tolerates the common idempotent failures
+(a label that exists, a sub-issue that is already linked), but it is not a
+loop: run it once per roadmap change, not after every edit. If a run is rate
+limited, wait for the limit to reset rather than retrying in a loop.
+
+When a leaf closes:
+
+1. Tick the box in its parent's `## Children` list, which the next sync also
+   regenerates from the tree.
+2. Update this page and the roadmap notes if the leaf changed the plan.
+3. Remove or update stale entries in `docs/roadmap-links.json` by rerunning
+   the sync, never by hand.
+
+When a leaf turns out larger than one session, split it in `docs/roadmap.json`
+into a subsector with children, keep the parent brief with the shared
+references, run the dry run, and then sync. The old leaf issue is closed as
+superseded and the new issues carry the work.
+

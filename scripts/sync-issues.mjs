@@ -63,7 +63,11 @@ function bullets(values) {
 }
 
 export function renderBody(node, parentNumber, childLinks) {
-  const parentLine = parentNumber ? `Parent: #${parentNumber}` : 'Parent: none (roadmap root)';
+  const parentLine = parentNumber
+    ? `Parent: #${parentNumber}`
+    : node.kind === 'roadmap'
+      ? 'Parent: none (roadmap root)'
+      : 'Parent: not linked (parent issue missing from sync state)';
   const childrenText = node.kind === 'leaf'
     ? 'No child issues. This leaf is sized for one session.'
     : `${childLinks.length ? childLinks.map((child) => `- [ ] #${child.number} ${child.title}`).join('\n') : '- Child issues will be linked by the sync script.'}`;
@@ -141,29 +145,59 @@ function parsePagedJson(text) {
   return items;
 }
 
-function issueLabels(node, existingLabels, createLabels) {
+function createLabelViaGh(label) {
+  const colors = { 'kind:roadmap': '5319e7', 'kind:sector': '1d76db', 'kind:subsector': '0e8a16', 'kind:leaf': 'fbca04' };
+  const color = colors[label] ?? (label.startsWith('area:') ? 'c5def5' : 'ededed');
+  return gh(['api', `repos/${repoSlug()}/labels`, '-X', 'POST', '-f', `name=${label}`, '-f', `color=${color}`, '-f', `description=Roadmap label ${label}`], { allowFail: true });
+}
+
+export function resolveLabels(node, existingLabels, { create = false, createLabel } = {}) {
   const labels = [];
+  const warnings = [];
   for (const label of node.labels ?? []) {
-    if (existingLabels.has(label)) labels.push(label);
-    else if (createLabels) {
-      const colors = { 'kind:roadmap': '5319e7', 'kind:sector': '1d76db', 'kind:subsector': '0e8a16', 'kind:leaf': 'fbca04' };
-      const color = colors[label] ?? (label.startsWith('area:') ? 'c5def5' : 'ededed');
-      const result = gh(['api', `repos/${repoSlug()}/labels`, '-X', 'POST', '-f', `name=${label}`, '-f', `color=${color}`, '-f', `description=Roadmap label ${label}`], { allowFail: true });
-      if (result.ok) {
-        existingLabels.add(label);
-        labels.push(label);
-      } else {
-        // Another process may have created it, or the token lacks label permission.
-        if (/already_exists/i.test(result.error)) {
-          existingLabels.add(label);
-          labels.push(label);
-        } else {
-          process.stderr.write(`warning: could not create label ${label}: ${result.error}\n`);
-        }
-      }
+    if (existingLabels.has(label)) {
+      labels.push(label);
+      continue;
+    }
+    if (!create) continue;
+    const result = createLabel ? createLabel(label) : { ok: false, error: 'no label creator configured' };
+    if (result.ok) {
+      existingLabels.add(label);
+      labels.push(label);
+    } else if (/already_exists/i.test(result.error ?? '')) {
+      // Another process may have created it between the list and the create.
+      existingLabels.add(label);
+      labels.push(label);
+    } else {
+      warnings.push(`could not create label ${label}: ${result.error}`);
     }
   }
-  return labels;
+  return { labels, warnings };
+}
+
+export function indexIssuesByTitle(issues) {
+  const byTitle = new Map();
+  for (const issue of issues) {
+    if (issue.pull_request) continue;
+    if (!byTitle.has(issue.title)) byTitle.set(issue.title, issue);
+  }
+  return byTitle;
+}
+
+export function planIssueActions(nodes, byTitle) {
+  return nodes.map((node) => {
+    const existing = byTitle.get(node.title) ?? null;
+    return { node, existing, action: existing ? 'update' : 'create' };
+  });
+}
+
+export function resolveParentNumber(parentKey, numberByKey) {
+  if (!parentKey || !numberByKey.has(parentKey)) return null;
+  return numberByKey.get(parentKey);
+}
+
+export function shouldWarnSubIssueLink(error) {
+  return !/already|exists|validation|duplicate|may only have one parent/i.test(String(error ?? ''));
 }
 
 export function isDryRun(argv) {
@@ -192,19 +226,19 @@ export function main(argv = process.argv.slice(2)) {
   }
 
   const slug = repoSlug();
-  const existingIssues = parsePagedJson(gh(['api', '--paginate', `repos/${slug}/issues?state=all&per_page=100`]).stdout)
-    .filter((issue) => !issue.pull_request);
-  const byTitle = new Map(existingIssues.map((issue) => [issue.title, issue]));
+  const existingIssues = parsePagedJson(gh(['api', '--paginate', `repos/${slug}/issues?state=all&per_page=100`]).stdout);
+  const byTitle = indexIssuesByTitle(existingIssues);
   const existingLabels = new Set(
     JSON.parse(gh(['api', `repos/${slug}/labels?per_page=100`]).stdout).map((label) => label.name),
   );
 
   const state = new Map();
   const createdOrFound = [];
-  for (const node of nodes) {
-    let issue = byTitle.get(node.title);
+  for (const { node, existing } of planIssueActions(nodes, byTitle)) {
+    let issue = existing;
     if (!issue) {
-      const labels = issueLabels(node, existingLabels, true);
+      const { labels, warnings } = resolveLabels(node, existingLabels, { create: true, createLabel: createLabelViaGh });
+      for (const warning of warnings) process.stderr.write(`warning: ${warning}\n`);
       const args = ['api', `repos/${slug}/issues`, '-X', 'POST', '-f', `title=${node.title}`, '-f', `body=${renderBody(node, null, [])}`];
       for (const label of labels) args.push('-f', `labels[]=${label}`);
       const res = gh(args);
@@ -223,7 +257,7 @@ export function main(argv = process.argv.slice(2)) {
   for (const entry of [...state.values()].sort((a, b) => a.number - b.number)) {
     const node = entry.node;
     const parentKey = nodes.find((n) => n.key === node.key)?.parentKey;
-    const parentNumber = parentKey ? numberByKey.get(parentKey) : null;
+    const parentNumber = resolveParentNumber(parentKey, numberByKey);
     const childLinks = (node.children ?? []).map((child) => ({
       number: numberByKey.get(child.key),
       title: child.title,
@@ -234,7 +268,7 @@ export function main(argv = process.argv.slice(2)) {
       const childEntry = state.get(child.key);
       if (!childEntry) continue;
       const link = gh(['api', `repos/${slug}/issues/${entry.number}/sub_issues`, '-X', 'POST', '-F', `sub_issue_id=${childEntry.databaseId}`], { allowFail: true });
-      if (!link.ok && !/already|exists|validation|duplicate|may only have one parent/i.test(link.error)) {
+      if (!link.ok && shouldWarnSubIssueLink(link.error)) {
         process.stderr.write(`warning: sub-issue link #${entry.number} -> #${childEntry.number} failed: ${link.error}\n`);
       }
     }
