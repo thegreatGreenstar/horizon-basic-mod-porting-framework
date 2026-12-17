@@ -788,6 +788,125 @@ export function readModMetadata(resRoot) {
   return meta;
 }
 
+// Licence classification is a workflow hint, not legal advice. It maps a
+// manifest licence string to one row of the matrix in docs/policy.md so reports,
+// plans and skills can show the evidence sources and publication gate that
+// apply. Unknown and ambiguous values fall back to restrictive handling.
+const LICENSE_EVIDENCE_ORDER = [
+  'source',
+  'jar-metadata',
+  'resource-files',
+  'runtime-oracle',
+  'runtime-observation',
+  'public-docs',
+  'logs',
+  'scenario-outputs',
+];
+
+const LICENSE_POLICIES = {
+  permissive: {
+    label: 'Permissive open source',
+    automation: 'strongest automation and source mapping',
+    evidenceSources: ['source', 'jar-metadata', 'resource-files', 'runtime-oracle', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publish with attribution, the original licence terms and ported_from',
+    publishable: true,
+    cleanRoom: false,
+    note: 'Source may be read for requirements. Reimplement cleanly and keep the notice.',
+  },
+  copyleft: {
+    label: 'Copyleft open source',
+    automation: 'strong automation and source mapping',
+    evidenceSources: ['source', 'jar-metadata', 'resource-files', 'runtime-oracle', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publish only with the required source, notices and licence terms, or with permission',
+    publishable: true,
+    cleanRoom: false,
+    note: 'Check licence obligations before distributing the port.',
+  },
+  'all-rights-reserved': {
+    label: 'All rights reserved',
+    automation: 'black-box support',
+    evidenceSources: ['jar-metadata', 'resource-files', 'runtime-observation', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publication checkpoint: publish only an independently written port after a legal check and permission review',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Do not copy code. Recover behaviour from observation and public docs.',
+  },
+  'no-derivatives': {
+    label: 'No derivatives',
+    automation: 'triage and private research only',
+    evidenceSources: ['jar-metadata', 'resource-files', 'runtime-observation', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publication checkpoint: never publish without written permission from the rightsholder',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Observe and record requirements only. Do not create a derivative without permission.',
+  },
+  'non-commercial': {
+    label: 'Non-commercial',
+    automation: 'triage and private research only',
+    evidenceSources: ['jar-metadata', 'resource-files', 'runtime-observation', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publication checkpoint: never publish for a commercial purpose without written permission; confirm the non-commercial terms',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Observe and record requirements only. Do not publish under non-commercial terms without permission.',
+  },
+  unknown: {
+    label: 'Unknown or unclear licence',
+    automation: 'metadata and observed behaviour only',
+    evidenceSources: ['jar-metadata', 'public-docs', 'runtime-observation'],
+    publication: 'publication checkpoint: verify the licence and record the maintainer decision before publishing',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Treat as all rights reserved until the licence is verified.',
+  },
+};
+
+// Most restrictive first. A compound licence expression is read
+// conservatively: the most restrictive recognizable term decides the tier.
+const LICENSE_TIER_ORDER = ['no-derivatives', 'non-commercial', 'all-rights-reserved', 'unknown', 'copyleft', 'permissive'];
+
+function licenseTerms(text) {
+  const terms = new Set();
+  if (!text) return terms;
+  if (/(?:^|[^a-z0-9])(?:nd|no-?deriv(?:ative)?s?|non-?deriv)/.test(text)) terms.add('no-derivatives');
+  if (/(?:^|[^a-z0-9])(?:nc|non-?commercial)/.test(text)) terms.add('non-commercial');
+  if (/all rights reserved|any rights reserved|proprietary|closed[- ]source|unlicen[cs]ed|\barr\b|no licen[cs]e/.test(text)) terms.add('all-rights-reserved');
+  if (/(?:^|[^a-z0-9])(?:unknown|unclear|custom|other)\b|see licen[cs]e|licen[cs]e (?:file|text)\b|licen[cs]eref|\bbusl\b|business source|elastic-2/.test(text)) terms.add('unknown');
+  if (/gpl|agpl|mpl|epl|cddl|eupl|\bosl\b|cc[- ]by[- ]sa|share[- ]alike|copyleft|cecill|artistic|\bofl\b/.test(text)) terms.add('copyleft');
+  if (/mit|apache|bsd|isc|unlicen[cs]e|cc0|cc[- ]by\b|zlib|bsl-1\.0|0bsd|x11|wtfpl|ms-pl|public domain|postgresql|python-2/.test(text)) terms.add('permissive');
+  return terms;
+}
+
+function licenseTier(terms) {
+  for (const tier of LICENSE_TIER_ORDER) {
+    if (terms.has(tier)) return tier;
+  }
+  return 'unknown';
+}
+
+export function classifyLicense(value) {
+  const raw = asLicense(value);
+  const text = String(raw ?? '').trim().toLowerCase();
+  const terms = licenseTerms(text);
+  const tier = licenseTier(terms);
+  const policy = LICENSE_POLICIES[tier];
+  const notes = [policy.note];
+  if (!text) notes.push('No licence metadata was found.');
+  if (terms.size > 1) notes.push(`Compound licence text matched ${[...terms].sort().join(', ')}; the most restrictive term decides the tier.`);
+  if (tier === 'unknown' && text) notes.push('The licence text was not recognized. Ask the maintainer before publishing.');
+  return {
+    license: raw ?? null,
+    tier,
+    label: policy.label,
+    matched: [...terms].sort(),
+    automation: policy.automation,
+    evidenceSources: [...policy.evidenceSources].sort((a, b) => LICENSE_EVIDENCE_ORDER.indexOf(a) - LICENSE_EVIDENCE_ORDER.indexOf(b)),
+    publication: policy.publication,
+    publishable: policy.publishable,
+    cleanRoom: policy.cleanRoom,
+    hints: notes,
+  };
+}
+
 export function readMixinConfigs(resRoot, metadata) {
   const configs = [];
   const seen = new Set();
@@ -2814,6 +2933,7 @@ export function buildReport(input, options = {}) {
 export function renderReport(parts) {
   const { inspection, mapping, classification, plan } = parts;
   const metadata = inspection.metadata ?? {};
+  const license = classifyLicense(metadata.license);
   const content = inspection.content ?? { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] } };
   const deps = sortedObjectEntries(metadata.depends ?? {}).map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', ') || 'none';
   const mixinTargets = (inspection.mixins ?? []).reduce((sum, config) => sum + (config.mixins?.length ?? 0), 0);
@@ -2826,6 +2946,9 @@ export function renderReport(parts) {
     `- Loader: ${metadata.loader ?? 'unknown'}`,
     `- Manifest: ${metadata.manifestPath ?? 'none'}`,
     `- License: ${metadata.license ?? 'unknown'}`,
+    `- Licence tier: ${license.tier} (${license.label})`,
+    `- Allowed evidence: ${license.evidenceSources.join(', ')}`,
+    `- Publication gate: ${license.publication}`,
     `- Environment: ${metadata.environment ?? 'unknown'}`,
     `- Dependencies: ${deps}`,
     `- Input type: ${inspection.sourceType}`,

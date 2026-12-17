@@ -29,6 +29,27 @@ roadmap through black-box observation, runtime captures and clean-room
 reimplementation. The toolkit must never require source to inspect, classify or
 plan a port.
 
+## Licence classification in tooling
+
+`classifyLicense()` in `src/core.mjs` maps a manifest licence string to one of
+the rows above and reports the tier, the allowed evidence sources and the
+publication gate. It is a workflow hint, not legal advice.
+
+- It recognizes common SPDX identifiers and plain words such as `MIT`,
+  `Apache-2.0`, `GPL-3.0`, `LGPL`, `MPL-2.0`, `CC-BY-NC`, `CC-BY-ND`,
+  `All Rights Reserved` and `unlicensed`.
+- Compound expressions are read conservatively: the most restrictive
+  recognizable term decides the tier, so `MIT OR GPL-3.0` is handled as
+  copyleft rather than choosing the convenient option.
+- A missing, empty or unrecognized licence is `unknown`. It gets restrictive
+  handling: metadata and observed behaviour only, no source evidence, and a
+  verify-first publication checkpoint.
+- The classifier cannot grant permission and does not replace the rightsholder's
+  terms. The licence decision recorded in the port notes and issue stays
+  authoritative, and the maintainer is asked before anything restrictive is
+  published.
+
+
 ## Clean-room rule
 
 Horizon's own modpack documentation forbids reading or paraphrasing mod code
