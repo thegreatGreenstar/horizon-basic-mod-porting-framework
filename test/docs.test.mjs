@@ -154,6 +154,10 @@ test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
   assert.match(flat('docs/policy.md'), /support every mod in theory/i);
   assert.match(flat('docs/policy.md'), /Ported mods.*never committed here/i);
   assert.match(flat('docs/policy.md'), /Ported mods stay outside this repository/i);
+  const notices = flat('THIRD_PARTY_NOTICES.md');
+  assert.match(notices, /Horizon.*GNU LGPL version 3/, 'notices must record the verified Horizon licence');
+  assert.match(notices, /code merged before the change stays MIT/, 'notices must record the pre-change MIT grant');
+  assert.ok(!read('docs/refs.md').includes('docs/modding/src/native-route/'), 'refs must not point at the stale native-route path');
   assert.match(flat('docs/porting-playbook.md'), /never committed here/i);
   assert.match(flat('docs/porting-playbook.md'), /caller-supplied workspace outside this repository/i);
   assert.match(flat('skills/triage/SKILL.md'), /external workspace/i);

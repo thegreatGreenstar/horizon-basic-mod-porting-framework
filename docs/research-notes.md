@@ -84,10 +84,10 @@ Source keys live in `docs/refs.md`. Facts not directly read are marked
   or paraphrasing mod code in its own porting pipeline. Ports must be published
   only with compatible licences or permission and must record provenance
   [HORIZON-MODPACKS].
-- Licence caution: the project brief states Horizon is LGPL-3.0-or-later.
-  GitHub licence detection reported NOASSERTION and the repository contains
-  `LICENSES/GPL-3.0.txt` and `LICENSES/MIT.txt`. Verify before copying any
-  Horizon file [HORIZON-LICENSE].
+- Licence: `LICENSE` is the GNU Lesser General Public License version 3 text
+  and `LICENSES/MIT.txt` covers code merged before Horizon moved from MIT to
+  the LGPL. `LICENSES/GPL-3.0.txt` is also present. The brief's
+  LGPL-3.0-or-later is not confirmed by the licence file [HORIZON-LICENSE].
 
 ## Mod hosting APIs
 
@@ -295,6 +295,25 @@ Read for task 7.1.2.1 [HORIZON-PARTS]:
 - The page names example methods, not the complete trait surface. The full
   method list still needs the `horizon-mod-api` SDK source.
 
+## Native mixins and Horizon licence files
+
+Read for task 7.1.2.2 [HORIZON-NATIVE-MIXINS][HORIZON-LICENSE]:
+
+- The mixin page lives at `docs/modding/src/concepts/native-route/2-mixins.md`
+  at `54699dc`, not under a top-level `native-route/` directory. It documents
+  required `id`, `target`, `kind` and `helper`, `bindings` when the helper takes
+  parameters, and optional `cancellable`, `selector`, `require`, `ordinal`,
+  `variable`, `priority`, `result`, `slice` and `argument`.
+- Tool values are `$value`, `$arg0`, `$arg1` and so on, `$args`, `$receiver`,
+  `$operation`, `$local:NAME:N`, `$local_ref:NAME:N` and `$local_mut:NAME:N`.
+  `priority` runs higher first, and `OVERWRITE` must be the only mixin on its
+  function.
+- `LICENSE` at `54699dc` is the GNU LGPL version 3 text. `LICENSES/MIT.txt`
+  states that Horizon was released under MIT until it moved to the LGPL and
+  that code merged before the change stays available under MIT.
+  `LICENSES/GPL-3.0.txt` contains the GNU GPL version 3 text. The brief's
+  LGPL-3.0-or-later claim is not confirmed by the licence file.
+
 ## Open research questions
 
 These are tracked as roadmap issues under documentation and research:
@@ -304,8 +323,9 @@ These are tracked as roadmap issues under documentation and research:
   and kinds are verified at the pinned commit.
 - Verify Windows and macOS Horizon game home defaults on those platforms and
   the launcher `--json` flag placement [HORIZON-INSTALL][HORIZON-LAUNCHER].
-- Verify Horizon licence files and update `THIRD_PARTY_NOTICES.md` if needed
-  [HORIZON-LICENSE].
+- Horizon licence files are read and the notices are updated. Whether the
+  project grants "or later" still needs its distribution notice or repository
+  metadata [HORIZON-LICENSE].
 - Inspect universal-modder and modporter only if a concrete feature needs them.
   They were listed in the brief and notices but were not read during the
   scaffold.

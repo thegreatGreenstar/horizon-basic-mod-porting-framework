@@ -8,13 +8,14 @@ was copied into this repository.
 ## Runtime-invoked (not bundled)
 
 - **Horizon** - https://github.com/horizon-rust/horizon
-  Project brief states LGPL-3.0-or-later. GitHub license detection reported
-  NOASSERTION and the repository contains `LICENSES/GPL-3.0.txt` and
-  `LICENSES/MIT.txt`, so verify the license files before vendoring any Horizon
-  code. We invoke the installed `horizon-launcher`, `horizon-ctl` and
-  `cargo horizon-mod`. No Horizon source is copied into this project. If
-  Horizon code is ever vendored here, that directory must carry the right
-  license and this project's distribution terms must be re-checked.
+  `LICENSE` is the GNU LGPL version 3 text. `LICENSES/MIT.txt` says Horizon was
+  MIT until it moved to the LGPL and that code merged before the change stays
+  MIT. `LICENSES/GPL-3.0.txt` is also present. The project brief's
+  "LGPL-3.0-or-later" is not confirmed by the licence file. We invoke the
+  installed `horizon-launcher`, `horizon-ctl` and `cargo horizon-mod`. No
+  Horizon source is copied into this project. If Horizon code is ever vendored
+  here, that directory must carry the right license and this project's
+  distribution terms must be re-checked.
 
 ## Vendored or adapted (only if actually incorporated)
 
