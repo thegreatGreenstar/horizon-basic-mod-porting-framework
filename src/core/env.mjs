@@ -193,6 +193,62 @@ function launcherModsInfo(payload, roots) {
   };
 }
 
+export const VINEFLOWER_MIN_JAVA_MAJOR = 17;
+
+/**
+ * Parse a `java -version` output line into `{ raw, major }`.
+ * Handles OpenJDK, Oracle, Temurin, legacy `1.8.x`, and modern `17.x`/`21.x`/`25.x` formats.
+ */
+export function parseJavaVersion(raw) {
+  const text = textField(raw);
+  if (!text) return { raw: null, major: null };
+  const quoted = text.match(/"(\d+(?:\.\d+)*)(?:[._+\-][^"]*)?"/);
+  const candidate = quoted
+    ? quoted[1]
+    : (text.match(/\b(\d+(?:\.\d+)*)(?:[._+\-][^\s"]*)?/)?.[1] ?? null);
+  if (!candidate) return { raw: text, major: null };
+  const parts = candidate.split('.').map((part) => Number.parseInt(part, 10));
+  if (parts.some((n) => !Number.isFinite(n))) return { raw: text, major: null };
+  const major = parts[0] === 1 && parts.length > 1 ? parts[1] : parts[0];
+  return { raw: text, major };
+}
+
+function inferDecompilerBackend(filePath) {
+  const name = path.basename(filePath).toLowerCase();
+  if (name.includes('vineflower') || name.includes('fernflower')) return 'vineflower';
+  if (name.includes('cfr')) return 'cfr';
+  return 'decompiler';
+}
+
+function inferRemapperBackend(filePath) {
+  const name = path.basename(filePath).toLowerCase();
+  if (name.includes('tiny-remapper') || name.includes('tinyremapper')) return 'tiny-remapper';
+  if (name.includes('autorenaming') || name.includes('auto-renaming') || /(?:^|[^a-z])art(?:[^a-z]|$)/.test(name)) {
+    return 'auto-renaming-tool';
+  }
+  return 'remapper';
+}
+
+function probeJarTool(rawValue, defaultBackend, roots, inferBackend) {
+  const value = textField(rawValue);
+  if (!value) {
+    return {
+      configured: false,
+      exists: false,
+      backend: defaultBackend,
+      label: null,
+    };
+  }
+  const backend = inferBackend ? inferBackend(value) : defaultBackend;
+  const label = redactedLauncherPath(value, roots) ?? redactMachineText(value, roots);
+  return {
+    configured: true,
+    exists: exists(value),
+    backend,
+    label,
+  };
+}
+
 // The environment probe JSON is a stable contract documented in
 // docs/env-probe.md. Additive optional fields keep version 1; renaming,
 // removing, retyping or changing the meaning of a field bumps it.
@@ -209,6 +265,7 @@ export function probeHorizonEnv(options = {}) {
     { name: 'cargo', args: ['--version'], purpose: 'invoke cargo horizon-mod build/check/run' },
     { name: 'rustc', args: ['--version'], purpose: 'compile native Horizon mods' },
     { name: 'java', args: ['-version'], purpose: 'run an original mod Java oracle for parity checks' },
+    { name: 'javap', args: ['-version'], purpose: 'disassemble class signatures when no decompiler JAR is configured' },
   ];
   const tools = toolDefs.map((def) => {
     const foundPath = executableOnPath(def.name, env);
@@ -380,6 +437,37 @@ export function probeHorizonEnv(options = {}) {
     launch: { ready: missingLaunch.length === 0, missing: missingLaunch },
   };
 
+  const javaVersion = parseJavaVersion(byName.java?.version);
+  const vineflowerJavaOk = javaVersion.major !== null && javaVersion.major >= VINEFLOWER_MIN_JAVA_MAJOR;
+  const javapAvailable = Boolean(byName.javap?.found);
+  const jars = {
+    decompiler: probeJarTool(options.decompilerJar ?? env.HORIZON_DECOMPILER_JAR, null, launcherRoots, inferDecompilerBackend),
+    vineflower: probeJarTool(options.vineflowerJar ?? env.HORIZON_VINEFLOWER_JAR, 'vineflower', launcherRoots),
+    cfr: probeJarTool(options.cfrJar ?? env.HORIZON_CFR_JAR, 'cfr', launcherRoots),
+    remapper: probeJarTool(options.remapperJar ?? env.HORIZON_REMAPPER_JAR, null, launcherRoots, inferRemapperBackend),
+  };
+  const availableBackends = [];
+  if (vineflowerJavaOk
+    && (jars.vineflower.exists || (jars.decompiler.exists && jars.decompiler.backend === 'vineflower'))) {
+    availableBackends.push('vineflower');
+  }
+  if (byName.java?.found
+    && (jars.cfr.exists || (jars.decompiler.exists && jars.decompiler.backend === 'cfr'))) {
+    availableBackends.push('cfr');
+  }
+  if (javapAvailable) {
+    availableBackends.push('javap');
+  }
+  const decompile = {
+    javaMajor: javaVersion.major,
+    javaRaw: javaVersion.raw,
+    vineflowerJavaOk,
+    javapAvailable,
+    jars,
+    availableBackends,
+    remapperReady: Boolean(byName.java?.found && jars.remapper.exists),
+  };
+
   return {
     schemaVersion: ENV_PROBE_SCHEMA_VERSION,
     kind: 'horizon-port-env-probe',
@@ -394,6 +482,7 @@ export function probeHorizonEnv(options = {}) {
       launcher: horizonLauncher,
       rust: horizonRust,
     },
+    decompile,
     paths,
     readiness,
     summary: {
@@ -460,6 +549,28 @@ export function probeHorizonEnvToText(probe) {
     }
   } else {
     lines.push('- portable Rust: not queried');
+  }
+  if (probe.decompile) {
+    const dc = probe.decompile;
+    const javaNote = dc.javaMajor !== null
+      ? `${dc.javaMajor} (Vineflower 17+: ${dc.vineflowerJavaOk ? 'ok' : 'too old'})`
+      : 'unknown';
+    lines.push(
+      '',
+      'Decompilation:',
+      `- java major: ${javaNote}`,
+      `- javap fallback: ${dc.javapAvailable ? 'available' : 'unavailable'}`,
+    );
+    for (const [key, entry] of Object.entries(dc.jars ?? {})) {
+      if (!entry.configured) {
+        lines.push(`- ${key} JAR: not configured`);
+      } else {
+        const backendNote = entry.backend ? `; backend=${entry.backend}` : '';
+        lines.push(`- ${key} JAR: ${entry.exists ? 'found' : 'missing'} (${entry.label ?? 'redacted'}${backendNote})`);
+      }
+    }
+    lines.push(`- remapper: ${dc.remapperReady ? 'ready' : 'unavailable'}`);
+    lines.push(`- available backends: ${dc.availableBackends?.length ? dc.availableBackends.join(', ') : '(none)'}`);
   }
   lines.push(
     '',
