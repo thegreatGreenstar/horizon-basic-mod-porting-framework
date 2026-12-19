@@ -52,6 +52,16 @@ The wasm package needs a `[wasm]` table with `sha512`, `toolchain`, `linked` and
 `built_with`, plus `mod.wasm`. It has no `[native]` table, no native mixins and
 no native trust flag.
 
+## Scope decision (#143)
+
+Maintainer decision recorded on 2026-12-18: keep #126 to #132 scoped to
+synthetic fixtures. The "native pilot" in #130 to #132 is the synthetic
+fixture in this brief, not a real upstream mod. Real mod ports are limited to
+mods the maintainer personally uses and intends to maintain, recorded in
+`docs/pilot-ports.md`. Candidate lists for future real ports, split by native
+and wasm suitability, are recorded in `docs/conversion-candidates.md` and are
+not targets for #126 to #132.
+
 ## Ordered plan
 
 1. Rewrite native mixins and loops as hooks: #130.

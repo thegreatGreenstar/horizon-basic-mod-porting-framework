@@ -109,23 +109,53 @@ test('build docs warn about native trust and install locations', () => {
   }
 });
 
-test('pilot selection records three tiers, licences and evidence sources', () => {
+test('pilot selection records four tiers, licences and evidence sources', () => {
   const text = read('docs/pilot-ports.md');
   const flat = text.replace(/\s+/g, ' ');
-  for (const name of ["Farmer's Delight", 'AppleSkin', 'Comforts']) assert.ok(flat.includes(name), `missing pilot ${name}`);
-  for (const tier of ['data/content', 'logic/client', 'block entity/machine']) assert.ok(flat.includes(tier), `missing tier ${tier}`);
-  for (const licence of ['MIT', 'The Unlicense', 'LGPL-3.0-or-later']) assert.ok(flat.includes(licence), `missing licence ${licence}`);
+  const names = ['Shine', 'AppleSkin', 'Comforts', "Farmer's Delight"];
+  for (const name of names) assert.ok(flat.includes(name), `missing pilot ${name}`);
+  const positions = names.map((name) => flat.indexOf(name));
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b), 'pilots must be in P1 to P4 order, Shine first and Farmer\'s Delight fourth');
+  assert.match(flat, /\| P1 \| Shine \|/);
+  assert.match(flat, /\| P4 \| Farmer's Delight \|/);
+  for (const tier of ['client/rendering', 'data/content', 'logic/client', 'block entity/machine']) assert.ok(flat.includes(tier), `missing tier ${tier}`);
+  for (const licence of ['MIT', 'The Unlicense', 'LGPL-3.0-or-later', 'PolyForm Shield 1.0.0']) assert.ok(flat.includes(licence), `missing licence ${licence}`);
   for (const evidence of ['Source for requirements', 'original as oracle', 'independently written port']) {
     assert.ok(flat.includes(evidence), `missing evidence source ${evidence}`);
   }
   assert.match(flat, /outside this repository/);
   assert.match(flat, /nothing from the workspace is committed/i);
   assert.match(flat, /## Triage results/);
-  for (const number of ['#119', '#120', '#121']) assert.ok(flat.includes(number), `missing pilot brief ${number}`);
+  assert.match(flat, /## One-session sizing/);
+  for (const number of ['#119', '#120', '#121', '#124']) assert.ok(flat.includes(number), `missing pilot brief ${number}`);
   assert.match(flat, /no toolkit bug was observed/i);
   const record = fs.readFileSync(path.join(ROOT, 'docs/pilot-ports.md'));
   assert.equal(record.includes(0), false, 'the pilot record must be text');
   assert.doesNotMatch(record.toString('utf8'), /UEsDB|JVBERi0|data:[a-z/+]+;base64/, 'the pilot record must not embed a mod binary');
+});
+
+test('conversion briefs keep issue 143 synthetic scope and candidate split', () => {
+  for (const rel of ['docs/wasm-to-native-conversion.md', 'docs/native-to-wasm-conversion.md']) {
+    const flat = read(rel).replace(/\s+/g, ' ');
+    assert.match(flat, /keep #126 to #132 scoped to synthetic fixtures/i, `${rel} must record the synthetic scope`);
+    assert.match(flat, /maintainer personally uses and intends to maintain/i, `${rel} must limit real ports`);
+    assert.match(flat, /docs\/conversion-candidates\.md/, `${rel} must point at the candidate list`);
+  }
+});
+
+test('conversion candidates split native and wasm routes without retargeting synthetic leaves', () => {
+  const flat = read('docs/conversion-candidates.md').replace(/\s+/g, ' ');
+  for (const name of ['Lithium', 'FerriteCore', 'Mouse Tweaks', 'Ksyxis']) assert.ok(flat.includes(name), `missing native candidate ${name}`);
+  for (const name of ['No Chat Reports', 'Leaves Be Gone', 'Villager Names', 'Universal Graves']) assert.ok(flat.includes(name), `missing wasm candidate ${name}`);
+  assert.match(flat, /already on Horizon/i);
+  assert.match(flat, /AppleSkin/);
+  assert.match(flat, /keep #126 to #132 scoped to synthetic fixtures/i);
+  assert.match(flat, /personally uses and intends to maintain/i);
+  assert.match(flat, /\[MODRINTH-API\]/);
+  assert.match(flat, /\[HORIZON-MOD-INDEX\]/);
+  assert.match(flat, /#149/);
+  assert.match(flat, /optimization-first entries are deprioritized/i);
+  assert.match(flat, /simple mod/i);
 });
 
 test('black-box guidance keeps clean-room and observation requirements', () => {
