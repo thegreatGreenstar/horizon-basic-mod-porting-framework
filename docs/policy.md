@@ -50,22 +50,68 @@ publication gate. It is a workflow hint, not legal advice.
   published.
 
 
+## Conversion modes and mechanical transpilation gate
+
+The toolkit supports two conversion modes, governed by `evaluateTranspileGate()`
+in `src/core.mjs`:
+
+1. **Mechanical transpilation and AST-assisted conversion (`horizon-port transpile`)**:
+   - **Default-on for permissive and copyleft open-source mods** (`permissive`,
+     `copyleft`): used by default for substantial token savings and porting
+     speedups, converting supported content, data packs, constants, enums,
+     records, configs, pure helper methods, registries, commands, networking,
+     and verified Horizon hook bindings into a validated Horizon `.hmod`
+     (content, Wasm, or native). Pass `--opt-out` (`optOut: true`) to disable
+     it and use clean-room scaffolding only. Public ports still require
+     `ported_from`, attribution, and any copyleft source and notice obligations.
+   - **Opt-in ONLY for restrictive or unknown licences** (`all-rights-reserved`,
+     `no-derivatives`, `non-commercial`, `unknown`): disabled by default. Before
+     running mechanical transpilation, the agent and tooling must ask whether
+     the port is for **personal usage** (`--usage personal`) or **public
+     redistribution** (`--usage public`), and present the operator
+     responsibility disclaimer:
+     - Without `usage`, the gate fails closed (`allowed: false`,
+       `requiresUsagePrompt: true`).
+     - `usage: "public"` is blocked (`allowed: false`) unless explicit written
+       permission from the rightsholder is recorded and responsibility is
+       accepted.
+     - `usage: "personal"` is permitted only when `acceptResponsibility: true`
+       is explicitly acknowledged, attaching a mandatory
+       `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` marker and disclaimer to the
+       generated port files.
+   - When every detected construct is mechanically covered with zero unresolved
+     items (for example content/data mods or pure-logic mods), conversion is
+     fully automatic (`conversionStatus: "automatic"`). Otherwise it acts as a
+     partial, token-saving conversion aid (`conversionStatus: "partial"`) and
+     lists every unresolved item in `PORTING.md` without claiming a finished
+     mod.
+
+2. **Clean-room scaffolding and independent reimplementation (`horizon-port scaffold` / `--opt-out`)**:
+   - Generates original manifest, Cargo, hook-stub, and data-layout structure
+     without translating third-party code. Always clean-room safe and required
+     for public redistribution of mods whose licence does not allow derivative
+     translation.
+
 ## Clean-room rule
 
 Horizon's own modpack documentation forbids reading or paraphrasing mod code
 and requires ports to come from observed behaviour, data files and public docs
-[HORIZON-MODPACKS]. This repository adopts the same rule for every port.
+[HORIZON-MODPACKS]. This repository adopts that rule for clean-room ports and
+all restrictive or unlicensed public redistribution:
 
-- Do not translate Java or Kotlin code line by line into Rust.
-- Do not vendor, copy or closely paraphrase code from Horizon-Translator, which
+- Never vendor, copy or closely paraphrase code from Horizon-Translator, which
   has no licence file and is all rights reserved [HORIZON-TRANSLATOR].
 - Do not copy Horizon source into this project without checking its licence
   files [HORIZON-LICENSE].
-- For permitted licences, source inspection may extract manifests, feature
-  lists, API names and expected behaviour. The implementation is written
-  independently against Horizon's public API.
-- For closed-source or unlicensed mods, use public documentation, jar metadata,
-  resource files, runtime observation, logs and scenario outputs.
+- For permitted licences, mechanical transpilation is enabled by default to
+  accelerate conversion and save tokens (`--opt-out` switches back to pure
+  clean-room scaffolding). Record attribution, licence obligations and
+  `ported_from` before publishing.
+- For closed-source, all-rights-reserved, no-derivatives, non-commercial or
+  unknown licences, public ports must use public documentation, jar metadata,
+  resource files, runtime observation, logs and scenario outputs. Opt-in
+  mechanical transpilation is restricted to private personal use with explicit
+  responsibility acceptance, or public use with recorded written permission.
 - Record the licence decision, evidence source and `ported_from` fields in the
   port manifest and issue notes.
 

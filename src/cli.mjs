@@ -36,6 +36,10 @@ import {
   SCAFFOLD_KINDS,
   migrateData,
   dataMigrationToText,
+  transpileMod,
+  transpileToText,
+  TRANSPILE_TARGETS,
+  TRANSPILE_USAGES,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -95,6 +99,15 @@ Commands:
   migrate-data <path> --out <dir> [--force] [--json]
       Migrate documented Minecraft 1.21 data-pack layouts and NeoForge data
       files into Horizon 26.3 paths and report unmapped schemas explicitly.
+  transpile <path> [--out <dir>] [--target auto|content|native|wasm]
+            [--usage personal|public] [--accept-responsibility]
+            [--written-permission <note>] [--opt-out] [--gate-only]
+            [--horizon-commit <hex>] [--mixins-commit <hex>] [--force] [--json]
+      Run mechanical transpilation and AST-assisted conversion into a validated
+      Horizon .hmod package with data migration, generated Rust modules and
+      token-savings metrics. Enabled by default for permissive and copyleft
+      mods (--opt-out disables); opt-in with personal-vs-public usage prompt
+      and responsibility disclaimer for restrictive or unknown licences.
   help
       Show this help.
 
@@ -498,6 +511,41 @@ async function run(argv) {
     const result = migrateData(input, values.out, { force: flags.has('force') });
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(result.report);
+    return;
+  }
+
+  if (command === 'transpile') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'target', 'usage', 'written-permission', 'horizon-commit', 'mixins-commit'],
+      boolean: ['accept-responsibility', 'opt-out', 'gate-only', 'force', 'json'],
+    });
+    const input = requireInput(positional, 'transpile');
+    if (positional.length > 1) throw new UsageError('transpile: expected one input path');
+    if (values.target !== undefined && !TRANSPILE_TARGETS.includes(String(values.target).trim().toLowerCase())) {
+      throw new UsageError(`transpile: --target must be ${TRANSPILE_TARGETS.join(', ')}`);
+    }
+    if (values.usage !== undefined && !TRANSPILE_USAGES.includes(String(values.usage).trim().toLowerCase())) {
+      throw new UsageError(`transpile: --usage must be ${TRANSPILE_USAGES.join(' or ')}`);
+    }
+    const gateOnly = flags.has('gate-only');
+    const optOut = flags.has('opt-out');
+    if (!gateOnly && !optOut && !values.out) {
+      throw new UsageError('transpile: missing --out <dir>');
+    }
+    const result = transpileMod(input, values.out ?? null, {
+      target: values.target ?? 'auto',
+      usage: values.usage ?? null,
+      acceptResponsibility: flags.has('accept-responsibility'),
+      optOut,
+      writtenPermission: values['written-permission'] ?? false,
+      gateOnly,
+      force: flags.has('force'),
+      horizonCommit: values['horizon-commit'] ?? null,
+      mixinsCommit: values['mixins-commit'] ?? null,
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(transpileToText(result));
+    if (result.status === 'blocked') process.exitCode = 1;
     return;
   }
 

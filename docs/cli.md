@@ -70,6 +70,7 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `triage-modpack --json` | `horizon-port-modpack-triage` |
 | `scaffold --json` | `horizon-port-scaffold` |
 | `migrate-data --json` | `horizon-port-data-migration` |
+| `transpile --json` | `horizon-port-transpile` |
 
 ## inspect
 

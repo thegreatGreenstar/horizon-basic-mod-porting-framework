@@ -28,6 +28,7 @@ import {
   triageModpack,
   scaffoldPort,
   migrateData,
+  transpileMod,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -257,6 +258,28 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'transpile',
+    description: 'Run mechanical transpilation and AST-assisted conversion into a validated Horizon .hmod package (content, wasm or native) with data migration, generated Rust modules and token-savings metrics. Enabled by default for permissive/copyleft licences (pass optOut to disable); opt-in with personal-vs-public usage prompt and responsibility disclaimer for restrictive or unknown licences.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a mod directory, .jar, .zip or .hmod archive.' },
+        out: { type: 'string', description: 'Output directory for the generated .hmod package (required unless gateOnly or optOut is true).' },
+        target: { type: 'string', enum: ['auto', 'content', 'native', 'wasm'], description: 'Conversion target. Defaults to auto (content for data/asset mods, wasm when no native-only features exist, native otherwise).' },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences (personal or public).' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit operator acknowledgement of licence and redistribution responsibility.', default: false },
+        optOut: { type: 'boolean', description: 'Disable mechanical transpilation and fall back to clean-room scaffolding only.', default: false },
+        writtenPermission: { type: 'string', description: 'Recorded written permission note from the rightsholder when requesting public use of a restrictive licence.' },
+        gateOnly: { type: 'boolean', description: 'Evaluate the licence and redistribution gate without writing output files.', default: false },
+        force: { type: 'boolean', description: 'Replace an existing output directory.', default: false },
+        horizonCommit: { type: 'string', description: 'Exact 40-hex Horizon commit pin for a native [native] table. Must be paired with mixinsCommit.' },
+        mixinsCommit: { type: 'string', description: 'Exact 40-hex mixins commit pin for a native [native] table. Must be paired with horizonCommit.' },
+      },
+      required: ['input'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -414,6 +437,28 @@ async function callTool(name, args = {}) {
       return asText(migrateData(requireString(args, 'input'), requireString(args, 'out'), {
         force: Boolean(args.force),
       }));
+    case 'transpile': {
+      const input = requireString(args, 'input');
+      const gateOnly = Boolean(args.gateOnly);
+      const optOut = Boolean(args.optOut);
+      const out = typeof args.out === 'string' && args.out.trim() ? args.out : null;
+      if (!gateOnly && !optOut && !out) {
+        throw new Error('Missing required string argument: out');
+      }
+      return asText(transpileMod(input, out, {
+        target: args.target ?? 'auto',
+        usage: args.usage ?? null,
+        acceptResponsibility: Boolean(args.acceptResponsibility),
+        optOut,
+        writtenPermission: typeof args.writtenPermission === 'string' && args.writtenPermission.trim()
+          ? args.writtenPermission
+          : false,
+        gateOnly,
+        force: Boolean(args.force),
+        horizonCommit: typeof args.horizonCommit === 'string' ? args.horizonCommit : null,
+        mixinsCommit: typeof args.mixinsCommit === 'string' ? args.mixinsCommit : null,
+      }));
+    }
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

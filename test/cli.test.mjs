@@ -750,3 +750,49 @@ test('CLI failures leave no partial output, staging directory or changed input t
   assert.equal(runCli(['parity', 'plan', input, '--out', path.join(dir, 'ok plan.json')]).status, 0);
   assert.deepEqual(listTree(input), treeBefore, 'commands must not write into the input tree');
 });
+
+test('CLI transpile runs by default on open source, blocks restrictive licences without opt-in, and guards usage errors', (t) => {
+  const dir = tempDir(t);
+  const out = path.join(dir, 'transpiled');
+
+  const jsonRes = runJson(['transpile', FIXTURE, '--out', out, '--json']);
+  assert.equal(jsonRes.kind, 'horizon-port-transpile');
+  assert.equal(jsonRes.status, 'converted');
+  assert.equal(jsonRes.gate.defaultEnabled, true);
+  assert.ok(jsonRes.metrics.estimatedTokensSaved > 0);
+  assert.equal(jsonRes.layout.valid, true);
+
+  const textRes = runCli(['transpile', FIXTURE, '--out', out, '--force']);
+  assert.equal(textRes.status, 0, textRes.stderr);
+  assert.match(textRes.stdout, /Automation coverage:/);
+  assert.match(textRes.stdout, /Estimated tokens saved:/);
+  assert.ok(!textRes.stdout.includes(out), 'text output must not leak temporary output directory');
+
+  const optOutRes = runJson(['transpile', FIXTURE, '--opt-out', '--json']);
+  assert.equal(optOutRes.status, 'opted-out');
+  assert.equal(optOutRes.gate.optedOut, true);
+
+  const arrMod = path.join(dir, 'arr-mod');
+  fs.mkdirSync(arrMod, { recursive: true });
+  fs.writeFileSync(path.join(arrMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'arrmod',
+    version: '1.0.0',
+    license: 'All Rights Reserved',
+  }));
+  const arrOut = path.join(dir, 'arr-out');
+  const blocked = runCli(['transpile', arrMod, '--out', arrOut, '--json']);
+  assert.equal(blocked.status, 1);
+  const blockedDoc = JSON.parse(blocked.stdout);
+  assert.equal(blockedDoc.status, 'blocked');
+  assert.equal(blockedDoc.gate.requiresUsagePrompt, true);
+  assert.equal(fs.existsSync(arrOut), false);
+
+  const allowedPersonal = runJson(['transpile', arrMod, '--out', arrOut, '--usage', 'personal', '--accept-responsibility', '--json']);
+  assert.equal(allowedPersonal.status, 'converted');
+  assert.equal(allowedPersonal.gate.redistributable, false);
+
+  assert.equal(runCli(['transpile', FIXTURE]).status, 2);
+  assert.equal(runCli(['transpile', FIXTURE, '--out', out, '--target', 'bogus']).status, 2);
+  assert.equal(runCli(['transpile', FIXTURE, '--out', out, '--usage', 'bogus']).status, 2);
+});

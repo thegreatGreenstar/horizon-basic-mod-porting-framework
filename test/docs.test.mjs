@@ -195,6 +195,13 @@ test('skill examples are real transcripts and licence gates match policy', () =>
       assert.match(text, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `${name} licence gate missing ${needle}`);
     }
   }
+  for (const rel of ['docs/policy.md', 'skills/triage/SKILL.md', 'skills/convert/SKILL.md']) {
+    const flat = read(rel).replace(/\s+/g, ' ');
+    assert.match(flat, /personal usage/i, `${rel} must document personal usage prompt`);
+    assert.match(flat, /public redistribution/i, `${rel} must document public redistribution gate`);
+    assert.match(flat, /responsibility disclaimer/i, `${rel} must document responsibility disclaimer`);
+    assert.match(flat, /--opt-out/i, `${rel} must document --opt-out for default-on open-source transpilation`);
+  }
 });
 
 test('.gitattributes keeps text files LF on every platform', () => {

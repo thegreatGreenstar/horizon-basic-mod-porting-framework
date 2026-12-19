@@ -17,3 +17,5 @@ export { WASM_SECTION_NAMES, readWasmSections, wasmInventoryToText } from './cor
 export { MODPACK_TRIAGE_SCHEMA_VERSION, MODPACK_TRIAGE_KIND, triageModpack, modpackTriageToMarkdown } from './core/modpack.mjs';
 export { SCAFFOLD_SCHEMA_VERSION, SCAFFOLD_KIND, SCAFFOLD_KINDS, scaffoldPort, scaffoldToText } from './core/scaffold.mjs';
 export { DATA_MIGRATION_SCHEMA_VERSION, DATA_MIGRATION_KIND, DATA_MIGRATION_RULES, migrateData, dataMigrationToText } from './core/data-migration.mjs';
+export { parseModSourceFile, mapTypeToRust, translateSimpleExpression } from './core/java-ast.mjs';
+export { TRANSPILE_SCHEMA_VERSION, TRANSPILE_KIND, TRANSPILE_GATE_KIND, TRANSPILE_USAGES, TRANSPILE_TARGETS, TRANSPILE_MODES, RESTRICTIVE_LICENSE_TIERS, RESPONSIBILITY_DISCLAIMER, PRIVATE_ONLY_DISCLAIMER, TRANSPILE_AID_SUMMARY, evaluateTranspileGate, transpileMod, transpileToText } from './core/transpile.mjs';
