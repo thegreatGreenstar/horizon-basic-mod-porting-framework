@@ -76,3 +76,34 @@ The conversion does not weaken the sandbox in either direction: the wasm build
 runs sandboxed without native trust, and the native build keeps its explicit
 trust. A behaviour that only works unsandboxed is a blocker, not a reason to
 add a native table to the wasm package.
+
+## #132 verification status
+
+Verified with synthetic fixtures in `test/native-to-wasm.test.mjs` and
+`validateHmodLayout()` in `src/core/hmod.mjs`:
+
+- `[wasm]` table validation now checks `sha512`, `toolchain`, `linked` and
+  `built_with`, compares 128-hex `sha512` against the actual `mod.wasm`
+  SHA-512 digest (`HMOD_WASM_SHA512_MISMATCH` on mismatch; warnings for missing
+  fields or non-128-hex digests), and rejects `native.*` tables or arrays inside
+  a wasm package (`HMOD_MARKER_CONFLICT`).
+- Synthetic `sample_native` and `sample_wasm` packages pass layout validation
+  with `trustNativeCode: true` for native (`horizon-native-mods`) and
+  `trustNativeCode: false` for wasm (`horizon-mods`).
+- `readWasmSections()` reads the synthetic minimal `mod.wasm` header cleanly.
+- `runHorizonModCommand({ action: 'check' })` reports `status: "blocked"` when
+  `cargo horizon-mod` is unavailable.
+- `compareParity()` and CLI `parity compare --json` both fail closed at
+  `NOT ACHIEVED` when runtime/toolchain rows are `BLOCKED`.
+
+Checks not run / named blockers:
+
+- `cargo horizon-mod build --wasm` and `cargo horizon-mod check <file.hmod> --json`:
+  blocked on this host (`cargo horizon-mod` unavailable, only
+  `x86_64-unknown-linux-gnu` Rust target installed, `horizon-launcher` and
+  `horizon-ctl` missing).
+- Live native-vs-wasm scenario parity: blocked (no signed-in Horizon client or
+  server available for live observation).
+- Upstream synthetic conversion steps #130 (rewrite native mixins/loops) and
+  #131 (replace threads, filesystem, network) remain open.
+
