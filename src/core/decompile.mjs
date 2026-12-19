@@ -9,6 +9,7 @@ import { materialize, resolveArchiveLimits } from './archive.mjs';
 import { VINEFLOWER_MIN_JAVA_MAJOR, parseJavaVersion } from './env.mjs';
 import { portablePathProblem } from './extract.mjs';
 import { inspectMod, isLibraryPackage } from './inspect.mjs';
+import { detectObfuscationNamespace, remapModJar } from './remap.mjs';
 import {
   comparePaths,
   executableOnPath,
@@ -440,6 +441,7 @@ function buildReportObject({
   records,
   errors,
   hints,
+  remapping = null,
 }) {
   return {
     schemaVersion: DECOMPILE_SCHEMA_VERSION,
@@ -452,6 +454,7 @@ function buildReportObject({
     maxClassMajorVersion,
     includeLibraries,
     privateUseOnly,
+    remapping,
     mod: {
       id: metadata.id ?? null,
       name: metadata.name ?? null,
@@ -496,6 +499,7 @@ function makeNonDecompiledResult({
   exitCode = null,
   errors = [],
   hints = [],
+  remapping = null,
 }) {
   const privateUseOnly = Boolean(gate.privateOnlyMarker);
   const reportObj = buildReportObject({
@@ -513,6 +517,7 @@ function makeNonDecompiledResult({
     records: [],
     errors,
     hints,
+    remapping,
   });
   return {
     ...reportObj,
@@ -653,11 +658,73 @@ export function decompileMod(inputPath, outDir, options = {}) {
     throw new Error(`Output already exists: ${outAbs}. Use --force to replace it.`);
   }
 
-  const mat = materialize(inputAbs, archiveLimits);
+  let mat = null;
   const workTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-decompile-'));
   let stagingOut = null;
   let staged = false;
+  let remappingSummary = null;
+  const extraHints = [];
   try {
+    let decompileInputAbs = inputAbs;
+    const detection = detectObfuscationNamespace(inspection);
+    const shouldAttemptRemap = options.remap !== false && (
+      Boolean(options.mappings)
+      || Boolean(options.remapperJar)
+      || detection.namespace === 'intermediary'
+      || detection.namespace === 'srg'
+    );
+    if (shouldAttemptRemap && fs.statSync(inputAbs).isFile()) {
+      const remappedJarPath = path.join(workTmp, 'remapped-input.jar');
+      const remapResult = remapModJar(inputAbs, remappedJarPath, {
+        backend: options.remapperBackend ?? 'auto',
+        remapperJar: options.remapperJar,
+        mappings: options.mappings,
+        classpath: options.classpath,
+        fromNamespace: options.fromNamespace,
+        toNamespace: options.toNamespace,
+        javaPath: options.javaPath,
+        env,
+        timeoutMs: limits.timeoutMs,
+        maxHeapMb: limits.maxHeapMb,
+        maxOutputBytes: limits.maxOutputBytes,
+        force: true,
+        inspection,
+      });
+      remappingSummary = {
+        status: remapResult.status,
+        skipped: remapResult.skipped,
+        reason: remapResult.reason,
+        namespace: remapResult.namespace,
+        backend: remapResult.backend,
+        backendVersion: remapResult.backendVersion,
+        inputSha256: remapResult.inputSha256,
+        outputSha256: remapResult.outputSha256,
+        mappingsSha256: remapResult.mappingsSha256,
+        warnings: remapResult.warnings,
+        errors: remapResult.errors,
+      };
+      if (remapResult.status === 'remapped' && remapResult.outJar) {
+        decompileInputAbs = remapResult.outJar;
+      }
+      for (const w of remapResult.warnings ?? []) extraHints.push(w);
+      for (const e of remapResult.errors ?? []) extraHints.push(`Remapping ${remapResult.status}: ${e}`);
+    } else if (options.remap !== false) {
+      remappingSummary = {
+        status: 'skipped',
+        skipped: true,
+        reason: detection.namespace === 'unobfuscated' ? 'unobfuscated' : 'not-needed',
+        namespace: detection.namespace,
+        backend: null,
+        backendVersion: null,
+        inputSha256: null,
+        outputSha256: null,
+        mappingsSha256: null,
+        warnings: [],
+        errors: [],
+      };
+    }
+
+    mat = materialize(decompileInputAbs, archiveLimits);
     const stagedClassesDir = path.join(workTmp, 'classes');
     fs.mkdirSync(stagedClassesDir, { recursive: true });
 
@@ -743,7 +810,8 @@ export function decompileMod(inputPath, outDir, options = {}) {
         exitCode: null,
         records,
         errors: [],
-        hints: [],
+        hints: [...extraHints].sort(comparePaths),
+        remapping: remappingSummary,
       });
       const reportJson = `${JSON.stringify(reportObj, null, 2)}\n`;
       fs.writeFileSync(path.join(stagingOut, 'decompile-report.json'), reportJson, 'utf8');
@@ -995,7 +1063,7 @@ export function decompileMod(inputPath, outDir, options = {}) {
     const records = validateAndCollectOutput(stagingOut, { roots, privateUseOnly, limits });
     const failedClasses = countFailedClasses(combinedOutput);
     const errors = normalizeErrorLines(combinedOutput, roots);
-    const hints = collectHints(combinedOutput, { maxClassMajorVersion, backend: selectedBackend, javaMajor });
+    const hints = [...new Set([...collectHints(combinedOutput, { maxClassMajorVersion, backend: selectedBackend, javaMajor }), ...extraHints])].sort(comparePaths);
     const reportObj = buildReportObject({
       status: 'decompiled',
       backend: selectedBackend,
@@ -1011,6 +1079,7 @@ export function decompileMod(inputPath, outDir, options = {}) {
       records,
       errors,
       hints,
+      remapping: remappingSummary,
     });
     const reportJson = `${JSON.stringify(reportObj, null, 2)}\n`;
     fs.writeFileSync(path.join(stagingOut, 'decompile-report.json'), reportJson, 'utf8');
@@ -1028,7 +1097,7 @@ export function decompileMod(inputPath, outDir, options = {}) {
   } finally {
     if (staged && stagingOut) fs.rmSync(stagingOut, { recursive: true, force: true });
     fs.rmSync(workTmp, { recursive: true, force: true });
-    mat.cleanup();
+    if (mat) mat.cleanup();
   }
 }
 
