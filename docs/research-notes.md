@@ -379,3 +379,22 @@ These are tracked as roadmap issues under documentation and research:
   EULA and server world decision belongs to the user. The package validates and
   the metadata and licence-gate rows pass; the rest stay BLOCKED. Follow-up:
   #124.
+
+## Epic #184 verification snapshot
+
+- All four subsectors under #184 are implemented: #173 (optional bytecode
+  decompilation and remapping), #185 (AST IR, symbol table and statement-level
+  Rust codegen), #189 (registry, Horizon Part, config/command/network/keybind
+  and Mixin lowering), and #193 (deterministic `cargo check` auto-fixer,
+  minimal `HANDOFF.json`, and `auto-port` / batch modpack orchestrator).
+- Synthetic `horizon-port auto-port test/fixtures/sample-mod --force --json`
+  produced `layoutValid=true`, `fileCount=18`, `mechanicalCoveragePct=73`,
+  `tokenEstimateRaw=2834`, `tokenEstimateHandoff=445`, `tokenSavingsRatio=0.843`
+  and fail-closed `evidenceVerdict="NOT ACHIEVED"` with runtime rows kept
+  `PENDING`.
+- On a macOS arm64 host (Node v26.15.1, Homebrew `cargo` and `rustc` 1.100.1),
+  read-only `horizon-port launcher versions --json` passed and observed
+  `nightly-2026-12-13-7ec3f5b` installed.
+- Gap: `cargo horizon-mod` and a local `.horizon/sdk` were absent on that host,
+  so live `cargo horizon-mod build` remains not run. Passing `--check-sdk`
+  reports `compileFix.status="blocked"` with `stopReason="missing-sdk"`.
