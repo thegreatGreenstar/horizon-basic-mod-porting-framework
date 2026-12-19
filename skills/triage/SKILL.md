@@ -43,7 +43,9 @@ parity phases can follow.
    mods for public redistribution without recorded written permission; opt-in
    personal-use decompilation or transpilation requires explicit responsibility
    acceptance (`--usage personal --accept-responsibility`) and carries a
-   `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` marker.
+   `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` marker. For bytecode-only JARs,
+   run `horizon-port decompile <path> --out <work-dir>/decompiled` (or MCP
+   `decompile`) after obtaining the usage decision.
 
 5. Build the text report with `horizon-port report <path>` or MCP `report`.
    Keep the output deterministic. Do not add timestamps or absolute temporary
