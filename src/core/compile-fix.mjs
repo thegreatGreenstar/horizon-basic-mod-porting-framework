@@ -46,6 +46,7 @@ const SAFE_ALLOWLIST_CODES = new Set([
 
 const SDK_MISSING_PATTERNS = [
   /E_SDK_SOURCE/,
+  /no matching package named `horizon-mod-api` found/i,
   /failed to read `[^`]*horizon-mod-api\/Cargo\.toml`/i,
   /horizon-mod-api.*no such file or directory/i,
   /\.horizon\/sdk.*not found/i,
