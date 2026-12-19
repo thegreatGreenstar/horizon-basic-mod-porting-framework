@@ -100,6 +100,27 @@ test('applyRustDiagnosticFixes returns blocked when local Horizon SDK is missing
   assert.match(res.blockedReason, /sdk/i);
 });
 
+test('applyRustDiagnosticFixes returns blocked when cargo reports no matching horizon-mod-api package', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  writeFile(
+    dir,
+    'Cargo.toml',
+    '[package]\nname = "demo"\nversion = "0.1.0"\n[dependencies]\nhorizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }\n',
+  );
+  const cargo = makeMockCargo(
+    dir,
+    'process.stderr.write("error: no matching package named `horizon-mod-api` found\\n"); process.exit(101);',
+  );
+  const res = applyRustDiagnosticFixes(dir, { cargoPath: cargo });
+  assert.equal(res.status, 'blocked');
+  assert.equal(res.stopReason, 'missing-sdk');
+  assert.match(res.blockedReason, /sdk/i);
+});
+
 test('applyRustDiagnosticFixes converges across passes with reverse-offset MachineApplicable patches', (t) => {
   if (process.platform === 'win32') {
     t.skip('mock cargo scripts use a POSIX shebang');
