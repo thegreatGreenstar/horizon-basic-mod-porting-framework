@@ -266,6 +266,8 @@ export function probeHorizonEnv(options = {}) {
     { name: 'rustc', args: ['--version'], purpose: 'compile native Horizon mods' },
     { name: 'java', args: ['-version'], purpose: 'run an original mod Java oracle for parity checks' },
     { name: 'javap', args: ['-version'], purpose: 'disassemble class signatures when no decompiler JAR is configured' },
+    { name: 'javac', args: ['-version'], purpose: 'optional syntax and signature validation for Java sources' },
+    { name: 'tree-sitter', args: ['--version'], purpose: 'optional external AST parser for Java and Kotlin sources' },
   ];
   const tools = toolDefs.map((def) => {
     const foundPath = executableOnPath(def.name, env);
@@ -468,6 +470,30 @@ export function probeHorizonEnv(options = {}) {
     remapperReady: Boolean(byName.java?.found && jars.remapper.exists),
   };
 
+  const treeSitterBin = textField(options.treeSitterBin ?? env.HORIZON_TREE_SITTER_BIN);
+  const treeSitterBinExists = Boolean(treeSitterBin && exists(treeSitterBin));
+  const treeSitterResolved = treeSitterBinExists ? treeSitterBin : (byName['tree-sitter']?.path ?? null);
+  const treeSitterGrammarDir = textField(options.treeSitterGrammarDir ?? env.HORIZON_TREE_SITTER_GRAMMAR_DIR);
+  const javacVersion = parseJavaVersion(byName.javac?.version);
+  const parsers = {
+    treeSitter: {
+      available: Boolean(treeSitterResolved),
+      configured: Boolean(treeSitterBin),
+      label: treeSitterResolved ? redactedLauncherPath(treeSitterResolved, launcherRoots) : null,
+      version: treeSitterResolved && treeSitterResolved === byName['tree-sitter']?.path
+        ? (byName['tree-sitter']?.version ?? null)
+        : null,
+      grammarDirConfigured: Boolean(treeSitterGrammarDir),
+      grammarDirExists: Boolean(treeSitterGrammarDir && exists(treeSitterGrammarDir)),
+      grammarDirLabel: treeSitterGrammarDir ? redactedLauncherPath(treeSitterGrammarDir, launcherRoots) : null,
+    },
+    javac: {
+      available: Boolean(byName.javac?.found),
+      version: byName.javac?.version ?? null,
+      major: javacVersion.major,
+    },
+  };
+
   return {
     schemaVersion: ENV_PROBE_SCHEMA_VERSION,
     kind: 'horizon-port-env-probe',
@@ -483,6 +509,7 @@ export function probeHorizonEnv(options = {}) {
       rust: horizonRust,
     },
     decompile,
+    parsers,
     paths,
     readiness,
     summary: {
@@ -571,6 +598,20 @@ export function probeHorizonEnvToText(probe) {
     }
     lines.push(`- remapper: ${dc.remapperReady ? 'ready' : 'unavailable'}`);
     lines.push(`- available backends: ${dc.availableBackends?.length ? dc.availableBackends.join(', ') : '(none)'}`);
+  }
+  if (probe.parsers) {
+    const ts = probe.parsers.treeSitter;
+    const jc = probe.parsers.javac;
+    const tsLabel = ts?.label ? ` (${ts.label}${ts.version ? `; version=${ts.version}` : ''})` : '';
+    const grammarNote = ts?.grammarDirConfigured
+      ? `; grammarDir=${ts.grammarDirExists ? 'found' : 'missing'} (${ts.grammarDirLabel ?? 'redacted'})`
+      : '';
+    lines.push(
+      '',
+      'Parsers:',
+      `- tree-sitter: ${ts?.available ? 'available' : 'unavailable'}${tsLabel}${grammarNote}`,
+      `- javac: ${jc?.available ? 'available' : 'unavailable'}${jc?.major !== null && jc?.major !== undefined ? ` (major=${jc.major})` : ''}`,
+    );
   }
   lines.push(
     '',

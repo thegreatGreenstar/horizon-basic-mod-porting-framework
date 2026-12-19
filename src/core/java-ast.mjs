@@ -2,6 +2,21 @@
 // Treats all inspected source strictly as data and bounds token/file work.
 // Internal module of src/core.mjs.
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { executableOnPath, exists } from './shared.mjs';
+
+export const AST_IR_SCHEMA_VERSION = 1;
+export const PARSER_BACKENDS = Object.freeze(['builtin', 'tree-sitter', 'auto']);
+export const TREE_SITTER_LIMITS = Object.freeze({
+  timeoutMs: 2500,
+  maxOutputBytes: 4 * 1024 * 1024,
+  maxSourceBytes: 2 * 1024 * 1024,
+  maxTokens: 200000,
+});
+
 const JAVA_TYPE_MAP = Object.freeze({
   boolean: 'bool',
   Boolean: 'bool',
@@ -803,14 +818,20 @@ function extractJavaStructures(clean, relPath) {
     keybinds.push({ file: relPath, translationKey: match[1] });
   }
 
-  // 12. Methods (check if pure/mechanically transpilable)
+  // 12. Methods (check if pure/mechanically transpilable; supports generic return types, multi-line annotations, and throws clauses)
   const knownFieldNames = new Set([...fields.map((f) => f.originalName), ...constants.map((c) => c.originalName)]);
-  const methodRe = /(?:@[A-Za-z0-9_.]+\s*(?:\([^)]*\))?\s*)*(public|private|protected)\s+(static\s+)?(boolean|byte|short|int|long|float|double|char|String|void)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*\{/g;
+  const methodRe = /(?:@[A-Za-z0-9_.]+\s*(?:\([^)]*\))?\s*)*(public|private|protected)\s+((?:static|final|synchronized|default|abstract)\s+)*([A-Za-z_][A-Za-z0-9_.]*(?:<[^;{}]+>)?(?:\[\])*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{/g;
+  const seenMethodOffsets = new Set();
   for (const match of clean.matchAll(methodRe)) {
-    const rawReturnType = match[3];
+    const modStr = match[2] || '';
+    const rawReturnType = match[3].trim();
     const name = match[4];
-    const rawParams = match[5].trim();
+    if (['if', 'for', 'while', 'switch', 'catch', 'synchronized', 'record', 'class', 'interface', 'enum'].includes(name)) continue;
+    if (['record', 'class', 'interface', 'enum', 'return', 'new', 'throw'].includes(rawReturnType)) continue;
     const openIdx = match.index + match[0].length - 1;
+    if (seenMethodOffsets.has(openIdx)) continue;
+    seenMethodOffsets.add(openIdx);
+    const rawParams = match[5].trim();
     const closeIdx = findMatchingBrace(clean, openIdx);
     if (closeIdx === -1) continue;
     const body = clean.slice(openIdx + 1, closeIdx);
@@ -836,7 +857,8 @@ function extractJavaStructures(clean, relPath) {
       file: relPath,
       originalName: name,
       rustName: toSnakeCase(name),
-      isStatic: Boolean(match[2]),
+      isStatic: /\bstatic\b/.test(modStr),
+      rawReturnType,
       params: parsedParams,
       returnType: retMapped.rust,
       transpiled: translated.supported,
@@ -845,11 +867,16 @@ function extractJavaStructures(clean, relPath) {
     });
   }
 
+  const staticImports = [...clean.matchAll(/^\s*import\s+static\s+([A-Za-z0-9_.*]+)\s*;/gm)].map((m) => m[1]);
+  const types = extractTypeDeclarations(clean, relPath, 'java');
+
   return {
     file: relPath,
     language: 'java',
     packageName: pkg,
     imports,
+    staticImports,
+    types,
     constants,
     fields,
     enums,
@@ -969,11 +996,15 @@ function extractKotlinStructures(clean, relPath) {
     });
   }
 
+  const types = extractTypeDeclarations(clean, relPath, 'kotlin');
+
   return {
     file: relPath,
     language: 'kotlin',
     packageName: pkg,
     imports,
+    staticImports: [],
+    types,
     constants,
     fields,
     enums,
@@ -989,10 +1020,335 @@ function extractKotlinStructures(clean, relPath) {
   };
 }
 
-export function parseModSourceFile(source, relPath) {
-  const clean = stripCommentsPreservingStrings(source);
-  if (/\.kt$/i.test(relPath)) {
-    return extractKotlinStructures(clean, relPath);
+/**
+ * Recursive-descent parser for Java/Kotlin generic types such as `Map<String, List<BlockPos>>`.
+ */
+export function parseGenericType(raw) {
+  const trimmed = String(raw ?? '').trim().replace(/\?$/, '');
+  if (!trimmed) return { name: '', raw: '', args: [] };
+  const angleIdx = trimmed.indexOf('<');
+  if (angleIdx === -1 || !trimmed.endsWith('>')) {
+    return { name: trimmed, raw: trimmed, args: [] };
   }
-  return extractJavaStructures(clean, relPath);
+  const name = trimmed.slice(0, angleIdx).trim();
+  const inner = trimmed.slice(angleIdx + 1, -1);
+  const args = splitTopLevel(inner, ',').map((part) => parseGenericType(part));
+  return { name, raw: trimmed, args };
+}
+
+/**
+ * Deterministic bounded lexer producing `{ kind, value, line }` tokens while skipping comments and whitespace.
+ */
+export function tokenizeModSource(source, { maxTokens = TREE_SITTER_LIMITS.maxTokens } = {}) {
+  const text = String(source ?? '').replace(/\r\n/g, '\n');
+  const tokens = [];
+  let i = 0;
+  let line = 1;
+  const twoCharOps = new Set(['->', '::', '<=', '>=', '==', '!=', '&&', '||', '+=', '-=', '*=', '/=', '<<', '>>', '?.', '?:', '..']);
+
+  while (i < text.length && tokens.length < maxTokens) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (ch === '\n') { line += 1; i += 1; continue; }
+    if (/\s/.test(ch)) { i += 1; continue; }
+
+    // Line comment
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < text.length && text[i] !== '\n') i += 1;
+      continue;
+    }
+    // Block comment
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        if (text[i] === '\n') line += 1;
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    // Triple-quoted string
+    if (ch === '"' && next === '"' && text[i + 2] === '"') {
+      const startLine = line;
+      let val = '"""';
+      i += 3;
+      while (i < text.length) {
+        if (text[i] === '"' && text[i + 1] === '"' && text[i + 2] === '"') {
+          val += '"""';
+          i += 3;
+          break;
+        }
+        if (text[i] === '\n') line += 1;
+        val += text[i];
+        i += 1;
+      }
+      tokens.push({ kind: 'string', value: val, line: startLine });
+      continue;
+    }
+    // Normal string or char
+    if (ch === '"' || ch === "'") {
+      const startLine = line;
+      const quote = ch;
+      let val = ch;
+      i += 1;
+      while (i < text.length) {
+        const c = text[i];
+        val += c;
+        i += 1;
+        if (c === '\n') line += 1;
+        if (c === '\\' && i < text.length) {
+          val += text[i];
+          if (text[i] === '\n') line += 1;
+          i += 1;
+          continue;
+        }
+        if (c === quote) break;
+      }
+      tokens.push({ kind: quote === '"' ? 'string' : 'char', value: val, line: startLine });
+      continue;
+    }
+    // Annotation token
+    if (ch === '@' && /[A-Za-z_]/.test(next ?? '')) {
+      let val = '@';
+      i += 1;
+      while (i < text.length && /[A-Za-z0-9_.]/.test(text[i])) {
+        val += text[i];
+        i += 1;
+      }
+      tokens.push({ kind: 'annotation', value: val, line });
+      continue;
+    }
+    // Identifier
+    if (/[A-Za-z_$]/.test(ch)) {
+      let val = ch;
+      i += 1;
+      while (i < text.length && /[A-Za-z0-9_$]/.test(text[i])) {
+        val += text[i];
+        i += 1;
+      }
+      tokens.push({ kind: 'ident', value: val, line });
+      continue;
+    }
+    // Number literal
+    if (/[0-9]/.test(ch)) {
+      let val = ch;
+      i += 1;
+      while (i < text.length && /[0-9a-fA-FxXbB._lLfFdD]/.test(text[i])) {
+        val += text[i];
+        i += 1;
+      }
+      tokens.push({ kind: 'number', value: val, line });
+      continue;
+    }
+    // Two-character operators
+    if (next && twoCharOps.has(ch + next)) {
+      tokens.push({ kind: 'op', value: ch + next, line });
+      i += 2;
+      continue;
+    }
+    tokens.push({ kind: 'punct', value: ch, line });
+    i += 1;
+  }
+  return tokens;
+}
+
+function lineNumberAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index && i < text.length; i += 1) {
+    if (text[i] === '\n') line += 1;
+  }
+  return line;
+}
+
+function splitSuperTypes(raw) {
+  return splitTopLevel(String(raw ?? '').trim(), ',')
+    .map((entry) => entry.replace(/\([^)]*\)\s*$/, '').trim())
+    .filter(Boolean);
+}
+
+/**
+ * Recursive-descent type declaration extractor supporting nested/inner classes,
+ * interfaces, enums, records, and Kotlin data classes/objects/companion objects.
+ */
+function extractTypeDeclarations(clean, relPath, language, parentType = null, offsetLine = 1) {
+  const results = [];
+  const pattern = language === 'kotlin'
+    ? /((?:@[A-Za-z0-9_.]+\s*(?:\([^)]*\))?\s*)*)((?:(?:public|private|protected|internal|open|abstract|sealed|final|inner)\s+)*)(companion\s+object|object|data\s+class|enum\s+class|interface|class)(?:\s+([A-Za-z_][A-Za-z0-9_]*))?(?:<[^>{}\n]+>)?(?:\s*\([^)]*\))?(?:\s*:\s*([^{\n]+))?\s*(\{)?/g
+    : /((?:@[A-Za-z0-9_.]+\s*(?:\([^)]*\))?\s*)*)((?:(?:public|private|protected|static|final|abstract|sealed|non-sealed|strictfp)\s+)*)(record|enum|interface|class)\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>{}\n]+>)?(?:\s*\([^)]*\))?(?:\s+extends\s+([A-Za-z0-9_.,<>\s]+?))?(?:\s+implements\s+([A-Za-z0-9_.,<>\s]+?))?(?:\s+permits\s+[A-Za-z0-9_.,<>\s]+?)?\s*\{/g;
+
+  let match;
+  while ((match = pattern.exec(clean)) !== null) {
+    const rawAnnotations = match[1] || '';
+    const rawMods = (match[2] || '').trim();
+    const rawKind = match[3].replace(/\s+/g, ' ');
+    const name = match[4] || (rawKind === 'companion object' ? 'Companion' : null);
+    if (!name) continue;
+    // Skip Java `.class` literal tokens or Kotlin keyword false matches
+    if (name === 'if' || name === 'for' || name === 'while') continue;
+
+    const annotations = [...rawAnnotations.matchAll(/@([A-Za-z0-9_.]+)/g)].map((a) => a[1]);
+    const modifiers = rawMods ? rawMods.split(/\s+/).filter(Boolean) : [];
+    const line = offsetLine + lineNumberAt(clean, match.index) - 1;
+
+    let extendsList = [];
+    let implementsList = [];
+    if (language === 'kotlin') {
+      const supers = match[5] ? splitSuperTypes(match[5]) : [];
+      extendsList = supers;
+    } else {
+      extendsList = match[5] ? splitSuperTypes(match[5]) : [];
+      implementsList = match[6] ? splitSuperTypes(match[6]) : [];
+    }
+
+    const entry = {
+      file: relPath,
+      kind: rawKind,
+      name,
+      parentType,
+      modifiers,
+      annotations,
+      extends: extendsList,
+      implements: implementsList,
+      line,
+    };
+    results.push(entry);
+
+    const hasBrace = language === 'kotlin' ? Boolean(match[6]) : true;
+    if (hasBrace) {
+      const openIdx = match.index + match[0].length - 1;
+      const closeIdx = findMatchingBrace(clean, openIdx);
+      if (closeIdx > openIdx) {
+        const innerBody = clean.slice(openIdx + 1, closeIdx);
+        const qualifiedParent = parentType ? `${parentType}.${name}` : name;
+        const innerLineOffset = offsetLine + lineNumberAt(clean, openIdx) - 1;
+        const nested = extractTypeDeclarations(innerBody, relPath, language, qualifiedParent, innerLineOffset);
+        results.push(...nested);
+        pattern.lastIndex = closeIdx + 1;
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * Optional bounded external `tree-sitter` CLI adapter. Never executes target source.
+ * Falls back cleanly to `"builtin"` when the binary, grammar, or timeout fails.
+ */
+export function runTreeSitterAdapter(source, relPath, options = {}) {
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : TREE_SITTER_LIMITS.timeoutMs;
+  const maxSourceBytes = Number.isFinite(options.maxSourceBytes) ? options.maxSourceBytes : TREE_SITTER_LIMITS.maxSourceBytes;
+  const maxOutputBytes = Number.isFinite(options.maxOutputBytes) ? options.maxOutputBytes : TREE_SITTER_LIMITS.maxOutputBytes;
+  const byteLen = Buffer.byteLength(String(source ?? ''), 'utf8');
+  if (byteLen > maxSourceBytes) {
+    return { ok: false, cst: null, reason: `source exceeds maxSourceBytes (${maxSourceBytes})`, backend: 'builtin' };
+  }
+
+  const configuredBin = options.treeSitterBin ?? process.env.HORIZON_TREE_SITTER_BIN ?? null;
+  const bin = configuredBin && exists(configuredBin) ? configuredBin : executableOnPath('tree-sitter', options.env ?? process.env);
+  if (!bin && typeof options.treeSitterRunner !== 'function') {
+    return { ok: false, cst: null, reason: 'tree-sitter binary not found', backend: 'builtin' };
+  }
+
+  if (typeof options.treeSitterRunner === 'function') {
+    try {
+      const res = options.treeSitterRunner({ source, relPath, bin, grammarDir: options.treeSitterGrammarDir ?? null, timeoutMs });
+      if (res && res.ok) {
+        return { ok: true, cst: String(res.cst ?? '').slice(0, maxOutputBytes), reason: null, backend: 'tree-sitter' };
+      }
+      return { ok: false, cst: null, reason: res?.reason ?? 'tree-sitter runner declined', backend: 'builtin' };
+    } catch (err) {
+      return { ok: false, cst: null, reason: `tree-sitter runner error: ${err.message}`, backend: 'builtin' };
+    }
+  }
+
+  const ext = /\.kt$/i.test(relPath) ? '.kt' : '.java';
+  let tmpDir = null;
+  try {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-ts-'));
+    const tmpFile = path.join(tmpDir, `input${ext}`);
+    fs.writeFileSync(tmpFile, String(source ?? ''), 'utf8');
+    const args = ['parse', tmpFile, '--quiet'];
+    const grammarDir = options.treeSitterGrammarDir ?? process.env.HORIZON_TREE_SITTER_GRAMMAR_DIR ?? null;
+    if (grammarDir && exists(grammarDir)) {
+      args.push('--scope', ext === '.kt' ? 'source.kotlin' : 'source.java');
+    }
+    const res = spawnSync(bin, args, {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      maxBuffer: maxOutputBytes,
+      env: options.env ?? process.env,
+    });
+    if (res.error?.code === 'ETIMEDOUT') {
+      return { ok: false, cst: null, reason: `tree-sitter timed out after ${timeoutMs} ms`, backend: 'builtin' };
+    }
+    if (res.error) {
+      return { ok: false, cst: null, reason: `tree-sitter spawn error: ${res.error.code ?? res.error.message}`, backend: 'builtin' };
+    }
+    if (res.status !== 0) {
+      return { ok: false, cst: null, reason: `tree-sitter exited with status ${res.status}`, backend: 'builtin' };
+    }
+    return {
+      ok: true,
+      cst: String(res.stdout ?? '').slice(0, maxOutputBytes),
+      reason: null,
+      backend: 'tree-sitter',
+    };
+  } catch (err) {
+    return { ok: false, cst: null, reason: `tree-sitter adapter failed: ${err.message}`, backend: 'builtin' };
+  } finally {
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // best-effort cleanup
+      }
+    }
+  }
+}
+
+export function parseModSourceFile(source, relPath, options = {}) {
+  const requested = options.parserBackend ?? 'builtin';
+  if (!PARSER_BACKENDS.includes(requested)) {
+    throw new Error(`Invalid parser backend "${requested}". Expected one of: ${PARSER_BACKENDS.join(', ')}`);
+  }
+
+  let parserBackendUsed = 'builtin';
+  let parserFallbackReason = null;
+  let treeSitterCst = null;
+
+  if (requested === 'tree-sitter' || requested === 'auto') {
+    const adapter = runTreeSitterAdapter(source, relPath, options);
+    if (adapter.ok) {
+      parserBackendUsed = 'tree-sitter';
+      treeSitterCst = adapter.cst;
+    } else {
+      parserBackendUsed = 'builtin';
+      parserFallbackReason = adapter.reason;
+    }
+  }
+
+  const clean = stripCommentsPreservingStrings(source);
+  const tokens = tokenizeModSource(source);
+  const lambdas = tokens.filter((t) => t.kind === 'op' && t.value === '->').length;
+  const hasSwitchExpressions = /\bswitch\s*\(/.test(clean) && clean.includes('->');
+  const hasPatternInstanceof = /\binstanceof\s+[A-Z][A-Za-z0-9_<>[\].]*\s+[a-z_][A-Za-z0-9_]*/.test(clean);
+
+  const base = /\.kt$/i.test(relPath)
+    ? extractKotlinStructures(clean, relPath)
+    : extractJavaStructures(clean, relPath);
+
+  return {
+    irVersion: AST_IR_SCHEMA_VERSION,
+    parserBackendRequested: requested,
+    parserBackendUsed,
+    parserFallbackReason,
+    ...(treeSitterCst !== null ? { treeSitterCst } : {}),
+    tokenCount: tokens.length,
+    lambdas,
+    hasSwitchExpressions,
+    hasPatternInstanceof,
+    ...base,
+  };
 }

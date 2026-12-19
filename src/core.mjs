@@ -17,6 +17,6 @@ export { WASM_SECTION_NAMES, readWasmSections, wasmInventoryToText } from './cor
 export { MODPACK_TRIAGE_SCHEMA_VERSION, MODPACK_TRIAGE_KIND, triageModpack, modpackTriageToMarkdown } from './core/modpack.mjs';
 export { SCAFFOLD_SCHEMA_VERSION, SCAFFOLD_KIND, SCAFFOLD_KINDS, scaffoldPort, scaffoldToText } from './core/scaffold.mjs';
 export { DATA_MIGRATION_SCHEMA_VERSION, DATA_MIGRATION_KIND, DATA_MIGRATION_RULES, migrateData, dataMigrationToText } from './core/data-migration.mjs';
-export { parseModSourceFile, mapTypeToRust, translateSimpleExpression } from './core/java-ast.mjs';
+export { AST_IR_SCHEMA_VERSION, PARSER_BACKENDS, TREE_SITTER_LIMITS, tokenizeModSource, parseGenericType, runTreeSitterAdapter, parseModSourceFile, mapTypeToRust, translateSimpleExpression } from './core/java-ast.mjs';
 export { TRANSPILE_SCHEMA_VERSION, TRANSPILE_KIND, TRANSPILE_GATE_KIND, DECOMPILE_GATE_KIND, DECOMPILE_PROVENANCE_TAG, TRANSPILE_USAGES, TRANSPILE_TARGETS, TRANSPILE_MODES, RESTRICTIVE_LICENSE_TIERS, RESPONSIBILITY_DISCLAIMER, DECOMPILE_RESPONSIBILITY_DISCLAIMER, PRIVATE_ONLY_DISCLAIMER, TRANSPILE_AID_SUMMARY, DECOMPILE_AID_SUMMARY, evaluateTranspileGate, evaluateDecompileGate, transpileMod, transpileToText } from './core/transpile.mjs';
 export { DECOMPILE_SCHEMA_VERSION, DECOMPILE_KIND, DECOMPILE_BACKENDS, DECOMPILE_LIMITS, decompileMod, decompileToText } from './core/decompile.mjs';
