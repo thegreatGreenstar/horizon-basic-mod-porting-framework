@@ -96,6 +96,12 @@ import {
   translateMethodBody,
   renderPojoImplRs,
   estimateStatementsTokenSavings,
+  REGISTRY_LOWERING_SCHEMA_VERSION,
+  REGISTRY_FOLDER_MAP,
+  parsePropertiesBuilder,
+  extractRegistryEntries,
+  extractClassOverrides,
+  lowerRegistries,
   tokenizeModSource,
   parseGenericType,
   runTreeSitterAdapter,
@@ -5721,6 +5727,148 @@ public class Main {
   assert.equal(arrRes.decompilation.privateUseOnly, true);
   assert.match(fs.readFileSync(path.join(outArr, 'PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
 });
+
+test('extractRegistryEntries and parsePropertiesBuilder lower Fabric and NeoForge registries deterministically', () => {
+  const fabricJava = `
+package com.example.fabmod;
+public class ModRegistry {
+  public static final Block GLOW_BRICK = Registry.register(
+    BuiltInRegistries.BLOCK,
+    Identifier.of("fabmod", "glow_brick"),
+    new GlowBrickBlock(BlockBehaviour.Properties.of().strength(2.5f, 6.0f).lightLevel(s -> 12).noOcclusion().offsetType(OffsetType.XZ))
+  );
+  public static final Item RUBY_PICK = Registry.register(
+    Registries.ITEM,
+    ResourceLocation.fromNamespaceAndPath("fabmod", "ruby_pick"),
+    new Item(new Item.Properties().stacksTo(1).durability(512).fireResistant().rarity(Rarity.RARE))
+  );
+}
+`;
+  const fabEntries = extractRegistryEntries(fabricJava, 'src/ModRegistry.java', { modId: 'fabmod' });
+  assert.equal(fabEntries.length, 2);
+  const block = fabEntries.find((e) => e.id === 'glow_brick');
+  assert.equal(block.registry, 'block');
+  assert.equal(block.loader, 'fabric');
+  assert.equal(block.className, 'GlowBrickBlock');
+  assert.deepEqual(block.properties, {
+    explosion_resistance: 6,
+    hardness: 2.5,
+    light_level: 12,
+    no_occlusion: true,
+  });
+  assert.deepEqual(block.unmappedProperties, [{ setter: 'offsetType', raw: 'OffsetType.XZ' }]);
+
+  const item = fabEntries.find((e) => e.id === 'ruby_pick');
+  assert.equal(item.registry, 'item');
+  assert.deepEqual(item.properties, {
+    fire_resistant: true,
+    max_damage: 512,
+    max_stack_size: 1,
+    rarity: 'rare',
+  });
+  assert.deepEqual(item.unmappedProperties, []);
+
+  const neoJava = `
+package com.example.neomod;
+public class NeoRegistry {
+  public static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(Registries.BLOCK, "neomod");
+  public static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, "neomod");
+  public static final DeferredBlock<Block> PEDESTAL = BLOCKS.register("pedestal", () -> new PedestalBlock(BlockBehaviour.Properties.of().strength(3.0f).requiresCorrectToolForDrops()));
+  public static final DeferredHolder<CreativeModeTab, CreativeModeTab> MAIN_TAB = TABS.register("main_tab", () -> CreativeModeTab.builder().build());
+}
+`;
+  const neoEntries = extractRegistryEntries(neoJava, 'src/NeoRegistry.java', { modId: 'neomod' });
+  assert.equal(neoEntries.length, 2);
+  assert.equal(neoEntries.find((e) => e.id === 'pedestal').registry, 'block');
+  assert.equal(neoEntries.find((e) => e.id === 'pedestal').properties.requires_tool, true);
+  assert.equal(neoEntries.find((e) => e.id === 'main_tab').registry, 'creative_tab');
+
+  const directProps = parsePropertiesBuilder('Item.Properties().stacksTo(16).food(new FoodProperties.Builder().nutrition(4).saturationMod(0.6f).build())');
+  assert.deepEqual(directProps.properties, { is_food: true, max_stack_size: 16, nutrition: 4, saturation: 0.6 });
+  assert.equal(REGISTRY_LOWERING_SCHEMA_VERSION, 1);
+  assert.equal(REGISTRY_FOLDER_MAP.creative_mode_tabs, 'creative_tab');
+});
+
+test('transpileMod emits Horizon content JSON, horizon_part stubs, and capabilities for Fabric/NeoForge registries', (t) => {
+  const dir = tempDir(t);
+  const modDir = path.join(dir, 'reg-mod');
+  fs.mkdirSync(path.join(modDir, 'src/main/resources'), { recursive: true });
+  fs.mkdirSync(path.join(modDir, 'src/main/java/com/example/regmod'), { recursive: true });
+
+  fs.writeFileSync(path.join(modDir, 'src/main/resources/fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'regmod',
+    version: '1.0.0',
+    name: 'RegMod',
+    license: 'MIT',
+    environment: '*',
+  }));
+
+  fs.writeFileSync(path.join(modDir, 'src/main/java/com/example/regmod/ModInit.java'), `
+package com.example.regmod;
+public class ModInit {
+  public static final Block PEDESTAL = Registry.register(
+    BuiltInRegistries.BLOCK,
+    Identifier.of("regmod", "pedestal"),
+    new PedestalBlock(BlockBehaviour.Properties.of().strength(4.0f, 8.0f).noOcclusion().offsetType(OffsetType.XYZ))
+  );
+  public static final Item TOKEN = Registry.register(
+    BuiltInRegistries.ITEM,
+    Identifier.of("regmod", "token"),
+    new Item(new Item.Properties().stacksTo(16).fireResistant())
+  );
+}
+`);
+
+  fs.writeFileSync(path.join(modDir, 'src/main/java/com/example/regmod/PedestalBlock.java'), `
+package com.example.regmod;
+public class PedestalBlock extends BlockEntity {
+  @Override
+  public InteractionResult useWithoutItem(BlockState state) { return null; }
+  @Override
+  public int getAnalogOutputSignal(BlockState state) { return 0; }
+}
+`);
+
+  const out1 = path.join(dir, 'out-1');
+  const out2 = path.join(dir, 'out-2');
+  const r1 = transpileMod(modDir, out1, { force: true });
+  const r2 = transpileMod(modDir, out2, { force: true });
+  assert.equal(r1.status, 'converted');
+  assert.equal(r1.layout.valid, true);
+  assert.deepEqual(r1.digests, r2.digests);
+
+  const manifest = fs.readFileSync(path.join(out1, 'horizon-mod.toml'), 'utf8');
+  assert.match(manifest, /capabilities = \["registries"\]/);
+
+  const blockJson = JSON.parse(fs.readFileSync(path.join(out1, 'data/regmod/horizon/block/pedestal.json'), 'utf8'));
+  assert.equal(blockJson.id, 'regmod:pedestal');
+  assert.equal(blockJson.kind, 'block');
+  assert.deepEqual(blockJson.properties, { explosion_resistance: 8, hardness: 4, no_occlusion: true });
+
+  const itemJson = JSON.parse(fs.readFileSync(path.join(out1, 'data/regmod/horizon/item/token.json'), 'utf8'));
+  assert.equal(itemJson.id, 'regmod:token');
+  assert.equal(itemJson.kind, 'item');
+  assert.deepEqual(itemJson.properties, { fire_resistant: true, max_stack_size: 16 });
+
+  const partRs = fs.readFileSync(path.join(out1, 'src/parts/pedestal_block.rs'), 'utf8');
+  assert.match(partRs, /#\[horizon_part\]/);
+  assert.match(partRs, /impl BlockPart for PedestalBlockPart/);
+  assert.match(partRs, /impl BlockEntityPart for PedestalBlockPart/);
+  assert.match(partRs, /use_without_item/);
+  assert.match(partRs, /analog_output/);
+
+  const libRs = fs.readFileSync(path.join(out1, 'src/lib.rs'), 'utf8');
+  assert.match(libRs, /pub mod parts;/);
+  assert.match(libRs, /attach_parts\(\)/);
+
+  assert.ok(r1.unresolvedItems.some((u) => u.kind === 'registry-property' && u.source.includes('offsetType')));
+  assert.ok(r1.unresolvedItems.some((u) => u.kind === 'part-override' && u.source.includes('useWithoutItem')));
+
+  const layout = validateHmodLayout(out1);
+  assert.equal(layout.valid, true);
+});
+
 
 
 
