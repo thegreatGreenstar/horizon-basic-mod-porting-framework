@@ -136,6 +136,14 @@ portable path and case-collision rejection, extraction caps and the opt-in
 source/class inventory. Inventory reports contain relative paths, sizes and
 digests only, never file bodies or absolute temporary paths.
 
+Bytecode constant-pool tests in `test/core.test.mjs` generate minimal valid
+JVM `.class` buffers (`0xCAFEBABE`, major version 65) inside a temporary JAR
+with zero `.java` files. They verify deterministic extraction of Fabric events,
+NeoForge events, render, networking, config, Mixin annotations, ASM and JNI
+blockers, `[bytecode]` evidence tagging, and no leaked temporary directory
+paths. Negative tests assert that wrong-magic, truncated and invalid-tag
+classfiles fail closed and are recorded cleanly in `classes.bytecode.errors`.
+
 ## Manual smoke checks
 
 These supplement the suite and do not replace it:

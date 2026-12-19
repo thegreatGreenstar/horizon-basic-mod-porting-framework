@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NESTED_ARCHIVE_MAX_DEPTH, extractArchiveToTemp, materialize, resolveArchiveLimits } from './archive.mjs';
 import { INSPECTION_KIND, RESULT_SCHEMA_VERSION, comparePaths, exists, readJson, readText, relative, sortedObjectEntries, walkFiles } from './shared.mjs';
+import { parseClassConstantPool } from './classfile.mjs';
 import { parseTomlLite } from './toml.mjs';
 
 export function resourceRoot(root) {
@@ -505,6 +506,108 @@ export function scanContent(resRoot) {
   return { assets, data, files };
 }
 
+const BYTECODE_EVENT_PATTERNS = [
+  { kind: 'fabric-event', re: /\b(ClientTickEvents|ServerTickEvents|HudRenderCallback|WorldRenderEvents|ScreenEvents|KeyBindingHelper|PayloadTypeRegistry|ServerPlayConnectionEvents|PlayerBlockBreakEvents)\b/ },
+  { kind: 'neoforge-event', re: /\b(SubscribeEvent|EventBusSubscriber|ClientTickEvent|ServerTickEvent|TickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent|RegisterEvent|FMLCommonSetupEvent|FMLClientSetupEvent|BuildCreativeModeTabContentsEvent|RegisterCapabilitiesEvent|ModLifecycleEvent|PlayerEvent|LevelEvent)\b/ },
+  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer|ModLoadingContext|FMLModContainer)\b/ },
+  { kind: 'registry', re: /\b(DeferredRegister|BlockEntityType|EntityType|Registries)\b/ },
+  { kind: 'config', re: /\b(YACL|YetAnotherConfigLib|ConfigScreen|ClothConfig|ConfigBuilder|ConfigManager)\b/ },
+  { kind: 'keybind', re: /\b(KeyMapping|KeyBinding)\b/ },
+  { kind: 'render', re: /\b(GuiGraphics|PoseStack|MultiBufferSource|RenderType|ShaderInstance|RenderSystem)\b/ },
+  { kind: 'sodium', re: /\b(Sodium|Embeddium|Iris|OptiFine)\b/ },
+  { kind: 'command', re: /\b(CommandRegistrationCallback|CommandDispatcher|LiteralArgumentBuilder)\b/ },
+  { kind: 'network', re: /\b(PayloadTypeRegistry|ServerPlayNetworking|ClientPlayNetworking|CustomPacketPayload|SimpleChannel|NetworkRegistry|PayloadCodec)\b/ },
+  { kind: 'accesswidener', re: /\b(AccessWidener|ClassTweaker)\b/ },
+];
+
+const BYTECODE_RISK_PATTERNS = [
+  { kind: 'coremod-asm', re: /(?:^|[/$.])(org\/objectweb\/asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|cpw\/mods\/modlauncher|IFMLLoadingPlugin|ITransformationService|FMLCorePlugin)(?:[/$.;]|$)/ },
+  { kind: 'jni-native', re: /(?:java\/lang\/System\.loadLibrary|java\/lang\/System\.load|JNIEnv|com\/sun\/jna|Native\.load)/ },
+  { kind: 'jvm-internals', re: /(?:sun\/misc\/Unsafe|java\/lang\/instrument|URLClassLoader|defineClass)/ },
+  { kind: 'reflection', re: /(?:java\/lang\/reflect|java\/lang\/Class\.forName|getDeclaredField|setAccessible)/ },
+];
+
+const BYTECODE_MIXIN_ANNOTATION_RE = /^L(org\/spongepowered\/asm\/mixin\/Mixin|org\/spongepowered\/asm\/mixin\/injection\/(Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|ModifyConstant|Overwrite)|com\/llamalad7\/mixinextras\/injector\/(WrapOperation|WrapWithCondition));$/;
+
+function scanBytecode(root, nestedRoots = []) {
+  let scanned = 0;
+  const errors = [];
+  const events = [];
+  const signals = [];
+  const mixinTargets = [];
+  const injectors = [];
+  const seenEvents = new Set();
+  const seenSignals = new Set();
+
+  const scanDir = (base, originPrefix) => {
+    walkFiles(base, (file) => {
+      if (!/\.class$/i.test(file)) return;
+      const rel = originPrefix ? `${originPrefix}!/${relative(base, file)}` : relative(base, file);
+      let parsed;
+      try {
+        parsed = parseClassConstantPool(file);
+      } catch (err) {
+        errors.push({ file: rel, reason: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      scanned += 1;
+
+      const symbols = [...parsed.classes, ...parsed.refs];
+      for (const sym of symbols) {
+        for (const pattern of BYTECODE_EVENT_PATTERNS) {
+          const m = sym.match(pattern.re);
+          if (!m) continue;
+          const key = `${pattern.kind}\0${rel}\0${m[0]}`;
+          if (seenEvents.has(key)) continue;
+          seenEvents.add(key);
+          events.push({ kind: pattern.kind, match: m[0], file: rel, origin: 'bytecode' });
+        }
+        for (const risk of BYTECODE_RISK_PATTERNS) {
+          const m = sym.match(risk.re);
+          if (!m) continue;
+          const key = `${risk.kind}\0${rel}\0${sym}`;
+          if (seenSignals.has(key)) continue;
+          seenSignals.add(key);
+          signals.push({ kind: risk.kind, match: sym, file: rel, origin: 'bytecode' });
+        }
+      }
+
+      for (const desc of parsed.utf8) {
+        const m = desc.match(BYTECODE_MIXIN_ANNOTATION_RE);
+        if (!m) continue;
+        const injectorKind = m[2];
+        if (!injectorKind) {
+          mixinTargets.push({ target: desc, file: rel, origin: 'bytecode' });
+        } else {
+          injectors.push({ kind: injectorKind, methods: [], at: null, atTarget: null, file: rel, origin: 'bytecode' });
+        }
+      }
+    });
+  };
+
+  scanDir(root, null);
+  for (const nested of nestedRoots) scanDir(nested.root, nested.origin);
+
+  const byFile = (a, b) => comparePaths(a.file, b.file) || comparePaths(a.match ?? a.kind ?? '', b.match ?? b.kind ?? '');
+  errors.sort((a, b) => comparePaths(a.file, b.file) || comparePaths(a.reason, b.reason));
+  events.sort(byFile);
+  signals.sort(byFile);
+  mixinTargets.sort((a, b) => comparePaths(a.file, b.file) || comparePaths(a.target, b.target));
+  injectors.sort((a, b) => comparePaths(a.file, b.file) || comparePaths(a.kind, b.kind));
+
+  const annotations = {};
+  if (mixinTargets.length) annotations.mixin = mixinTargets.slice(0, 1000);
+  if (injectors.length) annotations.injectors = injectors.slice(0, 1000);
+
+  return {
+    scanned,
+    errors: errors.slice(0, 200),
+    events: events.slice(0, 1000),
+    signals: signals.slice(0, 1000),
+    annotations,
+  };
+}
+
 export function scanClasses(root, sourceType, nestedRoots = []) {
   const byPackage = {};
   const origins = [];
@@ -527,7 +630,10 @@ export function scanClasses(root, sourceType, nestedRoots = []) {
   scan(root, null, sourceType === 'archive' ? /\.class$/ : /\.(java|kt)$/);
   for (const nested of nestedRoots) scan(nested.root, nested.origin, /\.class$/);
   origins.sort((a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0));
-  return { total, byPackage: Object.fromEntries(sortedObjectEntries(byPackage)), origins };
+  const bytecode = sourceType === 'archive' || nestedRoots.length
+    ? scanBytecode(root, nestedRoots)
+    : { scanned: 0, errors: [], events: [], signals: [], annotations: {} };
+  return { total, byPackage: Object.fromEntries(sortedObjectEntries(byPackage)), origins, bytecode };
 }
 
 const EVENT_PATTERNS = [

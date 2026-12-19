@@ -131,6 +131,23 @@ and record what changed in the plan. For example:
 - A parity or evidence change must preserve fail-closed comparison and record
   which upstream observation authority proves each claim.
 
+## JVM bytecode constant-pool inspection
+
+When inspecting a compiled `.jar` archive (including nested jars),
+`inspectMod()` runs `parseClassConstantPool()` on each `.class` file up to
+8 MiB. It validates the `0xCAFEBABE` magic header, parses the constant pool
+(UTF-8, class, name-and-type, fieldref, methodref and interface methodref
+entries) and extracts API, event, registry, command, networking, config, render,
+Mixin annotation descriptor and blocker (`coremod-asm`, `jni-native`,
+`jvm-internals`, `reflection`) signals without decoding method bytecode bodies.
+
+Every bytecode-derived evidence line in `mapJavaToHorizon()` is tagged
+`[bytecode]` so it stays distinguishable from `.java` or `.kt` source evidence.
+Malformed, truncated, wrong-magic, invalid-tag or oversized classfiles fail
+closed and are recorded in `classes.bytecode.errors` using relative paths only.
+Obfuscated intermediary or SRG method names may not match Mojang-named patterns
+without an optional mapping table and remain unmapped rather than guessed.
+
 ## Current gaps
 
 The initial scaffold reads manifests heuristically with a small TOML reader.
