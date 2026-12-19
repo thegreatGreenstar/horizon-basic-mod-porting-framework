@@ -34,13 +34,15 @@ No arguments, `help`, `--help` and `-h` print the usage text to stdout and exit
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including help and no arguments. |
-| `1` | Runtime error: missing or unreadable input, invalid JSON, refused extraction, archive failure. `search` also exits `1` when an opt-in launcher or online source reports an error, after printing its result. |
+| `1` | Runtime error: missing or unreadable input, invalid JSON, refused extraction, archive failure. `search` also exits `1` when an opt-in launcher or online source reports an error, after printing its result. `build` exits `1` for a failed or timed-out build after printing its evidence. `validate-layout` exits `1` for an invalid layout after printing its document. |
 | `2` | Usage error: unknown command or option, missing required argument or option value, invalid option value, unexpected positional argument, or an unknown `parity` subcommand. |
 
 Usage errors print `horizon-port: <message>` and the usage text to stderr.
 Runtime errors print `horizon-port: <message>` to stderr. No JSON document is
-written to stdout for a usage or runtime error; `search` is the only command that
-prints a result and still exits `1`, and only for a failed opt-in source.
+written to stdout for a usage or runtime error, with three exceptions that print
+their result first: `search` exits `1` for a failed opt-in source, `build` exits
+`1` for a failed or timed-out build, and `validate-layout` exits `1` for an
+invalid layout.
 
 Reports are deterministic: no timestamps, sorted collections, and no temporary
 extraction paths.
@@ -61,6 +63,8 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `parity compare --json` | `horizon-port-parity-comparison` |
 | `search --json` | `horizon-port-search` |
 | `env --json` | `horizon-port-env-probe` (see `docs/env-probe.md`) |
+| `validate-layout --json` | `horizon-port-hmod-layout` |
+| `inspect-wasm --json` | `horizon-port-wasm-inventory` |
 
 ## inspect
 
@@ -244,3 +248,64 @@ and 64 KiB by default), machine roots become `<workspace>`, `<home>`, `<tmp>`,
 `<bin>` and `<sdk>` labels, timestamps and durations are masked, and `digest`
 is the SHA-256 of the canonical evidence. A `failed` or `timeout` result exits
 `1`; a `blocked` result exits `0` because the command itself ran correctly.
+
+## validate-layout
+
+```sh
+horizon-port validate-layout <path> [--json]
+```
+
+`<path>` is a `.hmod` package directory or archive. The command runs
+`validateHmodLayout()`, the same function the MCP `validate-layout` tool calls.
+It validates the package layout only: manifest presence and id pattern,
+portable paths (forward slashes, no symlinks, no dot segments), the entry limit,
+assets/data namespace agreement, native/wasm marker pairing, native pins and
+refused fields, icon PNG limits, and the install target. It does not read
+`mod.wasm` contents or `sha512`, build the package, run it, or check behaviour
+or parity.
+
+Text output starts with `# Horizon .hmod layout:` and lists validity, manifest,
+markers, namespaces, counts, the install target and every error or warning with
+its code and relative path.
+
+JSON output is the `horizon-port-hmod-layout` document with `schemaVersion: 1`,
+`sourceType`, `valid`, `errors`, `warnings`, `manifest`, `markers`,
+`namespaces`, `counts` and `install`. Issues use paths relative to the package
+root, never absolute paths.
+
+Exit code is `0` when the layout is valid and `1` when it has errors, after the
+text or JSON document is printed. A missing or unreadable path is also `1`, with
+no document.
+
+The name says what the function proves. `validateHmodLayout()` validates the
+layout, not the mod: it never parses the wasm binary, verifies its `sha512`,
+builds, runs or compares behaviour, so a bare `validate` would overclaim.
+`check-layout` was rejected because the command does thorough validation and
+returns structured errors and an install target, not a trivial check.
+
+## inspect-wasm
+
+```sh
+horizon-port inspect-wasm <path> [--json]
+```
+
+`<path>` is a wasm module file. The command runs `readWasmSections()`, the same
+function the MCP `inspect-wasm` tool calls. It reads the binary as data and
+reports the header version, the section table, custom section names, imports,
+memory limits, exports and the start function index. The module is never
+instantiated or executed, and the type, function, code, data and element section
+bodies are not decoded.
+
+Text output starts with `# Wasm inventory` and lists the byte length, the
+section table, imports, exports, memories, start function, custom sections and
+import modules.
+
+JSON output is the `horizon-port-wasm-inventory` document with `schemaVersion:
+1`, `byteLength`, `sections`, `imports`, `exports`, `memories` and `summary`.
+
+A file that is not a wasm module or is malformed exits `1` with the parser error
+and no document. A missing path is also `1`.
+
+The name states the mode. `readWasmSections()` is a shallow static inventory,
+never instantiated, that does not fully decode the module or check its semantic
+validity, so a bare `wasm` would overclaim. `inspect-wasm` says it inspects.

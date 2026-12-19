@@ -11,6 +11,11 @@ const SERVER = path.join(ROOT, 'src', 'mcp.mjs');
 const CLI = path.join(ROOT, 'src', 'cli.mjs');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'sample-mod');
 
+// A valid 61 byte wasm module: one type, one env.log function import, one
+// defined function, one memory (min 1, max 2), run and memory exports and a
+// trivial code section. Synthetic, not a real mod.
+const WASM_FIXTURE_HEX = '0061736d01000000010401600000020b0103656e76036c6f670000030201000504010101020710020372756e0001066d656d6f727902000a040102000b';
+
 function frameMessage(payload) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, 'utf8'), body]);
@@ -191,6 +196,14 @@ function runCliJson(args) {
   return JSON.parse(result.stdout);
 }
 
+// Some commands print their JSON document and still exit non-zero to report a
+// verdict, such as an invalid layout.
+function runCliJsonWithStatus(args, status) {
+  const result = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(result.status, status, `CLI ${args.join(' ')} exited ${result.status}: ${result.stderr}`);
+  return JSON.parse(result.stdout);
+}
+
 function assertJsonRpcOnly(session) {
   for (const line of session.stdoutRaw.trim().split(/\r?\n/)) {
     assert.doesNotThrow(() => JSON.parse(line));
@@ -217,11 +230,44 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'validate-layout', 'inspect-wasm']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
   }
+  for (const name of ['validate-layout', 'inspect-wasm']) {
+    const tool = listed.result.tools.find((entry) => entry.name === name);
+    assert.deepEqual(tool.inputSchema.required, ['path']);
+    assert.equal(tool.inputSchema.additionalProperties, false);
+  }
+
+  const layoutParent = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-mcp-layout-'));
+  t.after(() => fs.rmSync(layoutParent, { recursive: true, force: true }));
+  const layoutDir = path.join(layoutParent, 'good');
+  fs.mkdirSync(layoutDir);
+  fs.writeFileSync(path.join(layoutDir, 'horizon-mod.toml'), 'id = "sample_port"\nname = "Sample Port"\nversion = "1.0.0"\n');
+  const layout = await server.request('tools/call', { name: 'validate-layout', arguments: { path: layoutDir } });
+  const layoutData = JSON.parse(parseToolText(layout));
+  assert.equal(layoutData.kind, 'horizon-port-hmod-layout');
+  assert.equal(layoutData.valid, true);
+  const emptyLayoutDir = path.join(layoutParent, 'empty');
+  fs.mkdirSync(emptyLayoutDir);
+  const invalidLayout = await server.request('tools/call', { name: 'validate-layout', arguments: { path: emptyLayoutDir } });
+  const invalidLayoutData = JSON.parse(parseToolText(invalidLayout));
+  assert.equal(invalidLayoutData.valid, false);
+  assert.ok(invalidLayoutData.errors.some((issue) => issue.code === 'HMOD_MANIFEST_MISSING'));
+
+  const wasmFile = path.join(layoutParent, 'sample.wasm');
+  fs.writeFileSync(wasmFile, Buffer.from(WASM_FIXTURE_HEX, 'hex'));
+  const wasm = await server.request('tools/call', { name: 'inspect-wasm', arguments: { path: wasmFile } });
+  const wasmData = JSON.parse(parseToolText(wasm));
+  assert.equal(wasmData.kind, 'horizon-port-wasm-inventory');
+  assert.deepEqual(wasmData.summary.importModules, ['env']);
+  const corruptWasm = path.join(layoutParent, 'corrupt.wasm');
+  fs.writeFileSync(corruptWasm, 'not wasm');
+  const corrupt = await server.request('tools/call', { name: 'inspect-wasm', arguments: { path: corruptWasm } });
+  assert.equal(corrupt.result.isError, true);
+  assert.match(corrupt.result.content[0].text, /Not a wasm module/);
 
   const inspect = await server.request('tools/call', { name: 'inspect', arguments: { input: FIXTURE } });
   const inspectData = JSON.parse(parseToolText(inspect));
@@ -553,6 +599,12 @@ test('tool argument validation fails cleanly and unknown tools return -32602', a
     assert.match(response.result.content[0].text, /Missing required string argument: input/);
   }
 
+  for (const name of ['validate-layout', 'inspect-wasm']) {
+    const response = await call(name, {});
+    assert.equal(response.result.isError, true, `${name} should reject missing path`);
+    assert.match(response.result.content[0].text, /Missing required string argument: path/);
+  }
+
   const extractNoInput = await call('extract', {});
   assert.equal(extractNoInput.result.isError, true);
   assert.match(extractNoInput.result.content[0].text, /Missing required string argument: input/);
@@ -649,6 +701,26 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
     await mcpJson('build', { action: 'build', cargoPath: missingCargo }),
     runCliJson(['build', '--cargo', missingCargo, '--json']),
   );
+
+  // Layout and wasm tools return the same documents as the CLI --json modes,
+  // including the invalid layout that the CLI prints with exit code 1.
+  const goodLayout = path.join(temp, 'good-layout');
+  fs.mkdirSync(goodLayout);
+  fs.writeFileSync(path.join(goodLayout, 'horizon-mod.toml'), 'id = "sample_port"\nname = "Sample Port"\nversion = "1.0.0"\n');
+  assert.deepEqual(
+    await mcpJson('validate-layout', { path: goodLayout }),
+    runCliJson(['validate-layout', goodLayout, '--json']),
+  );
+  const badLayout = path.join(temp, 'bad-layout');
+  fs.mkdirSync(badLayout);
+  assert.deepEqual(
+    await mcpJson('validate-layout', { path: badLayout }),
+    runCliJsonWithStatus(['validate-layout', badLayout, '--json'], 1),
+  );
+
+  const wasmPath = path.join(temp, 'sample.wasm');
+  fs.writeFileSync(wasmPath, Buffer.from(WASM_FIXTURE_HEX, 'hex'));
+  assert.deepEqual(await mcpJson('inspect-wasm', { path: wasmPath }), runCliJson(['inspect-wasm', wasmPath, '--json']));
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);

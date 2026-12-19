@@ -37,6 +37,18 @@ function copyFixture(t, parent, name = 'sample-mod') {
   return dir;
 }
 
+function writeFile(root, rel, content) {
+  const full = path.join(root, rel);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, 'utf8');
+  return full;
+}
+
+// A valid 61 byte wasm module: one type, one env.log function import, one
+// defined function, one memory (min 1, max 2), run and memory exports and a
+// trivial code section. Synthetic, not a real mod.
+const WASM_FIXTURE_HEX = '0061736d01000000010401600000020b0103656e76036c6f670000030201000504010101020710020372756e0001066d656d6f727902000a040102000b';
+
 function listTree(root) {
   const entries = [];
   const walk = (dir) => {
@@ -274,6 +286,77 @@ test('CLI build command returns blocked evidence and usage errors', (t) => {
   assert.match(badAction.stderr, /unknown action/);
 });
 
+test('CLI validate-layout reports valid and invalid packages with exit codes', (t) => {
+  const dir = tempDir(t);
+
+  const good = path.join(dir, 'good');
+  writeFile(good, 'horizon-mod.toml', 'id = "sample_port"\nname = "Sample Port"\nversion = "1.0.0"\n');
+  writeFile(good, 'assets/sample_port/lang/en_us.json', '{}');
+  const goodJson = runJson(['validate-layout', good]);
+  assert.equal(goodJson.kind, 'horizon-port-hmod-layout');
+  assert.equal(goodJson.schemaVersion, 1);
+  assert.equal(goodJson.valid, true);
+  assert.deepEqual(goodJson.errors, []);
+  assert.equal(goodJson.install.enableLine, 'mod.sample_port:true');
+  const goodText = runCli(['validate-layout', good]);
+  assert.equal(goodText.status, 0, goodText.stderr);
+  assert.match(goodText.stdout, /Valid: yes/);
+  assert.equal(runCli(['validate-layout', good]).stdout, goodText.stdout, 'text output must be deterministic');
+
+  // A package with no manifest is invalid, not a crash: the document is still
+  // printed and the exit code reports the failed validation.
+  const empty = path.join(dir, 'empty');
+  fs.mkdirSync(empty);
+  const emptyRun = runCli(['validate-layout', empty, '--json']);
+  assert.equal(emptyRun.status, 1, emptyRun.stderr);
+  const emptyJson = JSON.parse(emptyRun.stdout);
+  assert.equal(emptyJson.kind, 'horizon-port-hmod-layout');
+  assert.equal(emptyJson.valid, false);
+  assert.ok(emptyJson.errors.some((issue) => issue.code === 'HMOD_MANIFEST_MISSING'));
+  assert.ok(!emptyRun.stdout.includes(dir), 'the layout document must not leak the temp path');
+  const emptyText = runCli(['validate-layout', empty]);
+  assert.equal(emptyText.status, 1);
+  assert.match(emptyText.stdout, /Valid: no/);
+  assert.match(emptyText.stdout, /HMOD_MANIFEST_MISSING/);
+  assert.equal(runCli(['validate-layout', empty]).stdout, emptyText.stdout);
+
+  // [[native.state]] is refused even when the rest of the native package looks fine.
+  const refused = path.join(dir, 'refused');
+  writeFile(refused, 'horizon-mod.toml', `id = "sample_port"\n[native]\nhorizon = "${'a'.repeat(40)}"\nmixins = "${'b'.repeat(40)}"\n[[native.state]]\nkey = "x"\n`);
+  writeFile(refused, 'Cargo.toml', '');
+  writeFile(refused, 'src/lib.rs', '');
+  const refusedRun = runCli(['validate-layout', refused, '--json']);
+  assert.equal(refusedRun.status, 1);
+  assert.ok(JSON.parse(refusedRun.stdout).errors.some((issue) => issue.code === 'HMOD_NATIVE_STATE_REFUSED'));
+});
+
+test('CLI inspect-wasm inventories a module and rejects corrupt input', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'sample.wasm');
+  fs.writeFileSync(file, Buffer.from(WASM_FIXTURE_HEX, 'hex'));
+
+  const json = runJson(['inspect-wasm', file]);
+  assert.equal(json.kind, 'horizon-port-wasm-inventory');
+  assert.equal(json.schemaVersion, 1);
+  assert.equal(json.byteLength, 61);
+  assert.deepEqual(json.sections.map((section) => section.name), ['type', 'import', 'function', 'memory', 'export', 'code']);
+  assert.deepEqual(json.summary.importModules, ['env']);
+
+  const text = runCli(['inspect-wasm', file]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Sections: 6/);
+  assert.match(text.stdout, /env\.log/);
+  assert.ok(!text.stdout.includes(dir), 'the inventory must not contain the temp path');
+  assert.equal(runCli(['inspect-wasm', file]).stdout, text.stdout, 'text output must be deterministic');
+
+  const corrupt = path.join(dir, 'corrupt.wasm');
+  fs.writeFileSync(corrupt, 'not wasm');
+  const corruptRun = runCli(['inspect-wasm', corrupt]);
+  assert.equal(corruptRun.status, 1);
+  assert.equal(corruptRun.stdout, '');
+  assert.match(corruptRun.stderr, /^horizon-port: Not a wasm module/);
+});
+
 test('CLI help forms exit 0 and print usage', () => {
   for (const args of [[], ['help'], ['--help'], ['-h']]) {
     const result = runCli(args);
@@ -302,6 +385,10 @@ test('CLI usage errors exit 2 with a message and no stdout', () => {
     [['search', 'x', '--launcher-timeout', 'nope'], /search: --launcher-timeout must be a positive integer/],
     [['search', 'x', '--online-limit', '26'], /search: --online-limit must be an integer from 1 to 25/],
     [['env', 'extra'], /env: unexpected positional arguments/],
+    [['validate-layout'], /validate-layout: missing <path>/],
+    [['validate-layout', FIXTURE, 'extra'], /validate-layout: expected one input path/],
+    [['inspect-wasm'], /inspect-wasm: missing <path>/],
+    [['inspect-wasm', 'a.wasm', 'b.wasm'], /inspect-wasm: expected one input path/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);
@@ -342,6 +429,8 @@ test('CLI runtime errors exit 1 with an actionable message and no stdout', (t) =
     [['parity', 'compare', planPath, path.join(dir, 'no-evidence.txt')], /Could not read evidence/],
     [['parity', 'compare', badPlanPath, evidencePath], /Invalid plan JSON/],
     [['parity', 'plan', FIXTURE, '--mechanics', badMechanicsPath], /Invalid mechanics JSON/],
+    [['validate-layout', missing], /Not found:/],
+    [['inspect-wasm', path.join(dir, 'missing.wasm')], /Not found:/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);

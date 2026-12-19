@@ -14,12 +14,13 @@ source references.
 - `src/core.mjs`: deterministic inspection of mod directories, `.jar`, `.zip`
   and `.hmod` archives, Works / Partly / Doesn't-run classification,
   Java-to-Horizon API mapping, content extraction with SHA-256 digests, parity
-  plan and fail-closed comparison, offline registry search and a local Horizon
-  environment probe.
+  plan and fail-closed comparison, offline registry search, a local Horizon
+  environment probe, `.hmod` layout validation and static wasm inventory.
 - `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`,
-  `env` and `build` commands. JSON results carry a stable `kind` and
-  `schemaVersion`; `docs/cli.md` documents every command contract and exit code.
-- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same eight
+  `env`, `build`, `validate-layout` and `inspect-wasm` commands. JSON results
+  carry a stable `kind` and `schemaVersion`; `docs/cli.md` documents every
+  command contract and exit code.
+- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same ten
   tools through `initialize`, `tools/list` and `tools/call`.
 - `skills/`: `triage`, `convert`, `build-verify` and `parity` skills.
 - `docs/`: porting playbook, research notes with source keys, policy, Horizon
@@ -87,6 +88,8 @@ framing of its request. Diagnostics go to stderr.
 | `search` | Search the built-in API map, local mod roots, an optional registry index, opt-in launcher results and opt-in Modrinth or CurseForge results. |
 | `env` | Probe the local Horizon environment and toolchain. Its JSON contract is documented in `docs/env-probe.md`. |
 | `build` | Run `cargo horizon-mod build` or `check` with a timeout and return deterministic evidence. |
+| `validate-layout` | Validate a `.hmod` package layout and return the install target. It does not read `mod.wasm` or run the mod. |
+| `inspect-wasm` | Inventory a wasm module's sections, imports, exports and memory limits without running it. |
 
 ## Classification meanings
 

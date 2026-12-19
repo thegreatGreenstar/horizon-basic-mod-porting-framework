@@ -20,6 +20,8 @@ import {
   searchRegistryOnline,
   probeHorizonEnv,
   runHorizonModCommand,
+  validateHmodLayout,
+  readWasmSections,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -161,6 +163,30 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'validate-layout',
+    description: 'Validate a Horizon .hmod package layout: manifest, paths, native/wasm markers, icon limits and install target. It does not read mod.wasm or run the mod. Returns deterministic JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to a .hmod package directory or archive.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'inspect-wasm',
+    description: 'Inventory a wasm module: header version, sections, imports, exports and memory limits. The module is never instantiated or run. Returns deterministic JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to a wasm module file.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -270,6 +296,10 @@ async function callTool(name, args = {}) {
         timeout: Number.isInteger(args.timeout) ? args.timeout : undefined,
       }));
     }
+    case 'validate-layout':
+      return asText(validateHmodLayout(requireString(args, 'path')));
+    case 'inspect-wasm':
+      return asText(readWasmSections(requireString(args, 'path')));
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
