@@ -19,6 +19,7 @@ import {
   toSnakeCase,
 } from './java-ast.mjs';
 import { buildSymbolTable } from './symbol-table.mjs';
+import { estimateStatementsTokenSavings, translateMethodBody } from './rust-codegen.mjs';
 import { mapJavaToHorizon } from './mapping.mjs';
 import { createParityPlan } from './parity.mjs';
 import { comparePaths, exists, readText, relative, sha256File, walkFiles } from './shared.mjs';
@@ -548,11 +549,18 @@ function collectSourceAst(root, parserOptions = {}) {
   }
 
   const symbolTable = buildSymbolTable(parsedFiles);
+  let transpiledStatements = 0;
+  for (const method of methods) {
+    if (method.transpiled) {
+      transpiledStatements += Math.max(1, String(method.rustBody ?? '').split('\n').filter((l) => l.trim()).length);
+    }
+  }
 
   return {
     sourceFileCount: parsedFiles.length,
     sourceBytes,
     sourceLines,
+    transpiledStatements,
     parserBackendUsed: parserBackendsUsed.size > 0 ? [...parserBackendsUsed].sort() : ['builtin'],
     parsedFiles,
     symbolTable,
@@ -1244,6 +1252,9 @@ export function transpileMod(input, outDir, options = {}) {
       assetsCarriedFiles,
       dataMigratedFiles,
       mechanicalItems,
+      transpiledMethods: transpiledMethodCount,
+      transpiledStatements: astSummary.transpiledStatements,
+      tokensSavedEstimate: Math.max(estimatedTokensSaved, estimateStatementsTokenSavings(astSummary.transpiledStatements)),
       unresolvedItems: unresolvedItems.length,
       automationCoveragePct,
       baselineWithoutTranspile: {
