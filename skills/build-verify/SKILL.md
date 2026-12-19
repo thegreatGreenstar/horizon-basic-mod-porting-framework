@@ -15,7 +15,7 @@ real mods into the framework repository.
 
 1. Probe the host with `horizon-port env` or MCP `env`. Check readiness
    separately for inspect, build and launch. The probe checks `horizon-launcher`,
-   `cargo`, `rustc`, `java`, `unzip`, the `cargo horizon-mod` subcommand,
+   `cargo`, `rustc`, `java`, the `cargo horizon-mod` subcommand,
    `HORIZON_HOME`, `HORIZON_SDK_BASE` and the mod directories. Use `--game` or
    environment variables for non-default paths.
 

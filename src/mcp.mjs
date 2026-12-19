@@ -135,7 +135,7 @@ const TOOLS = [
   },
   {
     name: 'env',
-    description: 'Probe the local Horizon environment: launcher, cargo horizon-mod, rust, java, unzip and game directories.',
+    description: 'Probe the local Horizon environment: launcher, cargo horizon-mod, rust, java and game directories.',
     inputSchema: {
       type: 'object',
       properties: {

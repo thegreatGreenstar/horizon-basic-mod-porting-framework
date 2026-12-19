@@ -143,7 +143,7 @@ horizon-port env
 ```
 
 The probe checks `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`,
-`unzip`, the `cargo horizon-mod` subcommand, `HORIZON_HOME`, `HORIZON_SDK_BASE`
+the `cargo horizon-mod` subcommand, `HORIZON_HOME`, `HORIZON_SDK_BASE`
 and the `horizon-mods` / `horizon-native-mods` directories. Current readiness
 is reported separately for inspect, build and launch. Treat probe output as
 machine data, not repository content.
@@ -266,7 +266,8 @@ must be migrated to Horizon API 0.2 layouts such as `data/<id>/horizon/` and
 validated with the pinned build [HORIZON-CONTENT].
 
 Archives are checked before extraction. An entry with an absolute path, a `..`
-segment or a symlink is rejected, and `unzip` must be on `PATH`. The toolkit
+segment or a symlink is rejected. Entries are inflated in-process with
+Node.js zlib [NODE-ZLIB], so no external `unzip` binary is needed. The toolkit
 also caps archives at 20000 entries, 256 MiB per entry and 1 GiB in total.
 Nested jars are validated with the same path, entry-count and size limits, and
 their contents are treated as data only. These caps are local defaults chosen

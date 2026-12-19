@@ -1,0 +1,9 @@
+# Check every text file out with LF, on every platform. Without this a
+# windows-latest checkout with core.autocrlf=true writes CRLF, and parsers that
+# read frontmatter, shebangs, workflow text or the fixture resources see the
+# wrong bytes.
+* text=auto eol=lf
+
+# Archives are compared byte for byte against a fresh build, so git must never
+# treat them as text.
+*.jar binary

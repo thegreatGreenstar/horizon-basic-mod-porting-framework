@@ -59,7 +59,7 @@ on those platforms.
 | `schemaVersion` | integer | Contract version, currently `1`. |
 | `kind` | string | Always `horizon-port-env-probe`. |
 | `platform` | object | `os` (`process.platform`), `arch` (`process.arch`) and `node` (`process.version`). |
-| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `unzip`. |
+| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`. |
 | `cargoHorizonMod` | object | Result of `cargo horizon-mod --help`. |
 | `horizon` | object | `launcher` and `rust` probe results. |
 | `paths` | object | Resolved directories and the SDK base. |
@@ -132,8 +132,9 @@ set.
 Each of `inspect`, `build` and `launch` is `{ ready, missing }`. `ready` is
 `missing.length === 0`, so a missing path or tool always reports false.
 `missing` uses stable names such as `cargo`, `rustc`, `cargo-horizon-mod`,
-`horizon-launcher`, `Horizon installed version`, `Horizon game directory` and
-`unzip`.
+`horizon-launcher`, `Horizon installed version` and `Horizon game directory`.
+Archives are read in-process, so `inspect` needs no external tool and its
+`missing` list is always empty.
 
 ## `summary`
 

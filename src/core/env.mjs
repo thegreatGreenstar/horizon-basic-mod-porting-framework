@@ -209,7 +209,6 @@ export function probeHorizonEnv(options = {}) {
     { name: 'cargo', args: ['--version'], purpose: 'invoke cargo horizon-mod build/check/run' },
     { name: 'rustc', args: ['--version'], purpose: 'compile native Horizon mods' },
     { name: 'java', args: ['-version'], purpose: 'run an original mod Java oracle for parity checks' },
-    { name: 'unzip', args: ['-v'], purpose: 'inspect .jar/.hmod/.zip archives' },
   ];
   const tools = toolDefs.map((def) => {
     const foundPath = executableOnPath(def.name, env);
@@ -373,11 +372,10 @@ export function probeHorizonEnv(options = {}) {
   if (!hasInstalledVersion) {
     missingLaunch.push(horizonLauncher.queried ? 'Horizon installed version' : 'Horizon game directory');
   }
-  const missingInspect = [];
-  if (!byName.unzip?.found) missingInspect.push('unzip');
-
+  // Archives are read in-process with node:zlib, so inspection needs no
+  // external tool and its readiness never depends on the host PATH.
   const readiness = {
-    inspect: { ready: missingInspect.length === 0, missing: missingInspect },
+    inspect: { ready: true, missing: [] },
     build: { ready: missingBuild.length === 0, missing: missingBuild },
     launch: { ready: missingLaunch.length === 0, missing: missingLaunch },
   };

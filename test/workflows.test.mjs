@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -12,10 +13,17 @@ import {
 } from '../scripts/check-pr-signoff.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Read text files with LF endings. A Windows checkout can hand us CRLF, and
+// the workflow checks below match on exact line boundaries.
+function readText(file) {
+  return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+}
+
 const TEMPLATE_PATH = path.join(ROOT, '.github', 'PULL_REQUEST_TEMPLATE.md');
-const TEMPLATE = fs.readFileSync(TEMPLATE_PATH, 'utf8');
+const TEMPLATE = readText(TEMPLATE_PATH);
 const TEST_WORKFLOW_PATH = path.join(ROOT, '.github', 'workflows', 'test.yml');
-const TEST_WORKFLOW = fs.readFileSync(TEST_WORKFLOW_PATH, 'utf8');
+const TEST_WORKFLOW = readText(TEST_WORKFLOW_PATH);
 
 const ALLOWED_ACTIONS = ['actions/checkout', 'actions/setup-node'];
 
@@ -51,7 +59,7 @@ function ciWorkflowProblems(text) {
     problems.push('missing os matrix');
   } else {
     const runners = osMatrix[1].split(',').map((value) => value.trim()).filter(Boolean);
-    for (const runner of ['ubuntu-latest', 'macos-latest']) {
+    for (const runner of ['ubuntu-latest', 'macos-latest', 'windows-latest']) {
       if (!runners.includes(runner)) problems.push(`matrix missing ${runner} runner`);
     }
     if (new Set(runners).size !== runners.length) problems.push('matrix repeats an OS runner');
@@ -157,7 +165,7 @@ test('PR sign-off workflow judges the base commit and keeps read-only permission
   const scriptPath = path.join(ROOT, 'scripts', 'check-pr-signoff.mjs');
   assert.ok(fs.existsSync(workflowPath), 'missing .github/workflows/pr-signoff.yml');
   assert.ok(fs.existsSync(scriptPath), 'missing scripts/check-pr-signoff.mjs');
-  const workflow = fs.readFileSync(workflowPath, 'utf8');
+  const workflow = readText(workflowPath);
   // Public repositories block pull_request_target by default since 2026-12-02,
   // so the sign-off job must stay on the read-only pull_request event.
   assert.match(workflow, /^on:\n  pull_request:\n/m);
@@ -172,6 +180,14 @@ test('PR sign-off workflow judges the base commit and keeps read-only permission
   assert.match(workflow, /persist-credentials: false/);
 });
 
+test('workflow reads normalize a CRLF checkout', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-workflow-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'pr-signoff.yml');
+  fs.writeFileSync(file, 'name: PR sign-off\r\non:\r\n  pull_request:\r\n');
+  assert.match(readText(file), /^on:\n  pull_request:\n/m);
+});
+
 test('test workflow runs the suite on the Node matrix with read-only permissions', () => {
   assert.deepEqual(ciWorkflowProblems(TEST_WORKFLOW), []);
 });
@@ -179,7 +195,8 @@ test('test workflow runs the suite on the Node matrix with read-only permissions
 test('test workflow guard rejects every weakened variant', () => {
   const cases = [
     ['node-version: [20, 22, 24]', 'node-version: [20, 22]', /matrix missing Node 24/],
-    ['os: [ubuntu-latest, macos-latest]', 'os: [ubuntu-latest]', /matrix missing macos-latest runner/],
+    ['os: [ubuntu-latest, macos-latest, windows-latest]', 'os: [ubuntu-latest, macos-latest]', /matrix missing windows-latest runner/],
+    ['os: [ubuntu-latest, macos-latest, windows-latest]', 'os: [ubuntu-latest, windows-latest]', /matrix missing macos-latest runner/],
     ['runs-on: ${{ matrix.os }}', 'runs-on: ubuntu-latest', /test job must run on matrix\.os/],
     ['run: node test/run-tests.mjs', 'run: npm ci && node test/run-tests.mjs', /installs dependencies/],
     ['contents: read', 'contents: write', /write permission/],
