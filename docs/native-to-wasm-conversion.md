@@ -79,31 +79,60 @@ add a native table to the wasm package.
 
 ## #132 verification status
 
-Verified with synthetic fixtures in `test/native-to-wasm.test.mjs` and
-`validateHmodLayout()` in `src/core/hmod.mjs`:
+Verified with synthetic fixtures in `test/native-to-wasm.test.mjs`,
+`validateHmodLayout()` in `src/core/hmod.mjs`, and on-device checks against
+`Horizon Nightly 2026-12-13 · 7ec3f5b` (`darwin arm64`):
 
-- `[wasm]` table validation now checks `sha512`, `toolchain`, `linked` and
-  `built_with`, compares 128-hex `sha512` against the actual `mod.wasm`
-  SHA-512 digest (`HMOD_WASM_SHA512_MISMATCH` on mismatch; warnings for missing
-  fields or non-128-hex digests), and rejects `native.*` tables or arrays inside
-  a wasm package (`HMOD_MARKER_CONFLICT`).
+- `[wasm]` table validation checks `sha512`, `toolchain`, `linked` and
+  `built_with` (including inline `wasm = { ... }` and `native = { ... }`
+  tables).
+- `[wasm].sha512` requires 128 lowercase hex digits and must match the actual
+  `mod.wasm` SHA-512 digest. Malformed or uppercase digests report the
+  non-fatal validation error `HMOD_WASM_SHA512_INVALID`, and digest mismatches
+  report `HMOD_WASM_SHA512_MISMATCH`.
+- `[wasm].linked` is optional. When present, it must be a map of module names
+  to 128 lowercase hex SHA-512 digests (`HMOD_WASM_LINKED_INVALID` otherwise).
+- `native.*` tables or arrays (and inline `native = { ... }` tables) inside a
+  wasm package are rejected with `HMOD_MARKER_CONFLICT`.
 - Synthetic `sample_native` and `sample_wasm` packages pass layout validation
   with `trustNativeCode: true` for native (`horizon-native-mods`) and
   `trustNativeCode: false` for wasm (`horizon-mods`).
-- `readWasmSections()` reads the synthetic minimal `mod.wasm` header cleanly.
+- `readWasmSections()` reads the synthetic minimal `mod.wasm` header and the
+  on-device `horizon-wasm-std.wasm` (652,958 bytes, 9 sections, 7 imports from
+  `GOT.mem` and `env`, 1560 exports, 1 memory, `dylink.0` custom section).
 - `runHorizonModCommand({ action: 'check' })` reports `status: "blocked"` when
   `cargo horizon-mod` is unavailable.
 - `compareParity()` and CLI `parity compare --json` both fail closed at
   `NOT ACHIEVED` when runtime/toolchain rows are `BLOCKED`.
 
+On-device `horizon-client` manifest checks (`nightly-2026-12-13-7ec3f5b`,
+`--game-dir` in an external temp workspace, observed):
+
+- `linked = false` rejected: `invalid type: boolean 'false', expected a map`.
+- `linked = "no"` rejected: `invalid type: string "no", expected a map`.
+- `linked = { "horizon-wasm-std" = "0.1.0" }` rejected:
+  `[wasm] linked horizon-wasm-std must be 128 lowercase hex digits`.
+- `sha512 = "00"` and uppercase 128-hex `sha512` rejected:
+  `[wasm] sha512 must be 128 lowercase hex digits`.
+- Wrong 128-hex lowercase `sha512` rejected:
+  `mod.wasm doesn't match its [wasm] sha512`.
+- Missing `capabilities` rejected (`missing field 'capabilities'`), and empty
+  `capabilities = []` rejected (`a content mod has capabilities = ["registries"]`).
+- `[[native.mixin]]` inside a wasm package rejected:
+  `a mod is [native] or [wasm], not both; only [native] tables compile game code, so a wasm mod has no mixin, bridge, state or module`.
+- With `capabilities = ["registries"]`, valid lowercase `sha512`, and
+  `linked = {}` (or omitted), the synthetic 8-byte minimal `mod.wasm` passed
+  manifest and SHA-512 validation and stopped at loader validation:
+  `mod.wasm is not a valid shared group member`.
+
 Checks not run / named blockers:
 
 - `cargo horizon-mod build --wasm` and `cargo horizon-mod check <file.hmod> --json`:
-  blocked on this host (`cargo horizon-mod` unavailable, only
-  `x86_64-unknown-linux-gnu` Rust target installed, `horizon-launcher` and
-  `horizon-ctl` missing).
-- Live native-vs-wasm scenario parity: blocked (no signed-in Horizon client or
-  server available for live observation).
-- Upstream synthetic conversion steps #130 (rewrite native mixins/loops) and
-  #131 (replace threads, filesystem, network) remain open.
+  blocked on this host (`cargo horizon-mod` unavailable, `rustup` not
+  installed, portable Rust `1.99.1-aarch64-apple-darwin` has no `wasm32-*`
+  target).
+- Live native-vs-wasm scenario parity: blocked until a real `dylink.0`
+  shared-group `mod.wasm` can be built and loaded past the shared group member
+  check in `horizon-client` / `horizon-server` (and upstream synthetic
+  conversion steps #130 and #131 remain open).
 

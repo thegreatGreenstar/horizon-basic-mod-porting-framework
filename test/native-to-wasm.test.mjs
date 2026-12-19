@@ -54,11 +54,12 @@ test('validateHmodLayout verifies [wasm] fields and mod.wasm SHA-512 digest', (t
       'license = "MIT"',
       'api = "0.2"',
       'side = "both"',
+      'capabilities = ["registries"]',
       '',
       '[wasm]',
       `sha512 = "${digest}"`,
       'toolchain = "synthetic-wasm-std"',
-      'linked = "no"',
+      `linked = { "horizon-wasm-std" = "${digest}" }`,
       'built_with = "synthetic-test"',
       '',
     ].join('\n'),
@@ -70,6 +71,28 @@ test('validateHmodLayout verifies [wasm] fields and mod.wasm SHA-512 digest', (t
   assert.deepEqual(valid.markers, { content: false, native: false, wasm: true });
   assert.equal(valid.install.directory, 'horizon-mods');
   assert.equal(valid.install.trustNativeCode, false);
+
+  const emptyLinkedDir = makeTempDir(t);
+  writeFile(emptyLinkedDir, 'mod.wasm', MINIMAL_WASM);
+  writeFile(
+    emptyLinkedDir,
+    'horizon-mod.toml',
+    [
+      'id = "sample_wasm"',
+      'name = "Sample Wasm"',
+      'version = "0.1.0"',
+      'capabilities = ["registries"]',
+      '[wasm]',
+      `sha512 = "${digest}"`,
+      'toolchain = "synthetic-wasm-std"',
+      'linked = {}',
+      'built_with = "synthetic-test"',
+    ].join('\n'),
+  );
+  const emptyLinked = validateHmodLayout(emptyLinkedDir);
+  assert.equal(emptyLinked.valid, true);
+  assert.equal(emptyLinked.errors.length, 0);
+  assert.equal(emptyLinked.warnings.length, 0);
 
   const mismatchDir = makeTempDir(t);
   const wrongDigest = '0'.repeat(128);
@@ -84,7 +107,7 @@ test('validateHmodLayout verifies [wasm] fields and mod.wasm SHA-512 digest', (t
       '[wasm]',
       `sha512 = "${wrongDigest}"`,
       'toolchain = "synthetic-wasm-std"',
-      'linked = "no"',
+      'linked = {}',
       'built_with = "synthetic-test"',
     ].join('\n'),
   );
@@ -108,7 +131,6 @@ test('validateHmodLayout verifies [wasm] fields and mod.wasm SHA-512 digest', (t
     missingFields.warnings.map((w) => w.code),
     [
       'HMOD_WASM_BUILT_WITH_MISSING',
-      'HMOD_WASM_LINKED_MISSING',
       'HMOD_WASM_SHA512_MISSING',
       'HMOD_WASM_TOOLCHAIN_MISSING',
     ],
@@ -126,19 +148,107 @@ test('validateHmodLayout verifies [wasm] fields and mod.wasm SHA-512 digest', (t
       '[wasm]',
       'sha512 = "00"',
       'toolchain = "synthetic-wasm-std"',
-      'linked = "no"',
+      'linked = {}',
       'built_with = "synthetic-test"',
     ].join('\n'),
   );
   const invalidHex = validateHmodLayout(invalidHexDir);
-  assert.equal(invalidHex.valid, true);
+  assert.equal(invalidHex.valid, false);
   assert.deepEqual(
-    invalidHex.warnings.map((w) => w.code),
+    invalidHex.errors.map((e) => e.code),
     ['HMOD_WASM_SHA512_INVALID'],
+  );
+
+  const upperHexDir = makeTempDir(t);
+  writeFile(upperHexDir, 'mod.wasm', MINIMAL_WASM);
+  writeFile(
+    upperHexDir,
+    'horizon-mod.toml',
+    [
+      'id = "sample_wasm"',
+      'name = "Sample Wasm"',
+      'version = "0.1.0"',
+      '[wasm]',
+      `sha512 = "${digest.toUpperCase()}"`,
+      'toolchain = "synthetic-wasm-std"',
+      'linked = {}',
+      'built_with = "synthetic-test"',
+    ].join('\n'),
+  );
+  const upperHex = validateHmodLayout(upperHexDir);
+  assert.equal(upperHex.valid, false);
+  assert.deepEqual(
+    upperHex.errors.map((e) => e.code),
+    ['HMOD_WASM_SHA512_INVALID'],
+  );
+
+  const badLinkedScalarDir = makeTempDir(t);
+  writeFile(badLinkedScalarDir, 'mod.wasm', MINIMAL_WASM);
+  writeFile(
+    badLinkedScalarDir,
+    'horizon-mod.toml',
+    [
+      'id = "sample_wasm"',
+      'name = "Sample Wasm"',
+      'version = "0.1.0"',
+      '[wasm]',
+      `sha512 = "${digest}"`,
+      'toolchain = "synthetic-wasm-std"',
+      'linked = "no"',
+      'built_with = "synthetic-test"',
+    ].join('\n'),
+  );
+  const badLinkedScalar = validateHmodLayout(badLinkedScalarDir);
+  assert.equal(badLinkedScalar.valid, false);
+  assert.deepEqual(
+    badLinkedScalar.errors.map((e) => e.code),
+    ['HMOD_WASM_LINKED_INVALID'],
+  );
+
+  const badLinkedValueDir = makeTempDir(t);
+  writeFile(badLinkedValueDir, 'mod.wasm', MINIMAL_WASM);
+  writeFile(
+    badLinkedValueDir,
+    'horizon-mod.toml',
+    [
+      'id = "sample_wasm"',
+      'name = "Sample Wasm"',
+      'version = "0.1.0"',
+      '[wasm]',
+      `sha512 = "${digest}"`,
+      'toolchain = "synthetic-wasm-std"',
+      'linked = { "horizon-wasm-std" = "0.1.0" }',
+      'built_with = "synthetic-test"',
+    ].join('\n'),
+  );
+  const badLinkedValue = validateHmodLayout(badLinkedValueDir);
+  assert.equal(badLinkedValue.valid, false);
+  assert.deepEqual(
+    badLinkedValue.errors.map((e) => e.code),
+    ['HMOD_WASM_LINKED_INVALID'],
+  );
+
+  const inlineWasmDir = makeTempDir(t);
+  writeFile(inlineWasmDir, 'mod.wasm', MINIMAL_WASM);
+  writeFile(
+    inlineWasmDir,
+    'horizon-mod.toml',
+    [
+      'id = "sample_wasm"',
+      'name = "Sample Wasm"',
+      'version = "0.1.0"',
+      `wasm = { sha512 = "${wrongDigest}", toolchain = "synthetic-wasm-std", built_with = "synthetic-test" }`,
+    ].join('\n'),
+  );
+  const inlineWasm = validateHmodLayout(inlineWasmDir);
+  assert.equal(inlineWasm.valid, false);
+  assert.deepEqual(
+    inlineWasm.errors.map((e) => e.code),
+    ['HMOD_WASM_SHA512_MISMATCH'],
   );
 });
 
-test('validateHmodLayout rejects native.* arrays inside a wasm package', (t) => {
+test('validateHmodLayout rejects native.* arrays and inline native tables inside a wasm package', (t) => {
   const dir = makeTempDir(t);
   writeFile(dir, 'mod.wasm', MINIMAL_WASM);
   writeFile(
@@ -151,7 +261,7 @@ test('validateHmodLayout rejects native.* arrays inside a wasm package', (t) => 
       '[wasm]',
       `sha512 = "${sha512Hex(MINIMAL_WASM)}"`,
       'toolchain = "synthetic-wasm-std"',
-      'linked = "no"',
+      'linked = {}',
       'built_with = "synthetic-test"',
       '',
       '[[native.mixin]]',
@@ -164,6 +274,23 @@ test('validateHmodLayout rejects native.* arrays inside a wasm package', (t) => 
   const result = validateHmodLayout(dir);
   assert.equal(result.valid, false);
   assert.ok(result.errors.some((e) => e.code === 'HMOD_MARKER_CONFLICT'));
+
+  const inlineDir = makeTempDir(t);
+  writeFile(inlineDir, 'mod.wasm', MINIMAL_WASM);
+  writeFile(
+    inlineDir,
+    'horizon-mod.toml',
+    [
+      'id = "sample_wasm"',
+      'name = "Sample Wasm"',
+      'version = "0.1.0"',
+      `wasm = { sha512 = "${sha512Hex(MINIMAL_WASM)}", toolchain = "synthetic-wasm-std", built_with = "synthetic-test" }`,
+      `native = { horizon = "${HEX_40_A}", mixins = "${HEX_40_B}" }`,
+    ].join('\n'),
+  );
+  const inlineResult = validateHmodLayout(inlineDir);
+  assert.equal(inlineResult.valid, false);
+  assert.ok(inlineResult.errors.some((e) => e.code === 'HMOD_MARKER_CONFLICT'));
 });
 
 test('synthetic native-to-wasm conversion proof stays fail-closed without toolchain or runtime', (t) => {
@@ -219,11 +346,12 @@ test('synthetic native-to-wasm conversion proof stays fail-closed without toolch
       'license = "MIT"',
       'api = "0.2"',
       'side = "both"',
+      'capabilities = ["registries"]',
       '',
       '[wasm]',
       `sha512 = "${digest}"`,
       'toolchain = "synthetic-wasm-std"',
-      'linked = "no"',
+      'linked = {}',
       'built_with = "synthetic-proof"',
     ].join('\n'),
   );

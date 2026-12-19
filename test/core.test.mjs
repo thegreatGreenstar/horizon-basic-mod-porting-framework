@@ -2959,7 +2959,8 @@ test('validateHmodLayout accepts content, native, wasm and archive packages', (t
   assert.match(native.install.warning, /unsandboxed/);
 
   const wasmRoot = tempDir(t, 'hzk-hmod-');
-  writeFile(wasmRoot, 'horizon-mod.toml', 'id = "sample_wasm"\nname = "Wasm"\nversion = "1"\n[wasm]\nsha512 = "00"\ntoolchain = "x"\n');
+  const wasmDigest = crypto.createHash('sha512').update('wasm').digest('hex');
+  writeFile(wasmRoot, 'horizon-mod.toml', `id = "sample_wasm"\nname = "Wasm"\nversion = "1"\n[wasm]\nsha512 = "${wasmDigest}"\ntoolchain = "x"\n`);
   writeFile(wasmRoot, 'mod.wasm', 'wasm');
   const wasm = validateHmodLayout(wasmRoot);
   assert.equal(wasm.valid, true);
