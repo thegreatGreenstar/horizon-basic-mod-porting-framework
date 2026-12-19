@@ -34,8 +34,10 @@ import {
   searchRegistryOnline,
   searchRegistryToText,
   listApiMappings,
+  listHookCatalog,
   listHookMappings,
   hookMappingSource,
+  matchHooksByCounterpart,
   ENV_PROBE_SCHEMA_VERSION,
   RESULT_SCHEMA_VERSION,
   INSPECTION_KIND,
@@ -3036,4 +3038,154 @@ test('inspectMod fails closed on malformed, truncated, wrong-magic, and invalid-
   assert.match(inspection.classes.bytecode.errors[0].reason, /invalid constant pool tag/i);
   assert.match(inspection.classes.bytecode.errors[1].reason, /truncated/i);
   assert.match(inspection.classes.bytecode.errors[2].reason, /magic/i);
+});
+
+test('collect-hooks.mjs emits deterministic full hook catalog with Fabric and Paper metadata', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = tempDir(t, 'hzk-hooks-fixture-');
+  const hooksDir = path.join(dir, 'hooks');
+  fs.mkdirSync(hooksDir, { recursive: true });
+  fs.writeFileSync(path.join(hooksDir, 'single_events.rs'), [
+    '#[hook(',
+    '    side = "server",',
+    '    contract = "cancel",',
+    '    out = "cancel",',
+    '    neoforge = "SingleNeoForgeEvent",',
+    '    paper = "SinglePaperEvent",',
+    '    cancellable = true',
+    ')]',
+    'fn single_cancel_hook(&self) {}',
+    '',
+    '#[hook(',
+    '    side = "server",',
+    '    contract = "listen",',
+    '    neoforge = "none (no NeoForge equivalent)",',
+    '    fabric = ["FabricEvents.START", "FabricEvents.END"]',
+    ')]',
+    'fn fabric_only_hook(&self) {}',
+    '',
+    '#[hook(',
+    '    side = "client",',
+    '    contract = "listen",',
+    '    fabric = "none (mixin only)",',
+    '    paper = "none (no Paper event)"',
+    ')]',
+    'fn none_only_hook(&self) {}',
+    '',
+  ].join('\n'), 'utf8');
+
+  const collector = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'collect-hooks.mjs');
+  const first = execFileSync(process.execPath, [collector, '--hooks-dir', hooksDir], { encoding: 'utf8' });
+  const second = execFileSync(process.execPath, [collector, '--hooks-dir', hooksDir], { encoding: 'utf8' });
+  assert.equal(first, second, 'collect-hooks.mjs output must be byte-identical across runs');
+
+  const outFile = path.join(dir, 'generated-hooks.mjs');
+  execFileSync(process.execPath, [collector, '--hooks-dir', hooksDir, '--out', outFile], { encoding: 'utf8' });
+  const generated = await import(`file://${outFile}`);
+  assert.equal(generated.HOOK_SUMMARY.hookDeclarations, 3);
+  assert.equal(generated.HOOK_SUMMARY.indexedHooks, 3);
+  assert.equal(generated.HOOK_SUMMARY.withNeoForgeCounterpart, 1);
+  assert.equal(generated.HOOK_SUMMARY.withFabricCounterpart, 1);
+  assert.equal(generated.HOOK_SUMMARY.withPaperCounterpart, 1);
+  assert.equal(generated.HOOK_SUMMARY.missingNeoForgeAttribute, 1);
+  assert.equal(generated.HOOK_SUMMARY.explicitNoneCounterpart, 1);
+  assert.equal(generated.HOOK_GROUPS.length, 0);
+  assert.deepEqual(generated.HOOK_CATALOG, [
+    {
+      name: 'fabric_only_hook',
+      side: 'server',
+      contract: 'listen',
+      cancellable: false,
+      out: null,
+      neoforge: [],
+      fabric: ['FabricEvents.END', 'FabricEvents.START'],
+      paper: [],
+    },
+    {
+      name: 'none_only_hook',
+      side: 'client',
+      contract: 'listen',
+      cancellable: false,
+      out: null,
+      neoforge: [],
+      fabric: [],
+      paper: [],
+    },
+    {
+      name: 'single_cancel_hook',
+      side: 'server',
+      contract: 'cancel',
+      cancellable: true,
+      out: 'cancel',
+      neoforge: ['SingleNeoForgeEvent'],
+      fabric: [],
+      paper: ['SinglePaperEvent'],
+    },
+  ]);
+});
+
+test('full hook catalog indexes all 898 declarations with exact counterpart metadata', () => {
+  const summary = hookMappingSource().summary;
+  const catalog = listHookCatalog();
+  assert.equal(catalog.length, summary.hookDeclarations);
+  assert.equal(summary.indexedHooks, summary.hookDeclarations);
+  assert.equal(catalog.filter((hook) => hook.fabric.length > 0).length, summary.withFabricCounterpart);
+  assert.equal(catalog.filter((hook) => hook.paper.length > 0).length, summary.withPaperCounterpart);
+  assert.ok(catalog.length > summary.groupedHooks);
+
+  for (const hook of catalog) {
+    assert.match(hook.name, /^[a-z][a-z0-9_]*$/);
+    assert.ok(['client', 'server', 'both'].includes(hook.side), `unexpected side for ${hook.name}: ${hook.side}`);
+    assert.ok(['listen', 'cancel', 'collect', 'replace'].includes(hook.contract), `unexpected contract for ${hook.name}: ${hook.contract}`);
+    assert.equal(typeof hook.cancellable, 'boolean');
+    assert.ok(hook.out === null || typeof hook.out === 'string');
+    assert.ok(Array.isArray(hook.neoforge));
+    assert.ok(Array.isArray(hook.fabric));
+    assert.ok(Array.isArray(hook.paper));
+    for (const value of [...hook.neoforge, ...hook.fabric, ...hook.paper]) {
+      assert.ok(!/^none\b/i.test(value), `${hook.name} must not store a none counterpart: ${value}`);
+    }
+  }
+
+  const singleNeoForge = searchRegistry('AnimalTameEvent');
+  const animalTame = singleNeoForge.results.find((item) => item.kind === 'hook' && item.id === 'animal_tame');
+  assert.ok(animalTame, 'searchRegistry must find single-hook NeoForge counterpart AnimalTameEvent');
+  assert.equal(animalTame.hook.side, 'server');
+  assert.equal(animalTame.hook.contract, 'cancel');
+  assert.equal(animalTame.hook.cancellable, true);
+  assert.equal(animalTame.hook.out, 'cancel');
+  assert.deepEqual(animalTame.hook.neoforge, ['AnimalTameEvent']);
+  assert.deepEqual(animalTame.hook.paper, ['EntityTameEvent']);
+
+  const fabricSearch = searchRegistry('ClientTickEvents.END_CLIENT_TICK');
+  const clientTickPost = fabricSearch.results.find((item) => item.kind === 'hook' && item.id === 'client_tick_post');
+  assert.ok(clientTickPost, 'searchRegistry must find Fabric counterpart ClientTickEvents.END_CLIENT_TICK');
+  assert.equal(clientTickPost.hook.side, 'client');
+  assert.equal(clientTickPost.hook.contract, 'listen');
+  assert.deepEqual(clientTickPost.hook.fabric, ['ClientTickEvents.END_CLIENT_TICK']);
+
+  const unknownSearch = searchRegistry('NonExistentTotallyFakeEvent');
+  assert.equal(unknownSearch.results.filter((item) => item.kind === 'hook').length, 0);
+  assert.deepEqual(matchHooksByCounterpart('NonExistentTotallyFakeEvent'), []);
+});
+
+test('mapJavaToHorizon resolves exact NeoForge and Fabric event counterparts from the full catalog', () => {
+  const inspection = {
+    metadata: { id: 'event_mod', name: 'Event Mod', version: '1.0.0', loader: 'neoforge', license: 'MIT' },
+    source: {
+      events: [
+        { kind: 'neoforge-event', file: 'Handler.java', line: 12, match: '@SubscribeEvent AnimalTameEvent' },
+        { kind: 'fabric-event', file: 'Client.java', line: 8, match: 'ClientTickEvents.END_CLIENT_TICK.register' },
+      ],
+      imports: [],
+      signals: [],
+    },
+    classes: { total: 0, byPackage: {}, origins: [] },
+    content: { assets: { total: 0, byCategory: {}, namespaces: [] }, data: { total: 0, byCategory: {}, namespaces: [] }, files: [] },
+  };
+  const mapping = mapJavaToHorizon(inspection);
+  const neoforge = mapping.mappings.find((entry) => entry.id === 'neoforge-events');
+  const fabric = mapping.mappings.find((entry) => entry.id === 'fabric-events');
+  assert.ok(neoforge?.hookMatches?.some((hook) => hook.name === 'animal_tame' && hook.contract === 'cancel'));
+  assert.ok(fabric?.hookMatches?.some((hook) => hook.name === 'client_tick_post' && hook.contract === 'listen'));
 });

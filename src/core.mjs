@@ -6,7 +6,7 @@ export { RESULT_SCHEMA_VERSION, INSPECTION_KIND, CLASSIFICATION_KIND, EXTRACTION
 export { ARCHIVE_LIMITS, NESTED_ARCHIVE_MAX_DEPTH, materialize } from './core/archive.mjs';
 export { parseTomlLite } from './core/toml.mjs';
 export { resourceRoot, readModMetadata, classifyLicense, readMixinConfigs, scanContent, scanClasses, scanSource, inspectMod } from './core/inspect.mjs';
-export { listApiMappings, listHookMappings, hookMappingSource, mapJavaToHorizon, classifyInspection, classifyMod } from './core/mapping.mjs';
+export { listApiMappings, listHookCatalog, listHookMappings, hookMappingSource, matchHooksByCounterpart, mapJavaToHorizon, classifyInspection, classifyMod } from './core/mapping.mjs';
 export { portablePathProblem, buildSourceInventory, extractMod } from './core/extract.mjs';
 export { planDigest, validateParityPlan, createParityPlan, planToJson, parityPlanToText, EVIDENCE_AUTHORITIES, parseEvidenceText, compareParity, compareParityToText, buildReport, renderReport, reportMod } from './core/parity.mjs';
 export { ONLINE_SOURCES, searchRegistryOnline, searchRegistry, searchRegistryToText } from './core/search.mjs';

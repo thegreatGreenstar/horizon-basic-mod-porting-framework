@@ -31,9 +31,21 @@ function parseArgs(argv) {
   return args;
 }
 
+function compareStrings(a, b) {
+  const left = String(a ?? '');
+  const right = String(b ?? '');
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
+}
+
+function uniqueSorted(values) {
+  return [...new Set(values)].sort(compareStrings);
+}
+
 function walk(dir) {
   const files = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareStrings(a.name, b.name))) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) files.push(...walk(full));
     else if (entry.name.endsWith('.rs')) files.push(full);
@@ -69,9 +81,9 @@ function stringValues(fragment) {
   return [...fragment.matchAll(/"([^"]*)"/g)].map((match) => match[1].trim()).filter(Boolean);
 }
 
-function parseCounterparts(attr) {
+function parseCounterparts(attr, field = 'neoforge') {
   const values = [];
-  const re = /neoforge\s*=\s*("([^"]*)"|\[([\s\S]*?)\])/g;
+  const re = new RegExp(`\\b${field}\\s*=\\s*("([^"]*)"|\\[([\\s\\S]*?)\\])`, 'g');
   let match;
   while ((match = re.exec(attr))) {
     if (match[2] !== undefined) values.push(match[2].trim());
@@ -110,14 +122,19 @@ function collect(hooksDir) {
       const rest = text.slice(block.end);
       const fn = rest.match(/\bfn\s+([a-z0-9_]+)\s*\(/);
       if (!fn) continue;
-      const counterparts = parseCounterparts(block.attr);
+      const counterparts = parseCounterparts(block.attr, 'neoforge');
+      const fabric = parseCounterparts(block.attr, 'fabric');
+      const paper = parseCounterparts(block.attr, 'paper');
       declarations.push({
         hook: fn[1],
         file: path.basename(file),
         counterparts,
+        fabric,
+        paper,
         side: parseStringField(block.attr, 'side'),
         contract: parseStringField(block.attr, 'contract'),
-        cancellable: /cancellable\s*=\s*true/.test(block.attr),
+        out: parseStringField(block.attr, 'out'),
+        cancellable: /\bcancellable\s*=\s*true\b/.test(block.attr),
       });
     }
   }
@@ -127,9 +144,29 @@ function collect(hooksDir) {
 function summarize(declarations, files) {
   const real = (value) => value && !/^none\b/i.test(value);
   const withCounterpart = declarations.filter((d) => d.counterparts.some(real));
+  const withFabric = declarations.filter((d) => d.fabric.some(real));
+  const withPaper = declarations.filter((d) => d.paper.some(real));
   const withoutCounterpart = declarations.filter((d) => !d.counterparts.some(real));
   const missingAttribute = declarations.filter((d) => d.counterparts.length === 0);
   const explicitNone = declarations.filter((d) => d.counterparts.length > 0 && !d.counterparts.some(real));
+
+  const catalog = declarations
+    .map((declaration) => ({
+      name: declaration.hook,
+      side: declaration.side,
+      contract: declaration.contract,
+      cancellable: Boolean(declaration.cancellable),
+      out: declaration.out ?? null,
+      neoforge: uniqueSorted(declaration.counterparts.filter(real)),
+      fabric: uniqueSorted(declaration.fabric.filter(real)),
+      paper: uniqueSorted(declaration.paper.filter(real)),
+    }))
+    .sort((a, b) => (
+      compareStrings(a.name, b.name)
+      || compareStrings(a.side, b.side)
+      || compareStrings(a.contract, b.contract)
+      || compareStrings(a.out, b.out)
+    ));
 
   const families = new Map();
   for (const declaration of withCounterpart) {
@@ -147,23 +184,25 @@ function summarize(declarations, files) {
     .map(([family, value]) => ({
       id: slug(family),
       family,
-      neoforge: [...value.counterparts].sort(),
-      hooks: [...value.hooks].sort(),
+      neoforge: [...value.counterparts].sort(compareStrings),
+      hooks: [...value.hooks].sort(compareStrings),
       sources: ['HORIZON-HOOKS-DIR', 'HORIZON-NEOFORGE'],
     }))
-    .sort((a, b) => a.family.localeCompare(b.family));
+    .sort((a, b) => compareStrings(a.family, b.family));
 
   const groupedHooks = new Set(groups.flatMap((group) => group.hooks));
   const ungroupedFamilies = [...families.entries()]
     .filter(([, value]) => value.hooks.size < MIN_GROUP_HOOKS)
     .map(([family]) => family)
-    .sort();
+    .sort(compareStrings);
 
   const summary = {
     sourceFiles: files.length,
     filesWithHookDeclarations: new Set(declarations.map((d) => d.file)).size,
     hookDeclarations: declarations.length,
     withNeoForgeCounterpart: withCounterpart.length,
+    withFabricCounterpart: withFabric.length,
+    withPaperCounterpart: withPaper.length,
     withoutNeoForgeCounterpart: withoutCounterpart.length,
     missingNeoForgeAttribute: missingAttribute.length,
     explicitNoneCounterpart: explicitNone.length,
@@ -171,12 +210,13 @@ function summarize(declarations, files) {
     groupedFamilies: groups.length,
     groupedHooks: groupedHooks.size,
     ungroupedFamilies: ungroupedFamilies.length,
+    indexedHooks: catalog.length,
     minHooksPerGroup: MIN_GROUP_HOOKS,
   };
-  return { groups, summary };
+  return { catalog, groups, summary };
 }
 
-function render({ groups, summary }) {
+function render({ catalog, groups, summary }) {
   const source = {
     repository: HORIZON_REPOSITORY,
     commit: HORIZON_COMMIT,
@@ -185,6 +225,7 @@ function render({ groups, summary }) {
     neoforgeDataPath: NEOFORGE_DATA_PATH,
     refs: ['HORIZON-HOOKS-DIR', 'HORIZON-NEOFORGE', 'HORIZON-NEOFORGE-DATA'],
   };
+  const catalogLines = catalog.map((entry) => `  ${JSON.stringify(entry)},`);
   return [
     '// Horizon Hooks reference data.',
     '// Generated by scripts/collect-hooks.mjs from the sources named below.',
@@ -200,6 +241,12 @@ function render({ groups, summary }) {
     '// attributes and the exact Horizon hook method names that declare them.',
     `export const HOOK_GROUPS = ${JSON.stringify(groups, null, 2)};`,
     '',
+    '// Full compact catalog of every declared Horizon hook and its exact',
+    '// NeoForge, Fabric and Paper counterparts (excluding explicit "none").',
+    'export const HOOK_CATALOG = [',
+    ...catalogLines,
+    '];',
+    '',
   ].join('\n');
 }
 
@@ -209,7 +256,7 @@ const result = summarize(collected.declarations, collected.files);
 const output = render(result);
 if (args.out) {
   fs.writeFileSync(args.out, output, 'utf8');
-  process.stdout.write(`wrote ${args.out}: ${result.summary.hookDeclarations} declarations, ${result.summary.groupedFamilies} groups, ${result.summary.groupedHooks} grouped hooks\n`);
+  process.stdout.write(`wrote ${args.out}: ${result.summary.hookDeclarations} declarations, ${result.summary.indexedHooks} indexed, ${result.summary.groupedFamilies} groups, ${result.summary.groupedHooks} grouped hooks\n`);
 } else {
   process.stdout.write(output);
 }
