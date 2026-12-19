@@ -38,8 +38,12 @@ parity phases can follow.
    permissive open source, copyleft open source, all rights reserved, no
    derivatives, non-commercial or unknown. Open-source mods allow source
    inspection for feature claims. Closed-source and unlicensed mods use public
-   docs, jar metadata, resources and observed runtime behaviour only. Never
-   translate or copy code from the original.
+   docs, jar metadata, resources and observed runtime behaviour for public
+   ports. Do not decompile, translate or copy code from restrictive or unknown
+   mods for public redistribution without recorded written permission; opt-in
+   personal-use decompilation or transpilation requires explicit responsibility
+   acceptance (`--usage personal --accept-responsibility`) and carries a
+   `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` marker.
 
 5. Build the text report with `horizon-port report <path>` or MCP `report`.
    Keep the output deterministic. Do not add timestamps or absolute temporary

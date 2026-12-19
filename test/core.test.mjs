@@ -75,6 +75,7 @@ import {
   DATA_MIGRATION_SCHEMA_VERSION,
   TRANSPILE_KIND,
   TRANSPILE_GATE_KIND,
+  DECOMPILE_GATE_KIND,
   TRANSPILE_SCHEMA_VERSION,
   TRANSPILE_USAGES,
   TRANSPILE_TARGETS,
@@ -83,6 +84,7 @@ import {
   PRIVATE_ONLY_DISCLAIMER,
   parseModSourceFile,
   evaluateTranspileGate,
+  evaluateDecompileGate,
   transpileMod,
   transpileToText,
   DATA_MIGRATION_RULES,
@@ -4194,3 +4196,90 @@ test('transpileMod achieves full automatic conversion on content and pure-logic 
   assert.equal(optedOut.gate.optedOut, true);
   assert.equal(fs.existsSync(optOutDir), false);
 });
+
+test('evaluateDecompileGate enforces personal-vs-public gate across all 6 licence tiers', () => {
+  assert.equal(DECOMPILE_GATE_KIND, 'horizon-port-decompile-gate');
+
+  // Open-source permissive & copyleft: allowed when requested, redistributable with obligations
+  for (const [license, expectedTier] of [
+    ['MIT', 'permissive'],
+    ['GPL-3.0-only', 'copyleft'],
+  ]) {
+    const allowed = evaluateDecompileGate(license);
+    assert.equal(allowed.kind, DECOMPILE_GATE_KIND);
+    assert.equal(allowed.tier, expectedTier);
+    assert.equal(allowed.allowed, true);
+    assert.equal(allowed.redistributable, true);
+    assert.equal(allowed.requiresUsagePrompt, false);
+    assert.equal(allowed.requiresDisclaimer, false);
+    assert.equal(allowed.privateOnlyMarker, null);
+    assert.equal(allowed.provenanceTag, '[decompiled-source]');
+    assert.match(allowed.aidSummary, /decompilation/i);
+    assert.ok(allowed.obligations.length > 0);
+    if (expectedTier === 'copyleft') {
+      assert.ok(allowed.obligations.some((item) => /copyleft/i.test(item)));
+    }
+    const optedOut = evaluateDecompileGate(license, { optOut: true });
+    assert.equal(optedOut.allowed, false);
+    assert.equal(optedOut.optedOut, true);
+    assert.equal(optedOut.kind, DECOMPILE_GATE_KIND);
+  }
+
+  // Restrictive & unknown tiers: fail-closed unless personal+acceptResponsibility or public+writtenPermission+acceptResponsibility
+  for (const [license, expectedTier] of [
+    ['All Rights Reserved', 'all-rights-reserved'],
+    ['CC-BY-ND-4.0', 'no-derivatives'],
+    ['CC-BY-NC-4.0', 'non-commercial'],
+    ['', 'unknown'],
+  ]) {
+    const missingUsage = evaluateDecompileGate(license);
+    assert.equal(missingUsage.kind, DECOMPILE_GATE_KIND);
+    assert.equal(missingUsage.tier, expectedTier);
+    assert.equal(missingUsage.allowed, false);
+    assert.equal(missingUsage.redistributable, false);
+    assert.equal(missingUsage.requiresUsagePrompt, true);
+    assert.equal(missingUsage.provenanceTag, '[decompiled-source]');
+    assert.match(missingUsage.disclaimer, /decompilation/i);
+
+    const personalNoAck = evaluateDecompileGate(license, { usage: 'personal' });
+    assert.equal(personalNoAck.allowed, false);
+    assert.equal(personalNoAck.requiresDisclaimer, true);
+    assert.equal(personalNoAck.redistributable, false);
+
+    const personalOk = evaluateDecompileGate(license, {
+      usage: 'personal',
+      acceptResponsibility: true,
+    });
+    assert.equal(personalOk.allowed, true);
+    assert.equal(personalOk.redistributable, false);
+    assert.equal(personalOk.privateOnlyMarker, 'PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE');
+    assert.match(personalOk.disclaimer, /PRIVATE-USE-ONLY/);
+    assert.match(personalOk.disclaimer, /decompilation/i);
+
+    const publicNoPerm = evaluateDecompileGate(license, {
+      usage: 'public',
+      acceptResponsibility: true,
+    });
+    assert.equal(publicNoPerm.allowed, false);
+    assert.equal(publicNoPerm.redistributable, false);
+
+    const publicPermNoAck = evaluateDecompileGate(license, {
+      usage: 'public',
+      writtenPermission: 'email-ref-2026-12-19',
+    });
+    assert.equal(publicPermNoAck.allowed, false);
+    assert.equal(publicPermNoAck.requiresDisclaimer, true);
+
+    const publicPermOk = evaluateDecompileGate(license, {
+      usage: 'public',
+      writtenPermission: 'email-ref-2026-12-19',
+      acceptResponsibility: true,
+    });
+    assert.equal(publicPermOk.allowed, true);
+    assert.equal(publicPermOk.redistributable, true);
+    assert.equal(publicPermOk.writtenPermission, 'email-ref-2026-12-19');
+    assert.equal(publicPermOk.privateOnlyMarker, null);
+    assert.equal(publicPermOk.provenanceTag, '[decompiled-source]');
+  }
+});
+

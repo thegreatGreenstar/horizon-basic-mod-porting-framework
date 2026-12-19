@@ -25,6 +25,8 @@ import { comparePaths, exists, readText, relative, sha256File, walkFiles } from 
 export const TRANSPILE_SCHEMA_VERSION = 1;
 export const TRANSPILE_KIND = 'horizon-port-transpile';
 export const TRANSPILE_GATE_KIND = 'horizon-port-transpile-gate';
+export const DECOMPILE_GATE_KIND = 'horizon-port-decompile-gate';
+export const DECOMPILE_PROVENANCE_TAG = '[decompiled-source]';
 export const TRANSPILE_USAGES = Object.freeze(['personal', 'public']);
 export const TRANSPILE_TARGETS = Object.freeze(['auto', 'content', 'native', 'wasm']);
 export const TRANSPILE_MODES = Object.freeze(['automatic', 'partial', 'scaffold-only']);
@@ -40,6 +42,11 @@ export const RESPONSIBILITY_DISCLAIMER =
   'You are solely responsible for complying with the original mod licence and obtaining written permission ' +
   'from the rightsholder before any public redistribution.';
 
+export const DECOMPILE_RESPONSIBILITY_DISCLAIMER =
+  'Operator responsibility: optional bytecode decompilation is provided as-is. ' +
+  'You are solely responsible for complying with the original mod licence and obtaining written permission ' +
+  'from the rightsholder before any public redistribution.';
+
 export const PRIVATE_ONLY_DISCLAIMER =
   'PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE: This mod licence does not permit derivative public redistribution. ' +
   'Keep all generated outputs strictly private for personal use unless you obtain explicit written permission ' +
@@ -49,6 +56,10 @@ export const TRANSPILE_AID_SUMMARY =
   'Mechanical transpilation / AST-assisted conversion aid: converts supported content, data packs, ' +
   'constants, enums, records, configs, pure helpers, registries, commands, networking, and verified Horizon ' +
   'hook bindings to save tokens and accelerate porting; never claims a finished mod when unresolved items remain.';
+
+export const DECOMPILE_AID_SUMMARY =
+  'Optional bytecode decompilation aid: runs an external JVM decompiler (Vineflower, CFR, or JDK javap) ' +
+  'into an external workspace to recover readable source for AST analysis and transpilation.';
 
 const RESTRICTIVE_TIER_SET = new Set(RESTRICTIVE_LICENSE_TIERS);
 const HEX_40_PATTERN = /^[0-9a-f]{40}$/i;
@@ -282,6 +293,20 @@ export function evaluateTranspileGate(licenseInfo, options = {}) {
       'Record ported_from = { id, version, license, url } in horizon-mod.toml for provenance.',
     ],
     reason: `Mechanical transpilation enabled for personal private use only on licence tier "${tier}".`,
+  };
+}
+
+export function evaluateDecompileGate(licenseInfo, options = {}) {
+  const base = evaluateTranspileGate(licenseInfo, options);
+  const disclaimer = base.privateOnlyMarker || (base.requiresDisclaimer && base.usage === 'personal')
+    ? `${DECOMPILE_RESPONSIBILITY_DISCLAIMER} ${PRIVATE_ONLY_DISCLAIMER}`
+    : DECOMPILE_RESPONSIBILITY_DISCLAIMER;
+  return {
+    ...base,
+    kind: DECOMPILE_GATE_KIND,
+    aidSummary: DECOMPILE_AID_SUMMARY,
+    disclaimer,
+    provenanceTag: DECOMPILE_PROVENANCE_TAG,
   };
 }
 
