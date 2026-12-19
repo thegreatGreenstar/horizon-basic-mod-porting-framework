@@ -6,7 +6,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ARCHIVE_LIMITS,
+  COMPILE_FIX_KIND,
+  COMPILE_FIX_SCHEMA_VERSION,
   EVIDENCE_AUTHORITIES,
+  EXCLUDED_AUTOFIX_CODES,
+  HANDOFF_KIND,
+  HANDOFF_SCHEMA_VERSION,
   KNOWN_EXTERNAL_TYPES,
   NESTED_ARCHIVE_MAX_DEPTH,
   ONLINE_SOURCES,
@@ -50,6 +55,11 @@ test('exported constants keep their documented values and immutability', () => {
   assert.equal(SYMBOL_TABLE_SCHEMA_VERSION, 1);
   assert.ok(Object.isFrozen(KNOWN_EXTERNAL_TYPES));
   assert.equal(KNOWN_EXTERNAL_TYPES.Block.horizonPart, 'BlockPart');
+  assert.equal(COMPILE_FIX_SCHEMA_VERSION, 1);
+  assert.equal(COMPILE_FIX_KIND, 'horizon-port-compile-fix');
+  assert.equal(HANDOFF_SCHEMA_VERSION, 1);
+  assert.equal(HANDOFF_KIND, 'horizon-port-agent-handoff');
+  assert.ok(Object.isFrozen(EXCLUDED_AUTOFIX_CODES));
 });
 
 test('readText, readJson and comparePaths handle missing and invalid input', (t) => {
