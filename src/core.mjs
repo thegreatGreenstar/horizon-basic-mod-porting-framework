@@ -27,3 +27,4 @@ export { TRANSPILE_SCHEMA_VERSION, TRANSPILE_KIND, TRANSPILE_GATE_KIND, DECOMPIL
 export { DECOMPILE_SCHEMA_VERSION, DECOMPILE_KIND, DECOMPILE_BACKENDS, DECOMPILE_LIMITS, decompileMod, decompileToText } from './core/decompile.mjs';
 export { REMAP_SCHEMA_VERSION, REMAP_KIND, REMAP_BACKENDS, REMAP_LIMITS, detectObfuscationNamespace, remapModJar } from './core/remap.mjs';
 export { COMPILE_FIX_SCHEMA_VERSION, COMPILE_FIX_KIND, COMPILE_FIX_DEFAULTS, EXCLUDED_AUTOFIX_CODES, HANDOFF_SCHEMA_VERSION, HANDOFF_KIND, applyRustDiagnosticFixes, buildAgentHandoff } from './core/compile-fix.mjs';
+export { AUTO_PORT_SCHEMA_VERSION, AUTO_PORT_KIND, AUTO_PORT_MODPACK_KIND, autoPortMod, autoPortModpack, autoPortToText } from './core/auto-port.mjs';
