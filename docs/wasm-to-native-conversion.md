@@ -31,10 +31,12 @@ compiling or executing it:
 | Start function | none |
 | Custom sections | none |
 
-Reproduce with:
+Reproduce with the CLI, which calls the same core functions as the MCP
+`validate-layout` and `inspect-wasm` tools:
 
 ```sh
-node --input-type=module -e "import { validateHmodLayout, readWasmSections } from './src/core.mjs'; console.log(validateHmodLayout('<workspace>/sample_wasm')); console.log(readWasmSections('<workspace>/sample_wasm/mod.wasm'));"
+node src/cli.mjs validate-layout <workspace>/sample_wasm --json
+node src/cli.mjs inspect-wasm <workspace>/sample_wasm/mod.wasm --json
 ```
 
 ## Feasibility classification

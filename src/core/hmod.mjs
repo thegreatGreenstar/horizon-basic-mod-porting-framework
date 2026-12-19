@@ -204,6 +204,42 @@ function validateHmodRoot(root, { sourceType, maxEntries }) {
   };
 }
 
+export function hmodLayoutToText(layout) {
+  const manifest = layout.manifest.present
+    ? [layout.manifest.id ?? 'unknown', layout.manifest.name, layout.manifest.version].filter(Boolean).join(' ')
+    : 'missing';
+  const markers = ['content', 'native', 'wasm'].filter((key) => layout.markers[key]).join(', ') || 'none';
+  const namespaces = `declared=${layout.namespaces.declared.join(', ') || 'none'} assets=${layout.namespaces.assets.join(', ') || 'none'} data=${layout.namespaces.data.join(', ') || 'none'}`;
+  const counts = [
+    `entries=${layout.counts.entries}`,
+    `files=${layout.counts.files}`,
+    `assets=${layout.counts.assets}`,
+    `data=${layout.counts.data}`,
+    `nativeMixins=${layout.counts.nativeMixins}`,
+    `nativeLoops=${layout.counts.nativeLoops}`,
+    `nativeBridges=${layout.counts.nativeBridges}`,
+    `nativeModules=${layout.counts.nativeModules}`,
+  ].join(' ');
+  const install = layout.install
+    ? `${layout.install.directory} (${layout.install.enableFile}: ${layout.install.enableLine}) trustNativeCode=${layout.install.trustNativeCode ? 'yes' : 'no'}`
+    : 'none';
+  const lines = [
+    `# Horizon .hmod layout: ${layout.sourceType}`,
+    `Valid: ${layout.valid ? 'yes' : 'no'}`,
+    `Manifest: ${manifest}`,
+    `Markers: ${markers}`,
+    `Namespaces: ${namespaces}`,
+    `Counts: ${counts}`,
+    `Install: ${install}`,
+  ];
+  if (layout.install?.warning) lines.push(`Warning: ${layout.install.warning}`);
+  lines.push('', `Errors: ${layout.errors.length}`);
+  for (const issue of layout.errors) lines.push(`- ${issue.code} ${issue.path ? `${issue.path}: ` : ''}${issue.message}`);
+  lines.push('', `Warnings: ${layout.warnings.length}`);
+  for (const issue of layout.warnings) lines.push(`- ${issue.code} ${issue.path ? `${issue.path}: ` : ''}${issue.message}`);
+  return `${lines.join('\n')}\n`;
+}
+
 // Static wasm inventory for conversion planning. The binary is read as data:
 // no module is instantiated or executed. Only the header, section table,
 // imports, exports and memory limits are decoded, which is what decides

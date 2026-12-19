@@ -32,6 +32,15 @@ const WASM_VALUE_TYPES = Object.freeze({
   0x6f: 'externref',
 });
 
+// One line, table-safe rendering for names that come from the binary.
+function wasmLabel(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').replace(/\|/g, '\\|');
+}
+
+function wasmLimits(limits) {
+  return `min=${limits.min} max=${limits.max ?? '-'} shared=${limits.shared ? 'yes' : 'no'} memory64=${limits.memory64 ? 'yes' : 'no'}`;
+}
+
 export function readWasmSections(input) {
   const buffer = Buffer.isBuffer(input)
     ? input
@@ -144,4 +153,44 @@ export function readWasmSections(input) {
       importModules: [...new Set(imports.map((entry) => entry.module))].sort(comparePaths),
     },
   };
+}
+
+export function wasmInventoryToText(inventory) {
+  const lines = [
+    '# Wasm inventory',
+    `Bytes: ${inventory.byteLength}`,
+    `Sections: ${inventory.summary.sections} (${inventory.sections.map((section) => section.name).join(', ') || 'none'})`,
+    '',
+    '| ID | Name | Size |',
+    '| --- | --- | --- |',
+  ];
+  for (const section of inventory.sections) {
+    const name = section.customName === undefined ? section.name : `${section.name} (${wasmLabel(section.customName)})`;
+    lines.push(`| ${section.id} | ${wasmLabel(name)} | ${section.size} |`);
+  }
+  lines.push('', `Imports: ${inventory.imports.length}`);
+  for (const entry of inventory.imports) {
+    const detail = entry.kind === 'function' || entry.kind === 'tag'
+      ? `type ${entry.typeIndex}`
+      : entry.kind === 'memory' || entry.kind === 'table'
+        ? wasmLimits(entry.limits)
+        : entry.kind === 'global'
+          ? `${entry.valueType} mutable=${entry.mutable ? 'yes' : 'no'}`
+          : '';
+    lines.push(`- ${wasmLabel(entry.module)}.${wasmLabel(entry.field)} (${entry.kind}${detail ? `, ${detail}` : ''})`);
+  }
+  lines.push(`Exports: ${inventory.exports.length}`);
+  for (const entry of inventory.exports) {
+    lines.push(`- ${wasmLabel(entry.field)} (${entry.kind}, index ${entry.index})`);
+  }
+  lines.push(`Memories: ${inventory.memories.length}`);
+  for (const memory of inventory.memories) {
+    const origin = memory.source === 'defined' ? `defined[${memory.index}]` : `import ${wasmLabel(memory.module)}.${wasmLabel(memory.field)}`;
+    lines.push(`- ${origin} ${wasmLimits(memory)}`);
+  }
+  const start = inventory.sections.find((section) => section.name === 'start');
+  lines.push(`Start: ${start ? `function ${start.startFunction}` : 'none'}`);
+  lines.push(`Custom sections: ${inventory.summary.customSections.map(wasmLabel).join(', ') || 'none'}`);
+  lines.push(`Import modules: ${inventory.summary.importModules.map(wasmLabel).join(', ') || 'none'}`);
+  return `${lines.join('\n')}\n`;
 }

@@ -23,6 +23,10 @@ import {
   runHorizonModCommand,
   buildEvidenceToText,
   BUILD_ACTIONS,
+  validateHmodLayout,
+  hmodLayoutToText,
+  readWasmSections,
+  wasmInventoryToText,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -60,6 +64,12 @@ Commands:
       Run cargo horizon-mod build or check with a timeout and print
       deterministic evidence. A missing cargo horizon-mod subcommand is
       reported as blocked, never as a pass.
+  validate-layout <path> [--json]
+      Validate a .hmod package layout: manifest, paths, native/wasm markers,
+      icon limits and install target. Does not read mod.wasm or run the mod.
+  inspect-wasm <path> [--json]
+      Inventory a wasm module's sections, imports, exports and memory limits
+      without instantiating or running it.
   help
       Show this help.
 
@@ -355,6 +365,30 @@ async function run(argv) {
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(buildEvidenceToText(result));
     if (result.status === 'failed' || result.status === 'timeout') process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'validate-layout') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    const input = requireInput(positional, 'validate-layout');
+    if (positional.length > 1) throw new UsageError('validate-layout: expected one input path');
+    const result = validateHmodLayout(input);
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(hmodLayoutToText(result));
+    // An invalid layout is a failed validation, like a failed build: the
+    // document is still printed, and the exit code reports the verdict.
+    if (!result.valid) process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'inspect-wasm') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    const input = requireInput(positional, 'inspect-wasm');
+    if (positional.length > 1) throw new UsageError('inspect-wasm: expected one input path');
+    if (!fs.existsSync(input)) throw new Error(`Not found: ${path.resolve(input)}`);
+    const result = readWasmSections(input);
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(wasmInventoryToText(result));
     return;
   }
 
