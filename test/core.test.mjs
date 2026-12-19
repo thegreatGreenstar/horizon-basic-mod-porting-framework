@@ -106,6 +106,12 @@ import {
   DECOMPILE_LIMITS,
   decompileMod,
   decompileToText,
+  REMAP_SCHEMA_VERSION,
+  REMAP_KIND,
+  REMAP_BACKENDS,
+  REMAP_LIMITS,
+  detectObfuscationNamespace,
+  remapModJar,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -5132,5 +5138,368 @@ console.log('public class com.example.decomptest.Main {\\n  public Main();\\n}')
   assert.match(fs.readFileSync(path.join(outDir, 'com/example/decomptest/Helper.javap.txt'), 'utf8'), /class com\.example\.decomptest\.Helper/);
   assert.match(fs.readFileSync(path.join(outDir, 'com/example/decomptest/Main.javap.txt'), 'utf8'), /class com\.example\.decomptest\.Main/);
 });
+
+// ---------------------------------------------------------------------------
+// Pre-decompile bytecode remapping (#177)
+// ---------------------------------------------------------------------------
+
+function makeObfuscatedClassBytes(majorVersion, utf8Strings) {
+  const parts = [];
+  const u16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v); return b; };
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); return b; };
+  parts.push(u32(0xcafebabe), u16(0), u16(majorVersion));
+  parts.push(u16(utf8Strings.length + 1));
+  for (const s of utf8Strings) {
+    const raw = Buffer.from(s, 'utf8');
+    parts.push(Buffer.from([1]), u16(raw.length), raw);
+  }
+  // Minimal trailing classfile header after constant pool
+  parts.push(u16(0x0021), u16(1), u16(0), u16(0), u16(0), u16(0), u16(0));
+  return Buffer.concat(parts);
+}
+
+function makeRemapTestJar(file, { id = 'remaptest', license = 'MIT', minecraft = '1.21.4', classStrings = ['com/example/remap/Main'], majorVersion = 65 } = {}) {
+  const manifest = JSON.stringify({
+    schemaVersion: 1,
+    id,
+    version: '1.0.0',
+    name: 'Remap Test',
+    license,
+    depends: { minecraft },
+  }, null, 2);
+  makeZip(file, [
+    { name: 'fabric.mod.json', data: Buffer.from(manifest, 'utf8') },
+    { name: 'com/example/remap/Main.class', data: makeObfuscatedClassBytes(majorVersion, classStrings) },
+  ]);
+  return file;
+}
+
+function listRemapTempDirs() {
+  try {
+    return fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('horizon-remap-')).sort();
+  } catch {
+    return [];
+  }
+}
+
+test('remap exports keep documented values and immutability', () => {
+  assert.equal(REMAP_SCHEMA_VERSION, 1);
+  assert.equal(REMAP_KIND, 'horizon-port-remap');
+  assert.ok(Object.isFrozen(REMAP_BACKENDS));
+  assert.deepEqual(REMAP_BACKENDS, ['auto', 'tiny-remapper', 'art']);
+  assert.ok(Object.isFrozen(REMAP_LIMITS));
+  assert.ok(REMAP_LIMITS.timeoutMs > 0);
+  assert.ok(REMAP_LIMITS.maxHeapMb > 0);
+});
+
+test('detectObfuscationNamespace identifies intermediary, srg, unobfuscated, and unknown', () => {
+  const inter = detectObfuscationNamespace({
+    symbols: ['net/minecraft/class_310', 'net/minecraft/class_310.method_1551'],
+    metadata: { depends: { minecraft: '1.21.4' } },
+  });
+  assert.equal(inter.namespace, 'intermediary');
+  assert.equal(inter.unobfuscatedVersion, false);
+
+  const srg = detectObfuscationNamespace({
+    symbols: ['net/minecraft/src/C_3391_', 'net/minecraft/src/C_3391_.m_91087_'],
+    metadata: { depends: { minecraft: '1.21.1' } },
+  });
+  assert.equal(srg.namespace, 'srg');
+
+  const unobfSym = detectObfuscationNamespace({
+    symbols: ['net/minecraft/client/Minecraft'],
+    metadata: { depends: { minecraft: '1.21.11' } },
+  });
+  assert.equal(unobfSym.namespace, 'unobfuscated');
+
+  const unobfVer = detectObfuscationNamespace({
+    symbols: [],
+    metadata: { depends: { minecraft: '~26.2' } },
+  });
+  assert.equal(unobfVer.namespace, 'unobfuscated');
+  assert.equal(unobfVer.unobfuscatedVersion, true);
+
+  const unknown = detectObfuscationNamespace({
+    symbols: [],
+    metadata: { depends: { minecraft: '1.21.4' } },
+  });
+  assert.equal(unknown.namespace, 'unknown');
+});
+
+test('remapModJar skips unobfuscated 26.1+ JARs without invoking remapper', (t) => {
+  const dir = tempDir(t);
+  const jar = makeRemapTestJar(path.join(dir, 'unobf.jar'), { minecraft: '~26.2' });
+  const res = remapModJar(jar, path.join(dir, 'out.jar'), {
+    env: { ...process.env, PATH: path.join(dir, 'nonexistent') },
+  });
+  assert.equal(res.status, 'skipped');
+  assert.equal(res.skipped, true);
+  assert.equal(res.reason, 'unobfuscated');
+  assert.equal(res.namespace, 'unobfuscated');
+  assert.equal(res.outJar, null);
+  assert.equal(res.warnings.length, 0);
+});
+
+test('remapModJar runs mock tiny-remapper and AutoRenamingTool and warns when mappings are absent', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java script uses a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const interJar = makeRemapTestJar(path.join(dir, 'inter.jar'), {
+    minecraft: '1.21.4',
+    classStrings: ['net/minecraft/class_310', 'method_1551'],
+  });
+  const srgJar = makeRemapTestJar(path.join(dir, 'srg.jar'), {
+    minecraft: '1.21.1',
+    classStrings: ['net/minecraft/src/C_3391_', 'm_91087_'],
+  });
+  // Verify inspectMod constant-pool scan detects obfuscation counts.
+  const interInspection = inspectMod(interJar);
+  assert.ok(interInspection.classes.bytecode.obfuscation);
+  const noMap = remapModJar(interJar, path.join(dir, 'nomap.jar'), {
+    inspection: { ...interInspection, symbols: ['net/minecraft/class_310'] },
+  });
+  assert.equal(noMap.status, 'skipped');
+  assert.equal(noMap.skipped, true);
+  assert.equal(noMap.reason, 'missing-mappings');
+  assert.ok(noMap.warnings.some((w) => /mappings/i.test(w)));
+
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const argsLog = path.join(dir, 'args.jsonl');
+  const fakeJava = writeNodeExecutable(binDir, 'java', `
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.5"'); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(argsLog)}, JSON.stringify(args) + '\\n');
+if (args.includes('--input')) {
+  const outIdx = args.indexOf('--output');
+  const inIdx = args.indexOf('--input');
+  if (args[inIdx + 1].includes('fail')) process.exit(2);
+  fs.copyFileSync(args[inIdx + 1], args[outIdx + 1]);
+  process.exit(0);
+}
+const jarIdx = args.indexOf('-jar');
+const inJar = args[jarIdx + 2];
+const outJar = args[jarIdx + 3];
+fs.copyFileSync(inJar, outJar);
+`);
+
+  const tinyJar = path.join(dir, 'tiny-remapper-0.10.4.jar');
+  const artJar = path.join(dir, 'AutoRenamingTool-2.0.3.jar');
+  const mapFile = path.join(dir, 'mappings.tiny');
+  const cpJar = path.join(dir, 'mc-cp.jar');
+  fs.writeFileSync(tinyJar, 'stub');
+  fs.writeFileSync(artJar, 'stub');
+  fs.writeFileSync(mapFile, 'tiny\t2\t0\tintermediary\tnamed\n');
+  fs.writeFileSync(cpJar, 'cp');
+
+  const beforeTemps = listRemapTempDirs();
+
+  // Intermediary + tiny-remapper without classpath -> warning emitted
+  const interOut = path.join(dir, 'inter-remapped.jar');
+  const interRes = remapModJar(interJar, interOut, {
+    javaPath: fakeJava,
+    remapperJar: tinyJar,
+    mappings: mapFile,
+    inspection: { ...interInspection, symbols: ['net/minecraft/class_310'] },
+  });
+  assert.equal(interRes.status, 'remapped');
+  assert.equal(interRes.backend, 'tiny-remapper');
+  assert.equal(interRes.classpathProvided, false);
+  assert.ok(interRes.warnings.some((w) => /classpath/i.test(w)));
+  assert.match(interRes.inputSha256, /^[0-9a-f]{64}$/);
+  assert.match(interRes.outputSha256, /^[0-9a-f]{64}$/);
+  assert.match(interRes.mappingsSha256, /^[0-9a-f]{64}$/);
+  assert.ok(fs.existsSync(interOut));
+
+  // SRG + ART with classpath
+  const srgOut = path.join(dir, 'srg-remapped.jar');
+  const srgInspection = inspectMod(srgJar);
+  const srgRes = remapModJar(srgJar, srgOut, {
+    javaPath: fakeJava,
+    remapperJar: artJar,
+    mappings: mapFile,
+    classpath: [cpJar],
+    inspection: { ...srgInspection, symbols: ['net/minecraft/src/C_3391_'] },
+  });
+  assert.equal(srgRes.status, 'remapped');
+  assert.equal(srgRes.backend, 'art');
+  assert.equal(srgRes.classpathProvided, true);
+
+  const recordedArgs = fs.readFileSync(argsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(recordedArgs.length, 2);
+  assert.ok(recordedArgs[0].includes('intermediary') && recordedArgs[0].includes('named'));
+  assert.ok(recordedArgs[1].includes('--ann-fix') && recordedArgs[1].includes('--ids-fix=ALL') && recordedArgs[1].includes('--lib'));
+
+  // Failure cleans up temp directory
+  const failJar = makeRemapTestJar(path.join(dir, 'fail-srg.jar'), { minecraft: '1.21.1' });
+  const failRes = remapModJar(failJar, path.join(dir, 'fail-out.jar'), {
+    javaPath: fakeJava,
+    remapperJar: artJar,
+    mappings: mapFile,
+    backend: 'art',
+  });
+  assert.equal(failRes.status, 'failed');
+  assert.equal(failRes.outJar, null);
+  assert.deepEqual(listRemapTempDirs(), beforeTemps);
+});
+
+test('decompileMod skips remapping for unobfuscated 26.1+ JARs and records remapping summary', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java script uses a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const jar = makeRemapTestJar(path.join(dir, 'unobf-decomp.jar'), { minecraft: '~26.2' });
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  writeNodeExecutable(binDir, 'javap', `
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-version') { console.log('21.0.5'); process.exit(0); }
+console.log('public class com.example.remap.Main {}');
+`);
+  const outDir = path.join(dir, 'unobf-out');
+  const res = decompileMod(jar, outDir, {
+    env: { ...process.env, PATH: binDir },
+    backend: 'javap',
+  });
+  assert.equal(res.status, 'decompiled');
+  assert.equal(res.remapping.skipped, true);
+  assert.equal(res.remapping.reason, 'unobfuscated');
+  assert.equal(res.remapping.namespace, 'unobfuscated');
+});
+
+// ---------------------------------------------------------------------------
+// Decompile -> transpile integration and Java/Kotlin AST hardening (#178)
+// ---------------------------------------------------------------------------
+
+test('parseModSourceFile skips synthetic methods, strips Kotlin Intrinsics, and parses array-wrapped Mixin annotations', () => {
+  const decompiled = `
+package com.example.decomp;
+
+@Mixin({PlayerEntity.class})
+public class PlayerTickMixin {
+  public static final int MAX_BOOST = 42;
+
+  @Inject(method = {"tick"}, at = {@At("HEAD")}, cancellable = true)
+  private void onTick(CallbackInfo ci) {
+  }
+
+  public static int clampBoost(int value) {
+    Intrinsics.checkNotNullParameter("value", "value");
+    return Math.clamp(value, 0, 42);
+  }
+
+  private static int access$000(int x) { return x; }
+  private static void lambda$tick$0() {}
+  private static int $values() { return 1; }
+  private static Object $deserializeLambda$(Object o) { return o; }
+  public static int copy$default(int a, int mask, Object marker) { return a; }
+}
+`;
+  const parsed = parseModSourceFile(decompiled, 'com/example/decomp/PlayerTickMixin.java');
+  assert.equal(parsed.constants.length, 1);
+  assert.equal(parsed.constants[0].originalName, 'MAX_BOOST');
+  assert.equal(parsed.constants[0].rustValue, '42');
+
+  assert.equal(parsed.mixins.length, 1);
+  assert.equal(parsed.mixins[0].target, 'PlayerEntity');
+  assert.equal(parsed.mixins[0].method, 'tick');
+  assert.equal(parsed.mixins[0].at, 'HEAD');
+  assert.equal(parsed.mixins[0].cancellable, true);
+
+  const names = parsed.methods.map((m) => m.originalName);
+  assert.deepEqual(names, ['onTick', 'clampBoost']);
+  const clampMethod = parsed.methods.find((m) => m.originalName === 'clampBoost');
+  assert.equal(clampMethod.transpiled, true);
+  assert.match(clampMethod.rustBody, /\.clamp\(0, 42\)/);
+});
+
+test('transpileMod wires decompileMod for bytecode-only JARs and enforces the personal-use gate', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java script uses a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const mitJar = makeRemapTestJar(path.join(dir, 'mit-bc.jar'), { id: 'mitbc', license: 'MIT', minecraft: '~26.2' });
+  const arrJar = makeRemapTestJar(path.join(dir, 'arr-bc.jar'), { id: 'arrbc', license: 'All Rights Reserved', minecraft: '~26.2' });
+
+  // Without --decompile: existing bytecode-only unresolved item points to --decompile.
+  const noDecomp = transpileMod(mitJar, path.join(dir, 'out-no-decomp'), { force: true });
+  assert.equal(noDecomp.status, 'converted');
+  assert.equal(noDecomp.decompilation, null);
+  const bcItem = noDecomp.unresolvedItems.find((u) => u.kind === 'bytecode');
+  assert.ok(bcItem);
+  assert.match(bcItem.reason, /--decompile/);
+
+  // Closed-source JAR without usage prompt fails closed.
+  const arrBlocked = transpileMod(arrJar, path.join(dir, 'out-arr-blocked'), { decompile: true, force: true });
+  assert.equal(arrBlocked.status, 'blocked');
+  assert.equal(arrBlocked.gate.requiresUsagePrompt, true);
+
+  // Mock Vineflower decompiler emitting Java source with constant, pure helper, and array-wrapped Mixin.
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const fakeJava = writeNodeExecutable(binDir, 'java', `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.5"'); process.exit(0); }
+const outDir = args[args.length - 1];
+const pkgDir = path.join(outDir, 'com/example/remap');
+fs.mkdirSync(pkgDir, { recursive: true });
+fs.writeFileSync(path.join(pkgDir, 'Main.java'), \`
+package com.example.remap;
+@Mixin({PlayerEntity.class})
+public class Main {
+  public static final int SPEED_LIMIT = 10;
+  @Inject(method = {"tick"}, at = {@At("HEAD")})
+  private void onTick(CallbackInfo ci) {}
+  public static int addBonus(int x) { return x + 2; }
+}
+\`);
+`);
+  const vfJar = path.join(dir, 'vineflower-1.12.0.jar');
+  fs.writeFileSync(vfJar, 'stub');
+
+  const outMit = path.join(dir, 'out-mit-decomp');
+  const mitRes = transpileMod(mitJar, outMit, {
+    decompile: true,
+    decompiler: 'vineflower',
+    vineflowerJar: vfJar,
+    javaBin: fakeJava,
+    force: true,
+  });
+  assert.equal(mitRes.status, 'converted');
+  assert.ok(mitRes.decompilation);
+  assert.equal(mitRes.decompilation.status, 'decompiled');
+  assert.equal(mitRes.decompilation.backend, 'vineflower');
+  assert.equal(mitRes.decompilation.decompiledFileCount, 1);
+  assert.equal(mitRes.converted.constants, 1);
+  assert.equal(mitRes.converted.transpiledMethods, 1);
+  assert.equal(mitRes.unresolvedItems.some((u) => u.kind === 'bytecode'), false);
+  const portingMd = fs.readFileSync(path.join(outMit, 'PORTING.md'), 'utf8');
+  assert.match(portingMd, /## Decompilation/);
+  assert.match(portingMd, /\[decompiled-source\]/);
+
+  // Closed-source personal-use succeeds and stamps PRIVATE-USE-ONLY banner.
+  const outArr = path.join(dir, 'out-arr-personal');
+  const arrRes = transpileMod(arrJar, outArr, {
+    decompile: true,
+    decompiler: 'vineflower',
+    vineflowerJar: vfJar,
+    javaBin: fakeJava,
+    usage: 'personal',
+    acceptResponsibility: true,
+    force: true,
+  });
+  assert.equal(arrRes.status, 'converted');
+  assert.equal(arrRes.decompilation.privateUseOnly, true);
+  assert.match(fs.readFileSync(path.join(outArr, 'PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
+});
+
+
 
 

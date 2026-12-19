@@ -45,9 +45,13 @@ licence decision against [docs/policy.md](../../docs/policy.md):
   - Personal usage requires explicit responsibility acceptance
     (`--accept-responsibility`) and attaches a mandatory
     `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` marker to generated files.
-  - Optional external bytecode decompilation (`--decompile`) follows the same
-    fail-closed gate (`evaluateDecompileGate()`). Keep decompiled source in
-    the external workspace only and tag derived notes `[decompiled-source]`.
+  - Optional external bytecode decompilation (`horizon-port decompile` or
+    `horizon-port transpile --decompile`, MCP `decompile` or `transpile` with
+    `decompile: true`) follows the same fail-closed gate
+    (`evaluateDecompileGate()`). For 1.21.x obfuscated JARs, pass
+    `--remapper-jar` and `--mappings`; unobfuscated 26.1+ JARs skip remapping
+    automatically. Keep decompiled source in the external workspace only and
+    tag derived notes `[decompiled-source]`.
 - Never vendor, copy or closely paraphrase Horizon-Translator code, and never
   copy Horizon source without checking its licence.
 
