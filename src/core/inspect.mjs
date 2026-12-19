@@ -608,10 +608,47 @@ function scanBytecode(root, nestedRoots = []) {
   };
 }
 
+// Well-known shaded or bundled third-party library package prefixes.
+// Matched by exact package name or dot-separated child prefix so class counts
+// do not conflate bundled library code with mod-owned classes.
+export const LIBRARY_PACKAGE_PREFIXES = Object.freeze([
+  'blue.endless.jankson',
+  'com.electronwill.nightconfig',
+  'com.google',
+  'com.llamalad7.mixinextras',
+  'com.terraformersmc.modmenu',
+  'dev.architectury',
+  'dev.isxander.yacl3',
+  'io.netty',
+  'it.unimi.dsi.fastutil',
+  'kotlin',
+  'kotlinx',
+  'me.shedaniel',
+  'net.fabricmc',
+  'net.minecraftforge',
+  'net.neoforged',
+  'org.apache',
+  'org.jetbrains',
+  'org.objectweb.asm',
+  'org.quiltmc',
+  'org.slf4j',
+  'org.spongepowered.asm',
+]);
+
+export function isLibraryPackage(pkg) {
+  if (!pkg || pkg === '(root)') return false;
+  for (const prefix of LIBRARY_PACKAGE_PREFIXES) {
+    if (pkg === prefix || pkg.startsWith(`${prefix}.`)) return true;
+  }
+  return false;
+}
+
 export function scanClasses(root, sourceType, nestedRoots = []) {
   const byPackage = {};
   const origins = [];
   let total = 0;
+  let modOwned = 0;
+  let nestedOrLibrary = 0;
   const scan = (base, origin, want) => {
     const originByPackage = {};
     let originTotal = 0;
@@ -623,7 +660,14 @@ export function scanClasses(root, sourceType, nestedRoots = []) {
       const parts = rel.split('/');
       const pkg = parts.slice(0, Math.max(0, parts.length - 1)).join('.') || '(root)';
       byPackage[pkg] = (byPackage[pkg] ?? 0) + 1;
-      if (origin) originByPackage[pkg] = (originByPackage[pkg] ?? 0) + 1;
+      if (origin) {
+        originByPackage[pkg] = (originByPackage[pkg] ?? 0) + 1;
+        nestedOrLibrary += 1;
+      } else if (isLibraryPackage(pkg)) {
+        nestedOrLibrary += 1;
+      } else {
+        modOwned += 1;
+      }
     });
     if (origin) origins.push({ origin, total: originTotal, byPackage: Object.fromEntries(sortedObjectEntries(originByPackage)) });
   };
@@ -633,7 +677,7 @@ export function scanClasses(root, sourceType, nestedRoots = []) {
   const bytecode = sourceType === 'archive' || nestedRoots.length
     ? scanBytecode(root, nestedRoots)
     : { scanned: 0, errors: [], events: [], signals: [], annotations: {} };
-  return { total, byPackage: Object.fromEntries(sortedObjectEntries(byPackage)), origins, bytecode };
+  return { total, modOwned, nestedOrLibrary, byPackage: Object.fromEntries(sortedObjectEntries(byPackage)), origins, bytecode };
 }
 
 const EVENT_PATTERNS = [
