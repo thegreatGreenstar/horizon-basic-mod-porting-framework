@@ -43,11 +43,13 @@ export const DECOMPILE_LIMITS = Object.freeze({
   probeTimeoutMs: 5000,
 });
 
-const PRIVATE_SOURCE_HEADER = [
-  '// PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE',
-  `// Provenance: ${DECOMPILE_PROVENANCE_TAG} (personal use only; do not redistribute without written permission)`,
-  '',
-].join('\n');
+function privateSourceHeader() {
+  return [
+    '// PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE',
+    `// Provenance: ${DECOMPILE_PROVENANCE_TAG} (personal use only; do not redistribute without written permission)`,
+    '',
+  ].join('\n');
+}
 
 const STAMPABLE_EXTS = new Set(['.java', '.kt', '.javap.txt']);
 const TEXT_NORMALIZE_EXTS = new Set(['.java', '.kt', '.txt', '.md']);
@@ -366,7 +368,7 @@ function validateAndCollectOutput(stagingOut, { roots, privateUseOnly, limits })
         const raw = fs.readFileSync(full, 'utf8');
         let normalized = normalizeTimestamps(redactRootsText(raw.replace(/\r\n?/g, '\n'), roots));
         if (privateUseOnly && isStampableSource(rel) && !normalized.startsWith('// PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE')) {
-          normalized = `${PRIVATE_SOURCE_HEADER}${normalized}`;
+          normalized = `${privateSourceHeader()}${normalized}`;
         }
         fs.writeFileSync(full, normalized, 'utf8');
       }

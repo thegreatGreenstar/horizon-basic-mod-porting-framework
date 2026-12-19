@@ -5172,5 +5172,135 @@ console.log('public class com.example.remap.Main {}');
   assert.equal(res.remapping.namespace, 'unobfuscated');
 });
 
+// ---------------------------------------------------------------------------
+// Decompile -> transpile integration and Java/Kotlin AST hardening (#178)
+// ---------------------------------------------------------------------------
+
+test('parseModSourceFile skips synthetic methods, strips Kotlin Intrinsics, and parses array-wrapped Mixin annotations', () => {
+  const decompiled = `
+package com.example.decomp;
+
+@Mixin({PlayerEntity.class})
+public class PlayerTickMixin {
+  public static final int MAX_BOOST = 42;
+
+  @Inject(method = {"tick"}, at = {@At("HEAD")}, cancellable = true)
+  private void onTick(CallbackInfo ci) {
+  }
+
+  public static int clampBoost(int value) {
+    Intrinsics.checkNotNullParameter("value", "value");
+    return Math.clamp(value, 0, 42);
+  }
+
+  private static int access$000(int x) { return x; }
+  private static void lambda$tick$0() {}
+  private static int $values() { return 1; }
+  private static Object $deserializeLambda$(Object o) { return o; }
+  public static int copy$default(int a, int mask, Object marker) { return a; }
+}
+`;
+  const parsed = parseModSourceFile(decompiled, 'com/example/decomp/PlayerTickMixin.java');
+  assert.equal(parsed.constants.length, 1);
+  assert.equal(parsed.constants[0].originalName, 'MAX_BOOST');
+  assert.equal(parsed.constants[0].rustValue, '42');
+
+  assert.equal(parsed.mixins.length, 1);
+  assert.equal(parsed.mixins[0].target, 'PlayerEntity');
+  assert.equal(parsed.mixins[0].method, 'tick');
+  assert.equal(parsed.mixins[0].at, 'HEAD');
+  assert.equal(parsed.mixins[0].cancellable, true);
+
+  const names = parsed.methods.map((m) => m.originalName);
+  assert.deepEqual(names, ['onTick', 'clampBoost']);
+  const clampMethod = parsed.methods.find((m) => m.originalName === 'clampBoost');
+  assert.equal(clampMethod.transpiled, true);
+  assert.match(clampMethod.rustBody, /\.clamp\(0, 42\)/);
+});
+
+test('transpileMod wires decompileMod for bytecode-only JARs and enforces the personal-use gate', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java script uses a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const mitJar = makeRemapTestJar(path.join(dir, 'mit-bc.jar'), { id: 'mitbc', license: 'MIT', minecraft: '~26.2' });
+  const arrJar = makeRemapTestJar(path.join(dir, 'arr-bc.jar'), { id: 'arrbc', license: 'All Rights Reserved', minecraft: '~26.2' });
+
+  // Without --decompile: existing bytecode-only unresolved item points to --decompile.
+  const noDecomp = transpileMod(mitJar, path.join(dir, 'out-no-decomp'), { force: true });
+  assert.equal(noDecomp.status, 'converted');
+  assert.equal(noDecomp.decompilation, null);
+  const bcItem = noDecomp.unresolvedItems.find((u) => u.kind === 'bytecode');
+  assert.ok(bcItem);
+  assert.match(bcItem.reason, /--decompile/);
+
+  // Closed-source JAR without usage prompt fails closed.
+  const arrBlocked = transpileMod(arrJar, path.join(dir, 'out-arr-blocked'), { decompile: true, force: true });
+  assert.equal(arrBlocked.status, 'blocked');
+  assert.equal(arrBlocked.gate.requiresUsagePrompt, true);
+
+  // Mock Vineflower decompiler emitting Java source with constant, pure helper, and array-wrapped Mixin.
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const fakeJava = writeNodeExecutable(binDir, 'java', `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.5"'); process.exit(0); }
+const outDir = args[args.length - 1];
+const pkgDir = path.join(outDir, 'com/example/remap');
+fs.mkdirSync(pkgDir, { recursive: true });
+fs.writeFileSync(path.join(pkgDir, 'Main.java'), \`
+package com.example.remap;
+@Mixin({PlayerEntity.class})
+public class Main {
+  public static final int SPEED_LIMIT = 10;
+  @Inject(method = {"tick"}, at = {@At("HEAD")})
+  private void onTick(CallbackInfo ci) {}
+  public static int addBonus(int x) { return x + 2; }
+}
+\`);
+`);
+  const vfJar = path.join(dir, 'vineflower-1.12.0.jar');
+  fs.writeFileSync(vfJar, 'stub');
+
+  const outMit = path.join(dir, 'out-mit-decomp');
+  const mitRes = transpileMod(mitJar, outMit, {
+    decompile: true,
+    decompiler: 'vineflower',
+    vineflowerJar: vfJar,
+    javaBin: fakeJava,
+    force: true,
+  });
+  assert.equal(mitRes.status, 'converted');
+  assert.ok(mitRes.decompilation);
+  assert.equal(mitRes.decompilation.status, 'decompiled');
+  assert.equal(mitRes.decompilation.backend, 'vineflower');
+  assert.equal(mitRes.decompilation.decompiledFileCount, 1);
+  assert.equal(mitRes.converted.constants, 1);
+  assert.equal(mitRes.converted.transpiledMethods, 1);
+  assert.equal(mitRes.unresolvedItems.some((u) => u.kind === 'bytecode'), false);
+  const portingMd = fs.readFileSync(path.join(outMit, 'PORTING.md'), 'utf8');
+  assert.match(portingMd, /## Decompilation/);
+  assert.match(portingMd, /\[decompiled-source\]/);
+
+  // Closed-source personal-use succeeds and stamps PRIVATE-USE-ONLY banner.
+  const outArr = path.join(dir, 'out-arr-personal');
+  const arrRes = transpileMod(arrJar, outArr, {
+    decompile: true,
+    decompiler: 'vineflower',
+    vineflowerJar: vfJar,
+    javaBin: fakeJava,
+    usage: 'personal',
+    acceptResponsibility: true,
+    force: true,
+  });
+  assert.equal(arrRes.status, 'converted');
+  assert.equal(arrRes.decompilation.privateUseOnly, true);
+  assert.match(fs.readFileSync(path.join(outArr, 'PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
+});
+
+
 
 
