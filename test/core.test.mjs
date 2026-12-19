@@ -84,6 +84,12 @@ import {
   RESTRICTIVE_LICENSE_TIERS,
   RESPONSIBILITY_DISCLAIMER,
   PRIVATE_ONLY_DISCLAIMER,
+  AST_IR_SCHEMA_VERSION,
+  PARSER_BACKENDS,
+  TREE_SITTER_LIMITS,
+  tokenizeModSource,
+  parseGenericType,
+  runTreeSitterAdapter,
   parseModSourceFile,
   evaluateTranspileGate,
   evaluateDecompileGate,
@@ -2446,7 +2452,12 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   assert.equal(probe.schemaVersion, 1);
   assert.equal(probe.kind, 'horizon-port-env-probe');
   assert.deepEqual(Object.keys(probe).sort(), [
-    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'paths', 'platform', 'readiness', 'schemaVersion', 'summary', 'tools',
+    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'summary', 'tools',
+  ]);
+  assert.deepEqual(Object.keys(probe.parsers).sort(), ['javac', 'treeSitter']);
+  assert.deepEqual(Object.keys(probe.parsers.javac).sort(), ['available', 'major', 'version']);
+  assert.deepEqual(Object.keys(probe.parsers.treeSitter).sort(), [
+    'available', 'configured', 'grammarDirConfigured', 'grammarDirExists', 'grammarDirLabel', 'label', 'version',
   ]);
   assert.deepEqual(Object.keys(probe.decompile).sort(), [
     'availableBackends', 'jars', 'javaMajor', 'javaRaw', 'javapAvailable', 'remapperReady', 'vineflowerJavaOk',
@@ -4175,6 +4186,194 @@ test('parseModSourceFile mechanically extracts Java and Kotlin AST structures an
   assert.equal(parsedKt.methods.length, 1);
   assert.equal(parsedKt.methods[0].transpiled, true);
   assert.equal(parsedKt.methods[0].rustBody, 'r * 2');
+});
+
+test('probeHorizonEnv reports optional tree-sitter and javac availability with redacted paths', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock parser scripts use a POSIX shell shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const binDir = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  const grammarDir = path.join(home, 'grammars');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(grammarDir, { recursive: true });
+  const writeExe = (name, body) => {
+    const file = path.join(binDir, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  writeExe('javac', 'echo "javac 21.0.5"');
+  const tsBin = writeExe('tree-sitter', 'echo "tree-sitter 0.24.0"');
+
+  const env = {
+    PATH: binDir,
+    HOME: home,
+    HORIZON_TREE_SITTER_GRAMMAR_DIR: grammarDir,
+  };
+  const probe = probeHorizonEnv({ env });
+  assert.equal(probe.parsers.javac.available, true);
+  assert.equal(probe.parsers.javac.major, 21);
+  assert.equal(probe.parsers.treeSitter.available, true);
+  assert.equal(probe.parsers.treeSitter.version, 'tree-sitter 0.24.0');
+  assert.equal(probe.parsers.treeSitter.grammarDirConfigured, true);
+  assert.equal(probe.parsers.treeSitter.grammarDirExists, true);
+  assert.equal(probe.parsers.treeSitter.grammarDirLabel, '<home>/grammars');
+  assert.ok(!probe.parsers.treeSitter.label.includes(dir), 'binary label must be redacted');
+  assert.match(probeHorizonEnvToText(probe), /Parsers:/);
+  assert.match(probeHorizonEnvToText(probe), /tree-sitter: available/);
+  assert.match(probeHorizonEnvToText(probe), /javac: available \(major=21\)/);
+
+  const explicit = probeHorizonEnv({ env: { PATH: '', HOME: home }, treeSitterBin: tsBin });
+  assert.equal(explicit.parsers.treeSitter.available, true);
+  assert.equal(explicit.parsers.treeSitter.configured, true);
+});
+
+test('parseModSourceFile emits normalized AST IR for nested generics, inner classes, annotations, lambdas, and Kotlin objects', () => {
+  assert.equal(AST_IR_SCHEMA_VERSION, 1);
+  assert.deepEqual(PARSER_BACKENDS, ['builtin', 'tree-sitter', 'auto']);
+  assert.ok(TREE_SITTER_LIMITS.timeoutMs > 0);
+
+  const generic = parseGenericType('Map<String, List<BlockPos>>');
+  assert.equal(generic.name, 'Map');
+  assert.equal(generic.args.length, 2);
+  assert.equal(generic.args[0].name, 'String');
+  assert.equal(generic.args[1].name, 'List');
+  assert.equal(generic.args[1].args[0].name, 'BlockPos');
+
+  const javaSrc = `
+    package dev.example.ir;
+    import static java.lang.Math.max;
+    import java.util.List;
+    import java.util.Map;
+
+    @SuppressWarnings("unchecked")
+    public sealed class Outer extends BaseNode implements Runnable {
+      public static final int LIMIT = 4;
+
+      @Deprecated
+      public static final class Inner {
+        public Map<String, List<Integer>> index(Object input) {
+          if (input instanceof String s) {
+            List<String> items = List.of(s);
+            items.forEach(item -> {});
+          }
+          return Map.of();
+        }
+      }
+
+      public static int grade(int score) {
+        return switch (score) {
+          case 1 -> 10;
+          default -> 0;
+        };
+      }
+    }
+  `;
+  const tokens = tokenizeModSource(javaSrc);
+  assert.ok(tokens.length > 20);
+  const parsedJava = parseModSourceFile(javaSrc, 'src/main/java/dev/example/ir/Outer.java');
+  assert.equal(parsedJava.irVersion, 1);
+  assert.equal(parsedJava.parserBackendRequested, 'builtin');
+  assert.equal(parsedJava.parserBackendUsed, 'builtin');
+  assert.equal(parsedJava.parserFallbackReason, null);
+  assert.deepEqual(parsedJava.staticImports, ['java.lang.Math.max']);
+  assert.equal(parsedJava.hasSwitchExpressions, true);
+  assert.equal(parsedJava.hasPatternInstanceof, true);
+  assert.ok(parsedJava.lambdas >= 3);
+  assert.ok(parsedJava.tokenCount === tokens.length);
+
+  const outerType = parsedJava.types.find((t) => t.name === 'Outer');
+  const innerType = parsedJava.types.find((t) => t.name === 'Inner');
+  assert.ok(outerType, 'Outer class must be extracted');
+  assert.equal(outerType.parentType, null);
+  assert.deepEqual(outerType.extends, ['BaseNode']);
+  assert.deepEqual(outerType.implements, ['Runnable']);
+  assert.deepEqual(outerType.annotations, ['SuppressWarnings']);
+  assert.ok(innerType, 'Inner nested class must be extracted');
+  assert.equal(innerType.parentType, 'Outer');
+  assert.deepEqual(innerType.annotations, ['Deprecated']);
+  assert.ok(parsedJava.methods.some((m) => m.originalName === 'index' && m.rawReturnType === 'Map<String, List<Integer>>'));
+
+  const ktSrc = `
+    package dev.example.ktir
+    data class Entry(val id: String, val tags: List<String> = emptyList())
+    class Holder {
+      companion object {
+        const val VERSION: Int = 2
+      }
+      object Nested {
+        fun twice(n: Int): Int = n * 2
+      }
+    }
+  `;
+  const parsedKt = parseModSourceFile(ktSrc, 'src/main/kotlin/dev/example/ktir/Holder.kt');
+  assert.equal(parsedKt.irVersion, 1);
+  assert.ok(parsedKt.types.some((t) => t.kind === 'data class' && t.name === 'Entry'));
+  assert.ok(parsedKt.types.some((t) => t.kind === 'companion object' && t.parentType === 'Holder'));
+  assert.ok(parsedKt.types.some((t) => t.kind === 'object' && t.name === 'Nested' && t.parentType === 'Holder'));
+});
+
+test('runTreeSitterAdapter and parseModSourceFile support mock tree-sitter backend and fall back cleanly', (t) => {
+  const sample = 'package dev.example; public class Sample { public static int one() { return 1; } }';
+
+  // Absent binary falls back cleanly to builtin
+  const missing = runTreeSitterAdapter(sample, 'Sample.java', { env: { PATH: '' }, treeSitterBin: null });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.backend, 'builtin');
+  assert.match(missing.reason, /not found/i);
+
+  const autoFallback = parseModSourceFile(sample, 'Sample.java', {
+    parserBackend: 'auto',
+    env: { PATH: '' },
+    treeSitterBin: null,
+  });
+  assert.equal(autoFallback.parserBackendRequested, 'auto');
+  assert.equal(autoFallback.parserBackendUsed, 'builtin');
+  assert.ok(autoFallback.parserFallbackReason);
+
+  // Injected runner succeeds and records tree-sitter backend
+  const withRunner = parseModSourceFile(sample, 'Sample.java', {
+    parserBackend: 'tree-sitter',
+    treeSitterRunner: () => ({ ok: true, cst: '(program (class_declaration))' }),
+  });
+  assert.equal(withRunner.parserBackendRequested, 'tree-sitter');
+  assert.equal(withRunner.parserBackendUsed, 'tree-sitter');
+  assert.equal(withRunner.parserFallbackReason, null);
+  assert.equal(withRunner.treeSitterCst, '(program (class_declaration))');
+
+  // Injected runner throwing falls back to builtin
+  const throwingRunner = parseModSourceFile(sample, 'Sample.java', {
+    parserBackend: 'tree-sitter',
+    treeSitterRunner: () => { throw new Error('boom'); },
+  });
+  assert.equal(throwingRunner.parserBackendUsed, 'builtin');
+  assert.match(throwingRunner.parserFallbackReason, /boom/);
+
+  assert.throws(() => parseModSourceFile(sample, 'Sample.java', { parserBackend: 'invalid' }), /Invalid parser backend/);
+
+  // Real mock POSIX script for tree-sitter CLI (success + timeout)
+  if (process.platform !== 'win32') {
+    const dir = tempDir(t);
+    const okScript = path.join(dir, 'ts-ok');
+    fs.writeFileSync(okScript, '#!/bin/sh\necho "(program)"\n', { mode: 0o755 });
+    const okRes = runTreeSitterAdapter(sample, 'Sample.java', { treeSitterBin: okScript, env: { PATH: '' } });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.backend, 'tree-sitter');
+    assert.match(okRes.cst, /\(program\)/);
+
+    const slowScript = path.join(dir, 'ts-slow');
+    fs.writeFileSync(slowScript, '#!/bin/sh\n/bin/sleep 2\n', { mode: 0o755 });
+    const slowRes = runTreeSitterAdapter(sample, 'Sample.java', {
+      treeSitterBin: slowScript,
+      env: { PATH: '' },
+      timeoutMs: 100,
+    });
+    assert.equal(slowRes.ok, false);
+    assert.equal(slowRes.backend, 'builtin');
+    assert.match(slowRes.reason, /timed out/i);
+  }
 });
 
 test('transpileMod achieves full automatic conversion on content and pure-logic wasm mods and proves token savings across loaders', (t) => {

@@ -59,10 +59,11 @@ on those platforms.
 | `schemaVersion` | integer | Contract version, currently `1`. |
 | `kind` | string | Always `horizon-port-env-probe`. |
 | `platform` | object | `os` (`process.platform`), `arch` (`process.arch`) and `node` (`process.version`). |
-| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`. |
+| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`, `javac`, `tree-sitter`. |
 | `cargoHorizonMod` | object | Result of `cargo horizon-mod --help`. |
 | `horizon` | object | `launcher` and `rust` probe results. |
 | `decompile` | object | Optional Java runtime major version, `javap` fallback status, and configured decompiler/remapper JAR probes. |
+| `parsers` | object | Optional `tree-sitter` and `javac` parser adapter availability with redacted paths. |
 | `paths` | object | Resolved directories and the SDK base. |
 | `readiness` | object | `inspect`, `build` and `launch` readiness with missing items. |
 | `summary` | object | Boolean readiness copies and installed mod entry counts. |
@@ -137,6 +138,28 @@ configured via options or environment variables:
 | `remapperReady` | boolean | `true` when `java` is found and the configured remapper JAR exists. |
 
 Adding `decompile` is additive and keeps `schemaVersion: 1`.
+
+## `parsers`
+
+Optional external AST parser and syntax-checker availability. `tree-sitter`
+[TREE-SITTER] is discovered on `PATH` or via `HORIZON_TREE_SITTER_BIN`
+(`treeSitterBin` option). Optional prebuilt grammar directories can be set via
+`HORIZON_TREE_SITTER_GRAMMAR_DIR` (`treeSitterGrammarDir` option).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `treeSitter.available` | boolean | `true` when `tree-sitter` was found on `PATH` or configured binary exists. |
+| `treeSitter.configured` | boolean | `true` when `HORIZON_TREE_SITTER_BIN` or `treeSitterBin` was explicitly set. |
+| `treeSitter.label` | string or null | Redacted binary label (`<game>`, `<horizon>`, `<data>`, `<home>` relative or bare filename). |
+| `treeSitter.version` | string or null | First line of `tree-sitter --version` when discovered on `PATH`. |
+| `treeSitter.grammarDirConfigured` | boolean | `true` when `HORIZON_TREE_SITTER_GRAMMAR_DIR` or `treeSitterGrammarDir` was set. |
+| `treeSitter.grammarDirExists` | boolean | `true` when the configured grammar directory exists. |
+| `treeSitter.grammarDirLabel` | string or null | Redacted grammar directory label or `null`. |
+| `javac.available` | boolean | `true` when `javac` was found on `PATH`. |
+| `javac.version` | string or null | First line of `javac -version` or `null`. |
+| `javac.major` | integer or null | Parsed major version from `javac -version` or `null`. |
+
+Adding `parsers` and the `javac`/`tree-sitter` tool entries is additive and keeps `schemaVersion: 1`.
 
 ## `paths`
 

@@ -464,7 +464,7 @@ function createPathClaims() {
   };
 }
 
-function collectSourceAst(root, { origin = 'source' } = {}) {
+function collectSourceAst(root, { origin = 'source', ...parserOptions } = {}) {
   const files = [];
   walkFiles(root, (file) => {
     if (/\.(java|kt)$/i.test(file)) files.push(file);
@@ -475,6 +475,7 @@ function collectSourceAst(root, { origin = 'source' } = {}) {
   let sourceBytes = 0;
   let sourceLines = 0;
   const parsedFiles = [];
+  const parserBackendsUsed = new Set();
 
   for (const file of bounded) {
     const stat = fs.statSync(file);
@@ -484,7 +485,9 @@ function collectSourceAst(root, { origin = 'source' } = {}) {
     sourceBytes += Buffer.byteLength(text, 'utf8');
     sourceLines += text.split(/\r?\n/).length;
     const relPath = relative(root, file);
-    parsedFiles.push(parseModSourceFile(text, relPath));
+    const parsed = parseModSourceFile(text, relPath, parserOptions);
+    parserBackendsUsed.add(parsed.parserBackendUsed ?? 'builtin');
+    parsedFiles.push(parsed);
   }
 
   const tagOrigin = (items) => items.map((item) => ({ ...item, origin }));
@@ -551,6 +554,8 @@ function collectSourceAst(root, { origin = 'source' } = {}) {
     sourceFileCount: parsedFiles.length,
     sourceBytes,
     sourceLines,
+    parserBackendUsed: parserBackendsUsed.size > 0 ? [...parserBackendsUsed].sort() : ['builtin'],
+    parsedFiles,
     constants: sortByKey(constants, (c) => `${c.rustName}:${c.file}`),
     enums: sortByKey(enums, (e) => `${e.rustName}:${e.file}`),
     records: sortByKey(records, (r) => `${r.rustName}:${r.file}`),
@@ -965,7 +970,14 @@ export function transpileMod(input, outDir, options = {}) {
   let decompilation = null;
 
   try {
-    let astSummary = collectSourceAst(mat.root, { origin: 'source' });
+    const parserOptions = {
+      parserBackend: options.parserBackend,
+      treeSitterBin: options.treeSitterBin,
+      treeSitterGrammarDir: options.treeSitterGrammarDir,
+      treeSitterRunner: options.treeSitterRunner,
+      timeoutMs: options.timeoutMs,
+    };
+    let astSummary = collectSourceAst(mat.root, { origin: 'source', ...parserOptions });
     const decompileMode = options.decompile === true || options.decompile === 'auto' ? options.decompile : false;
     if (decompileMode && astSummary.sourceFileCount === 0 && (inspection.classes?.modOwned ?? 0) > 0) {
       decompTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-transpile-decomp-'));
@@ -992,7 +1004,7 @@ export function transpileMod(input, outDir, options = {}) {
         force: true,
       });
       if (decompRes.status === 'decompiled') {
-        const decompAst = collectSourceAst(decompOutDir, { origin: 'decompiled-source' });
+        const decompAst = collectSourceAst(decompOutDir, { origin: 'decompiled-source', ...parserOptions });
         if (decompAst.sourceFileCount > 0) {
           astSummary = decompAst;
         }
@@ -1366,6 +1378,7 @@ export function transpileMod(input, outDir, options = {}) {
         payloads: astSummary.payloads.length,
         keybinds: astSummary.keybinds.length,
       },
+      parserBackendUsed: astSummary.parserBackendUsed,
       unresolvedItems,
     }, null, 2)}\n`;
     writeGenerated('translation-report.json', reportJson);
@@ -1424,6 +1437,7 @@ export function transpileMod(input, outDir, options = {}) {
         payloads: astSummary.payloads.length,
         keybinds: astSummary.keybinds.length,
       },
+      parserBackendUsed: astSummary.parserBackendUsed,
       unresolvedItems,
       files: records.map((record) => record.path),
       digests: Object.fromEntries(records.map((record) => [record.path, record.sha256])),
