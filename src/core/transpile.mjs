@@ -23,6 +23,7 @@ import {
 import { buildSymbolTable } from './symbol-table.mjs';
 import { estimateStatementsTokenSavings, translateMethodBody } from './rust-codegen.mjs';
 import { lowerRegistries, renderRegistriesWithPartsRs } from './lower-registries.mjs';
+import { lowerApis } from './lower-apis.mjs';
 import { mapJavaToHorizon } from './mapping.mjs';
 import { createParityPlan } from './parity.mjs';
 import { comparePaths, exists, readText, relative, sha256File, walkFiles } from './shared.mjs';
@@ -1219,7 +1220,16 @@ export function transpileMod(input, outDir, options = {}) {
         });
       }
     }
+    const apiLowering = lowerApis({
+      modId: hmodId,
+      side,
+      parsedFiles: astSummary.parsedFiles,
+      sourceTextsByFile: astSummary.sourceTextsByFile,
+    });
     for (const item of registryLowering.unresolvedItems) {
+      unresolvedItems.push(item);
+    }
+    for (const item of apiLowering.unresolvedItems) {
       unresolvedItems.push(item);
     }
     unresolvedItems.sort((a, b) => comparePaths(a.kind, b.kind) || comparePaths(a.source, b.source));
@@ -1261,17 +1271,30 @@ export function transpileMod(input, outDir, options = {}) {
         writeGenerated('src/generated/helpers.rs', renderHelpersRs(transpiledMethods));
         subMods.push('helpers');
       }
-      if (astSummary.configs.length) {
+      if (apiLowering.modules.config) {
+        writeGenerated('src/generated/config.rs', apiLowering.modules.config);
+        subMods.push('config');
+      } else if (astSummary.configs.length) {
         writeGenerated('src/generated/config.rs', renderConfigRs(hmodId, astSummary.configs));
         subMods.push('config');
       }
-      if (astSummary.commands.length) {
+      if (apiLowering.modules.commands) {
+        writeGenerated('src/generated/commands.rs', apiLowering.modules.commands);
+        subMods.push('commands');
+      } else if (astSummary.commands.length) {
         writeGenerated('src/generated/commands.rs', renderCommandsRs(astSummary.commands));
         subMods.push('commands');
       }
-      if (astSummary.payloads.length) {
+      if (apiLowering.modules.networking) {
+        writeGenerated('src/generated/networking.rs', apiLowering.modules.networking);
+        subMods.push('networking');
+      } else if (astSummary.payloads.length) {
         writeGenerated('src/generated/networking.rs', renderNetworkingRs(astSummary.payloads));
         subMods.push('networking');
+      }
+      if (apiLowering.modules.keybinds) {
+        writeGenerated('src/generated/keybinds.rs', apiLowering.modules.keybinds);
+        subMods.push('keybinds');
       }
       if (registryLowering.entries.length || registryLowering.parts.length) {
         writeGenerated(

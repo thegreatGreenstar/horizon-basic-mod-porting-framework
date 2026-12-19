@@ -102,6 +102,12 @@ import {
   extractRegistryEntries,
   extractClassOverrides,
   lowerRegistries,
+  API_LOWERING_SCHEMA_VERSION,
+  extractConfigSchemas,
+  extractNetworkingPayloads,
+  extractBrigadierCommands,
+  extractKeyMappings,
+  lowerApis,
   tokenizeModSource,
   parseGenericType,
   runTreeSitterAdapter,
@@ -5868,6 +5874,122 @@ public class PedestalBlock extends BlockEntity {
   const layout = validateHmodLayout(out1);
   assert.equal(layout.valid, true);
 });
+
+test('lowerApis lowers configs, networking payloads, Brigadier commands, and keybinds deterministically', () => {
+  const cfgJava = `
+package com.example.apimod;
+public class ModConfig {
+  public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+  static {
+    BUILDER.push("gameplay");
+    BUILDER.comment("Maximum boost multiplier").defineInRange("maxBoost", 4, 1, 16);
+    BUILDER.define("enableParticles", true);
+    BUILDER.pop();
+  }
+}
+`;
+  const clothJava = `
+package com.example.apimod;
+import me.shedaniel.autoconfig.annotation.ConfigEntry;
+public class ClientConfig {
+  @ConfigEntry.Category("hud")
+  @ConfigEntry.BoundedDiscrete(min = 0, max = 100)
+  public int opacity = 80;
+}
+`;
+  const netJava = `
+package com.example.apimod;
+public class SyncPayload implements CustomPacketPayload {
+  public record SyncPayload(int energy, String label) implements CustomPacketPayload {}
+  public static final StreamCodec<FriendlyByteBuf, SyncPayload> CODEC = StreamCodec.composite(
+    ByteBufCodecs.VAR_INT, SyncPayload::energy,
+    ByteBufCodecs.STRING_UTF8, SyncPayload::label,
+    SyncPayload::new
+  );
+  public static void register() {
+    PayloadTypeRegistry.playS2C().register(SyncPayload.TYPE, CODEC);
+  }
+}
+`;
+  const customNetJava = `
+package com.example.apimod;
+public record NbtPayload(int count) implements CustomPacketPayload {
+  public static final StreamCodec<FriendlyByteBuf, NbtPayload> CODEC = StreamCodec.of(
+    (buf, p) -> buf.writeNbt(new CompoundTag()),
+    buf -> new NbtPayload(buf.readInt())
+  );
+}
+`;
+  const cmdJava = `
+package com.example.apimod;
+public class ModCommands {
+  public static void register(CommandDispatcher<CommandSourceStack> d) {
+    d.register(Commands.literal("boost")
+      .requires(src -> src.hasPermission(2))
+      .then(Commands.argument("amount", IntegerArgumentType.integer(1, 10))
+        .then(Commands.argument("custom", CustomArg.create()))));
+  }
+}
+`;
+  const keyJava = `
+package com.example.apimod;
+public class ModKeys {
+  public static final KeyMapping OPEN_MENU = KeyBindingHelper.registerKeyBinding(
+    new KeyMapping("key.apimod.open_menu", GLFW.GLFW_KEY_R, "category.apimod.main")
+  );
+}
+`;
+
+  const res = lowerApis({
+    modId: 'apimod',
+    side: 'server',
+    parsedFiles: [
+      { file: 'ModConfig.java' },
+      { file: 'ClientConfig.java' },
+      { file: 'SyncPayload.java' },
+      { file: 'NbtPayload.java' },
+      { file: 'ModCommands.java' },
+      { file: 'ModKeys.java' },
+    ],
+    sourceTextsByFile: {
+      'ModConfig.java': cfgJava,
+      'ClientConfig.java': clothJava,
+      'SyncPayload.java': netJava,
+      'NbtPayload.java': customNetJava,
+      'ModCommands.java': cmdJava,
+      'ModKeys.java': keyJava,
+    },
+  });
+
+  assert.equal(res.schemaVersion, API_LOWERING_SCHEMA_VERSION);
+  assert.ok(res.verifiedHooks.includes('register_configs'));
+  assert.ok(res.verifiedHooks.includes('register_commands'));
+  assert.ok(res.verifiedHooks.includes('key_mapping_pre'));
+
+  assert.match(res.modules.config, /pub max_boost: i32,/);
+  assert.match(res.modules.config, /range: \[1, 16\]/);
+  assert.match(res.modules.config, /pub enable_particles: bool,/);
+  assert.match(res.modules.config, /pub opacity: i32,/);
+  assert.match(res.modules.config, /horizon-mods\/\.horizon-mod-data\/apimod\//);
+
+  assert.match(res.modules.networking, /pub struct SyncPayload/);
+  assert.match(res.modules.networking, /pub energy: i32,/);
+  assert.match(res.modules.networking, /pub label: String,/);
+  assert.match(res.modules.networking, /DIRECTION: &'static str = "s2c"/);
+  assert.match(res.modules.networking, /custom StreamCodec\/NBT serializer/);
+
+  assert.match(res.modules.commands, /COMMAND_ROOTS: &\[&str\] = &\["boost"\]/);
+  assert.match(res.modules.commands, /permission level: 2/);
+  assert.match(res.modules.commands, /pub amount: i32,/);
+
+  assert.match(res.modules.keybinds, /GLFW_KEY_R/);
+  assert.match(res.modules.keybinds, /WARNING: mod manifest declares side = "server"/);
+
+  assert.ok(res.unresolvedItems.some((u) => u.kind === 'networking-codec' && u.source.includes('NbtPayload')));
+  assert.ok(res.unresolvedItems.some((u) => u.kind === 'command-arg' && u.source.includes('custom')));
+  assert.ok(res.unresolvedItems.some((u) => u.kind === 'keybind-side'));
+});
+
 
 
 
