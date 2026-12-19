@@ -24,6 +24,7 @@ import { buildSymbolTable } from './symbol-table.mjs';
 import { estimateStatementsTokenSavings, translateMethodBody } from './rust-codegen.mjs';
 import { lowerRegistries, renderRegistriesWithPartsRs } from './lower-registries.mjs';
 import { lowerApis } from './lower-apis.mjs';
+import { lowerMixins, renderCandidateNativeMixinsToml } from './lower-mixins.mjs';
 import { mapJavaToHorizon } from './mapping.mjs';
 import { createParityPlan } from './parity.mjs';
 import { comparePaths, exists, readText, relative, sha256File, walkFiles } from './shared.mjs';
@@ -444,9 +445,13 @@ function chooseTarget(requested, inspection, mapping, astSummary, nativePins) {
   }
 
   // Prefer sandboxed wasm when there are no native-only requirements (mixins without hooks, render pipelines, JNI/coremods)
+  const allMixinsMatchedHooks = astSummary.unmatchedMixins.length === 0 && astSummary.mixinHooks.length > 0;
+  const nativeBlockerIds = allMixinsMatchedHooks
+    ? ['render', 'jni-native', 'coremod-asm', 'jvm-internals']
+    : ['mixin', 'render', 'jni-native', 'coremod-asm', 'jvm-internals'];
   const needsNative =
     astSummary.unmatchedMixins.length > 0
-    || (mapping.mappings ?? []).some((m) => ['mixin', 'render', 'jni-native', 'coremod-asm', 'jvm-internals'].includes(m.id));
+    || (mapping.mappings ?? []).some((m) => nativeBlockerIds.includes(m.id));
   return needsNative ? 'native' : 'wasm';
 }
 
@@ -524,37 +529,13 @@ function collectSourceAst(root, { origin = 'source', ...parserOptions } = {}) {
     mixins.push(...tagOrigin(parsed.mixins));
   }
 
-  // Deduplicate and sort deterministically
+  // Deduplicate and sort deterministically using the full 898-hook catalog.
   const sortByKey = (arr, keyFn) => [...arr].sort((a, b) => comparePaths(keyFn(a), keyFn(b)));
-  const matchedHooks = [];
-  const unmatchedEvents = [];
-  const seenHookNames = new Set();
-
-  for (const ev of sortByKey(events, (e) => `${e.file}:${e.event}:${e.handler ?? ''}`)) {
-    const hook = resolveHookForEvent(ev.event);
-    if (hook) {
-      if (!seenHookNames.has(hook.name)) {
-        seenHookNames.add(hook.name);
-        matchedHooks.push({ source: ev.event, file: ev.file, hook });
-      }
-    } else {
-      unmatchedEvents.push(ev);
-    }
-  }
-
-  const mixinHooks = [];
-  const unmatchedMixins = [];
-  for (const mixin of sortByKey(mixins, (m) => `${m.file}:${m.target}:${m.handler}`)) {
-    const hook = resolveHookForMixin(mixin);
-    if (hook) {
-      if (!seenHookNames.has(hook.name)) {
-        seenHookNames.add(hook.name);
-        mixinHooks.push({ mixin, hook });
-      }
-    } else {
-      unmatchedMixins.push(mixin);
-    }
-  }
+  const mixinLowering = lowerMixins({ events, mixins, sourceTextsByFile });
+  const matchedHooks = mixinLowering.matchedEvents;
+  const unmatchedEvents = mixinLowering.unmatchedEvents;
+  const mixinHooks = mixinLowering.matchedMixins;
+  const unmatchedMixins = mixinLowering.unmatchedMixins;
 
   const symbolTable = buildSymbolTable(parsedFiles);
   let transpiledStatements = 0;
@@ -588,6 +569,7 @@ function collectSourceAst(root, { origin = 'source', ...parserOptions } = {}) {
     unmatchedEvents,
     mixinHooks,
     unmatchedMixins,
+    mixinLowering,
   };
 }
 
@@ -625,19 +607,7 @@ function renderManifest({ id, name, version, license, side, namespaces, portedFr
     );
   }
   if (unmatchedMixins.length) {
-    lines.push('', '# Candidate [[native.mixin]] entries (unverified; prefer Horizon Hooks first):');
-    for (const m of unmatchedMixins) {
-      const nativeKind = m.kind === 'Inject' && m.at === 'RETURN'
-        ? 'RETURN'
-        : (SPONGE_MIXIN_TO_NATIVE_KIND[m.kind] ?? 'HEAD');
-      lines.push(
-        `# [[native.mixin]]`,
-        `# id = ${tomlString(toSnakeCase(`${m.target}_${m.handler}`))}`,
-        `# target = ${tomlString(`${m.target}::${m.method ?? 'unknown'}`)}`,
-        `# kind = ${tomlString(nativeKind)}`,
-        `# helper = ${tomlString(toSnakeCase(m.handler))}`,
-      );
-    }
+    lines.push(...renderCandidateNativeMixinsToml(unmatchedMixins));
   }
   return `${lines.join('\n')}\n`;
 }
@@ -902,6 +872,9 @@ function renderPortingMd({ mod, target, conversionStatus, gate, metrics, astSumm
     `- Networking payloads extracted: ${astSummary.payloads.length}`,
     `- Data migration rules applied: ${dataMigration ? dataMigration.summary.migrated : 0}`,
   );
+  if (astSummary.mixinLowering?.conversionTableMd) {
+    lines.push('', astSummary.mixinLowering.conversionTableMd.trimEnd());
+  }
   if (unresolvedItems.length) {
     lines.push('', '## Remaining Unresolved Items', '');
     for (const item of unresolvedItems) {
@@ -1295,6 +1268,10 @@ export function transpileMod(input, outDir, options = {}) {
       if (apiLowering.modules.keybinds) {
         writeGenerated('src/generated/keybinds.rs', apiLowering.modules.keybinds);
         subMods.push('keybinds');
+      }
+      if (astSummary.mixinLowering?.helpersRs) {
+        writeGenerated('src/generated/mixins.rs', astSummary.mixinLowering.helpersRs);
+        subMods.push('mixins');
       }
       if (registryLowering.entries.length || registryLowering.parts.length) {
         writeGenerated(

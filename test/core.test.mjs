@@ -108,6 +108,11 @@ import {
   extractBrigadierCommands,
   extractKeyMappings,
   lowerApis,
+  MIXIN_LOWERING_SCHEMA_VERSION,
+  lookupHookInCatalog,
+  parseDetailedMixins,
+  validateNativeMixinSection,
+  lowerMixins,
   tokenizeModSource,
   parseGenericType,
   runTreeSitterAdapter,
@@ -5989,6 +5994,116 @@ public class ModKeys {
   assert.ok(res.unresolvedItems.some((u) => u.kind === 'command-arg' && u.source.includes('custom')));
   assert.ok(res.unresolvedItems.some((u) => u.kind === 'keybind-side'));
 });
+
+test('lowerMixins resolves verified HOOK_CATALOG hooks first, parses MixinExtras, warns on OVERWRITE, and rejects native.state', () => {
+  assert.equal(MIXIN_LOWERING_SCHEMA_VERSION, 1);
+
+  // Full 898-hook catalog lookup
+  const eventHit = lookupHookInCatalog('ClientTickEvents.END_CLIENT_TICK');
+  assert.equal(eventHit.hook.name, 'client_tick_post');
+  const nfHit = lookupHookInCatalog('InputEvent.Key');
+  assert.ok(nfHit && nfHit.hook.name);
+
+  // [[native.state]] is explicitly refused
+  assert.throws(() => validateNativeMixinSection('[[native.state]]\nid = "x"\n'), /\[\[native\.state\]\]/);
+  assert.equal(validateNativeMixinSection('[native]\ngame = "26.3"\n'), true);
+
+  const matchedJava = `
+package com.example.mix;
+@Mixin(Player.class)
+public class PlayerTickMixin {
+  @Inject(method = "tick", at = @At("HEAD"))
+  private void onPlayerTick(CallbackInfo ci) {}
+}
+`;
+  const unmatchedJava = `
+package com.example.mix;
+@Mixin(LevelRenderer.class)
+public class CustomRenderMixin {
+  @WrapOperation(
+    method = "renderLevel",
+    at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;setup()V", ordinal = 1)
+  )
+  private void wrapSetup(Object instance, Operation<Void> original) {}
+
+  @ModifyExpressionValue(
+    method = "renderLevel",
+    at = @At(value = "CONSTANT", target = "f=1.0")
+  )
+  private float boostRange(float original) { return original; }
+
+  @Overwrite(method = "checkPose")
+  public void forcePose(CallbackInfo ci) {}
+}
+`;
+
+  const parsedExtra = parseDetailedMixins(unmatchedJava, 'CustomRenderMixin.java');
+  assert.equal(parsedExtra.length, 3);
+  const wrap = parsedExtra.find((m) => m.kind === 'WrapOperation');
+  assert.equal(wrap.at, 'INVOKE');
+  assert.equal(wrap.atOrdinal, 1);
+  assert.deepEqual(wrap.bindings, ['instance', 'original']);
+  const modExpr = parsedExtra.find((m) => m.kind === 'ModifyExpressionValue');
+  assert.equal(modExpr.handler, 'boostRange');
+
+  const lowered = lowerMixins({
+    events: [{ file: 'Events.java', event: 'ClientTickEvents.END_CLIENT_TICK' }],
+    sourceTextsByFile: {
+      'PlayerTickMixin.java': matchedJava,
+      'CustomRenderMixin.java': unmatchedJava,
+    },
+  });
+
+  assert.equal(lowered.matchedEvents.length, 1);
+  assert.equal(lowered.matchedEvents[0].hook.name, 'client_tick_post');
+  assert.equal(lowered.matchedMixins.length, 1);
+  assert.equal(lowered.matchedMixins[0].hook.name, 'entity_tick_post');
+  assert.equal(lowered.unmatchedMixins.length, 3);
+  assert.ok(lowered.warnings.some((w) => w.kind === 'overwrite-uniqueness' && w.target.includes('LevelRenderer')));
+
+  const tomlBlock = lowered.manifestCandidateLines.join('\n');
+  assert.match(tomlBlock, /unsandboxed/i);
+  assert.match(tomlBlock, /\[\[native\.mixin\]\]/);
+  assert.match(tomlBlock, /kind = "WRAP_OPERATION"/);
+  assert.match(tomlBlock, /kind = "MODIFY_EXPRESSION_VALUE"/);
+  assert.match(tomlBlock, /kind = "OVERWRITE"/);
+  assert.match(tomlBlock, /bindings = \["instance", "original"\]/);
+  assert.match(lowered.conversionTableMd, /verified-hook/);
+  assert.match(lowered.conversionTableMd, /candidate-only/);
+  assert.match(lowered.helpersRs, /#\[mod_api::listener\(priority = 0\)\]/);
+  assert.match(lowered.helpersRs, /CANDIDATE ONLY/);
+});
+
+test('transpileMod stays wasm-compatible when a Mixin resolves to a verified Horizon Hook', (t) => {
+  const dir = tempDir(t);
+  const modDir = path.join(dir, 'hook-mixin-mod');
+  fs.mkdirSync(path.join(modDir, 'src/main/resources'), { recursive: true });
+  fs.mkdirSync(path.join(modDir, 'src/main/java/com/example/hm'), { recursive: true });
+  fs.writeFileSync(path.join(modDir, 'src/main/resources/fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'hookmixin',
+    version: '1.0.0',
+    name: 'HookMixin',
+    license: 'MIT',
+    environment: '*',
+  }));
+  fs.writeFileSync(path.join(modDir, 'src/main/java/com/example/hm/TickMixin.java'), `
+package com.example.hm;
+@Mixin(Player.class)
+public class TickMixin {
+  @Inject(method = "tick", at = @At("HEAD"))
+  private void onTick(CallbackInfo ci) {}
+}
+`);
+  const out = path.join(dir, 'out');
+  const res = transpileMod(modDir, out, { force: true });
+  assert.equal(res.status, 'converted');
+  assert.equal(res.target, 'wasm');
+  assert.ok(res.converted.mixinHooks.includes('entity_tick_post'));
+  assert.ok(fs.existsSync(path.join(out, 'src/generated/mixins.rs')));
+  assert.match(fs.readFileSync(path.join(out, 'PORTING.md'), 'utf8'), /## Mixin and Event Conversion Table/);
+});
+
 
 
 
