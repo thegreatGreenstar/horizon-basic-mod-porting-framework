@@ -30,6 +30,8 @@ import {
   migrateData,
   transpileMod,
   decompileMod,
+  autoPortMod,
+  autoPortModpack,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -309,6 +311,37 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'auto_port',
+    description: 'Run the end-to-end deterministic auto-port pipeline (inspect, licence gate, optional decompile, data migration, deep transpile, layout validation, compile-fix, HANDOFF.json, parity plan and initial mechanical evidence) for a single mod or a modpack.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a mod directory, .jar, .zip, .hmod or modpack input.' },
+        out: { type: 'string', description: 'Output directory outside this repository.' },
+        modpack: { type: 'boolean', description: 'Treat input as a modpack directory, .mrpack or CurseForge pack.', default: false },
+        target: { type: 'string', enum: ['auto', 'content', 'native', 'wasm'], description: 'Conversion target.' },
+        decompile: { type: 'boolean', description: 'Decompile bytecode-only JARs before AST extraction.', default: false },
+        backend: { type: 'string', enum: ['auto', 'vineflower', 'cfr', 'javap'], description: 'Decompiler backend when decompile is true.' },
+        decompilerJar: { type: 'string', description: 'Optional path to a Vineflower or CFR JAR.' },
+        remapperJar: { type: 'string', description: 'Optional path to tiny-remapper or AutoRenamingTool JAR.' },
+        mappings: { type: 'string', description: 'Optional path to mappings file.' },
+        includeLibraries: { type: 'boolean', description: 'Include shaded third-party libraries.', default: false },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit operator responsibility acknowledgement.', default: false },
+        writtenPermission: { type: 'string', description: 'Recorded written permission note for public use of restrictive licences.' },
+        skipCompileFix: { type: 'boolean', description: 'Skip cargo check auto-fix pass.', default: false },
+        checkSdk: { type: 'boolean', description: 'Return blocked if local Horizon SDK path is absent.', default: false },
+        cargoPath: { type: 'string', description: 'Optional explicit path to cargo binary.' },
+        maxIterations: { type: 'integer', description: 'Maximum compile-fix iterations (default 3).' },
+        force: { type: 'boolean', description: 'Replace an existing output directory.', default: false },
+        horizonCommit: { type: 'string', description: 'Exact 40-hex Horizon commit pin for native mods.' },
+        mixinsCommit: { type: 'string', description: 'Exact 40-hex mixins commit pin for native mods.' },
+      },
+      required: ['input', 'out'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -510,6 +543,32 @@ async function callTool(name, args = {}) {
         horizonCommit: typeof args.horizonCommit === 'string' ? args.horizonCommit : null,
         mixinsCommit: typeof args.mixinsCommit === 'string' ? args.mixinsCommit : null,
       }));
+    }
+    case 'auto_port': {
+      const input = requireString(args, 'input');
+      const out = requireString(args, 'out');
+      const opts = {
+        target: args.target ?? 'auto',
+        decompile: Boolean(args.decompile),
+        backend: args.backend ?? 'auto',
+        decompilerJar: typeof args.decompilerJar === 'string' ? args.decompilerJar : null,
+        remapperJar: typeof args.remapperJar === 'string' ? args.remapperJar : null,
+        mappings: typeof args.mappings === 'string' ? args.mappings : null,
+        includeLibraries: Boolean(args.includeLibraries),
+        usage: args.usage ?? null,
+        acceptResponsibility: Boolean(args.acceptResponsibility),
+        writtenPermission: typeof args.writtenPermission === 'string' && args.writtenPermission.trim()
+          ? args.writtenPermission
+          : false,
+        skipCompileFix: Boolean(args.skipCompileFix),
+        checkSdk: Boolean(args.checkSdk),
+        cargoPath: typeof args.cargoPath === 'string' ? args.cargoPath : undefined,
+        maxIterations: Number.isInteger(args.maxIterations) ? args.maxIterations : undefined,
+        force: Boolean(args.force),
+        horizonCommit: typeof args.horizonCommit === 'string' ? args.horizonCommit : null,
+        mixinsCommit: typeof args.mixinsCommit === 'string' ? args.mixinsCommit : null,
+      };
+      return asText(args.modpack ? autoPortModpack(input, out, opts) : autoPortMod(input, out, opts));
     }
     default:
       throw new Error(`Unknown tool: ${name}`);
