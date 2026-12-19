@@ -22,3 +22,4 @@ export { SYMBOL_TABLE_SCHEMA_VERSION, KNOWN_EXTERNAL_TYPES, buildSymbolTable, re
 export { translateExpression, translateMethodBody, renderPojoImplRs, estimateStatementsTokenSavings } from './core/rust-codegen.mjs';
 export { TRANSPILE_SCHEMA_VERSION, TRANSPILE_KIND, TRANSPILE_GATE_KIND, DECOMPILE_GATE_KIND, DECOMPILE_PROVENANCE_TAG, TRANSPILE_USAGES, TRANSPILE_TARGETS, TRANSPILE_MODES, RESTRICTIVE_LICENSE_TIERS, RESPONSIBILITY_DISCLAIMER, DECOMPILE_RESPONSIBILITY_DISCLAIMER, PRIVATE_ONLY_DISCLAIMER, TRANSPILE_AID_SUMMARY, DECOMPILE_AID_SUMMARY, evaluateTranspileGate, evaluateDecompileGate, transpileMod, transpileToText } from './core/transpile.mjs';
 export { DECOMPILE_SCHEMA_VERSION, DECOMPILE_KIND, DECOMPILE_BACKENDS, DECOMPILE_LIMITS, decompileMod, decompileToText } from './core/decompile.mjs';
+export { REMAP_SCHEMA_VERSION, REMAP_KIND, REMAP_BACKENDS, REMAP_LIMITS, detectObfuscationNamespace, remapModJar } from './core/remap.mjs';

@@ -40,6 +40,9 @@ import {
   transpileToText,
   TRANSPILE_TARGETS,
   TRANSPILE_USAGES,
+  decompileMod,
+  decompileToText,
+  DECOMPILE_BACKENDS,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -99,8 +102,18 @@ Commands:
   migrate-data <path> --out <dir> [--force] [--json]
       Migrate documented Minecraft 1.21 data-pack layouts and NeoForge data
       files into Horizon 26.3 paths and report unmapped schemas explicitly.
+  decompile <path> --out <dir> [--backend auto|vineflower|cfr|javap]
+            [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
+            [--include-libraries] [--usage personal|public] [--accept-responsibility]
+            [--written-permission <note>] [--force] [--json]
+      Decompile a compiled mod JAR using Vineflower, CFR or JDK javap with
+      optional pre-decompile bytecode remapping for 1.21.x obfuscated JARs.
+      Follows the fail-closed personal-vs-public licence gate for restrictive
+      or unknown licences.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
-            [--usage personal|public] [--accept-responsibility]
+            [--decompile] [--backend auto|vineflower|cfr|javap]
+            [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
+            [--include-libraries] [--usage personal|public] [--accept-responsibility]
             [--written-permission <note>] [--opt-out] [--gate-only]
             [--horizon-commit <hex>] [--mixins-commit <hex>] [--force] [--json]
       Run mechanical transpilation and AST-assisted conversion into a validated
@@ -514,15 +527,49 @@ async function run(argv) {
     return;
   }
 
+  if (command === 'decompile') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'backend', 'decompiler-jar', 'remapper-jar', 'mappings', 'usage', 'written-permission'],
+      boolean: ['include-libraries', 'accept-responsibility', 'force', 'json'],
+    });
+    const input = requireInput(positional, 'decompile');
+    if (positional.length > 1) throw new UsageError('decompile: expected one input path');
+    if (!values.out) throw new UsageError('decompile: missing --out <dir>');
+    if (values.backend !== undefined && !DECOMPILE_BACKENDS.includes(String(values.backend).trim().toLowerCase())) {
+      throw new UsageError(`decompile: --backend must be ${DECOMPILE_BACKENDS.join(', ')}`);
+    }
+    if (values.usage !== undefined && !TRANSPILE_USAGES.includes(String(values.usage).trim().toLowerCase())) {
+      throw new UsageError(`decompile: --usage must be ${TRANSPILE_USAGES.join(' or ')}`);
+    }
+    const result = decompileMod(input, values.out, {
+      backend: values.backend ? String(values.backend).trim().toLowerCase() : 'auto',
+      decompilerJar: values['decompiler-jar'] ?? null,
+      remapperJar: values['remapper-jar'] ?? null,
+      mappings: values.mappings ?? null,
+      includeLibraries: flags.has('include-libraries'),
+      usage: values.usage ? String(values.usage).trim().toLowerCase() : null,
+      acceptResponsibility: flags.has('accept-responsibility'),
+      writtenPermission: values['written-permission'] ?? false,
+      force: flags.has('force'),
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(decompileToText(result));
+    if (result.status !== 'decompiled' && result.status !== 'opted-out') process.exitCode = 1;
+    return;
+  }
+
   if (command === 'transpile') {
     const { positional, values, flags } = parseOptions(rest, {
-      value: ['out', 'target', 'usage', 'written-permission', 'horizon-commit', 'mixins-commit'],
-      boolean: ['accept-responsibility', 'opt-out', 'gate-only', 'force', 'json'],
+      value: ['out', 'target', 'usage', 'written-permission', 'horizon-commit', 'mixins-commit', 'backend', 'decompiler-jar', 'remapper-jar', 'mappings'],
+      boolean: ['accept-responsibility', 'opt-out', 'gate-only', 'force', 'json', 'decompile', 'include-libraries'],
     });
     const input = requireInput(positional, 'transpile');
     if (positional.length > 1) throw new UsageError('transpile: expected one input path');
     if (values.target !== undefined && !TRANSPILE_TARGETS.includes(String(values.target).trim().toLowerCase())) {
       throw new UsageError(`transpile: --target must be ${TRANSPILE_TARGETS.join(', ')}`);
+    }
+    if (values.backend !== undefined && !DECOMPILE_BACKENDS.includes(String(values.backend).trim().toLowerCase())) {
+      throw new UsageError(`transpile: --backend must be ${DECOMPILE_BACKENDS.join(', ')}`);
     }
     if (values.usage !== undefined && !TRANSPILE_USAGES.includes(String(values.usage).trim().toLowerCase())) {
       throw new UsageError(`transpile: --usage must be ${TRANSPILE_USAGES.join(' or ')}`);
@@ -534,6 +581,12 @@ async function run(argv) {
     }
     const result = transpileMod(input, values.out ?? null, {
       target: values.target ?? 'auto',
+      decompile: flags.has('decompile'),
+      backend: values.backend ? String(values.backend).trim().toLowerCase() : 'auto',
+      decompilerJar: values['decompiler-jar'] ?? null,
+      remapperJar: values['remapper-jar'] ?? null,
+      mappings: values.mappings ?? null,
+      includeLibraries: flags.has('include-libraries'),
       usage: values.usage ?? null,
       acceptResponsibility: flags.has('accept-responsibility'),
       optOut,

@@ -29,6 +29,7 @@ import {
   scaffoldPort,
   migrateData,
   transpileMod,
+  decompileMod,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -259,6 +260,28 @@ const TOOLS = [
     },
   },
   {
+    name: 'decompile',
+    description: 'Decompile a compiled mod JAR with an optional external JVM decompiler (Vineflower, CFR) or JDK javap fallback, with optional pre-decompile bytecode remapping for 1.21.x obfuscated JARs. Enforces the fail-closed personal-vs-public licence gate for restrictive or unknown licences.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a compiled mod .jar or directory.' },
+        out: { type: 'string', description: 'Output directory for decompiled source and decompile-report.json.' },
+        backend: { type: 'string', enum: ['auto', 'vineflower', 'cfr', 'javap'], description: 'Decompiler backend. Defaults to auto (vineflower, then cfr, then javap).' },
+        decompilerJar: { type: 'string', description: 'Optional path to a Vineflower or CFR JAR.' },
+        remapperJar: { type: 'string', description: 'Optional path to tiny-remapper or AutoRenamingTool JAR.' },
+        mappings: { type: 'string', description: 'Optional path to Tiny/SRG/TSRG/ProGuard mappings file.' },
+        includeLibraries: { type: 'boolean', description: 'Include shaded third-party library packages when decompiling.', default: false },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences (personal or public).' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit operator acknowledgement of licence and redistribution responsibility.', default: false },
+        writtenPermission: { type: 'string', description: 'Recorded written permission note from the rightsholder when requesting public use of a restrictive licence.' },
+        force: { type: 'boolean', description: 'Replace an existing output directory.', default: false },
+      },
+      required: ['input', 'out'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'transpile',
     description: 'Run mechanical transpilation and AST-assisted conversion into a validated Horizon .hmod package (content, wasm or native) with data migration, generated Rust modules and token-savings metrics. Enabled by default for permissive/copyleft licences (pass optOut to disable); opt-in with personal-vs-public usage prompt and responsibility disclaimer for restrictive or unknown licences.',
     inputSchema: {
@@ -267,6 +290,12 @@ const TOOLS = [
         input: { type: 'string', description: 'Path to a mod directory, .jar, .zip or .hmod archive.' },
         out: { type: 'string', description: 'Output directory for the generated .hmod package (required unless gateOnly or optOut is true).' },
         target: { type: 'string', enum: ['auto', 'content', 'native', 'wasm'], description: 'Conversion target. Defaults to auto (content for data/asset mods, wasm when no native-only features exist, native otherwise).' },
+        decompile: { type: 'boolean', description: 'Decompile bytecode-only JARs before AST extraction and Rust generation.', default: false },
+        backend: { type: 'string', enum: ['auto', 'vineflower', 'cfr', 'javap'], description: 'Decompiler backend when decompile is true.' },
+        decompilerJar: { type: 'string', description: 'Optional path to a Vineflower or CFR JAR when decompile is true.' },
+        remapperJar: { type: 'string', description: 'Optional path to tiny-remapper or AutoRenamingTool JAR when decompile is true.' },
+        mappings: { type: 'string', description: 'Optional path to Tiny/SRG/TSRG/ProGuard mappings file when decompile is true.' },
+        includeLibraries: { type: 'boolean', description: 'Include shaded third-party library packages when decompile is true.', default: false },
         usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences (personal or public).' },
         acceptResponsibility: { type: 'boolean', description: 'Explicit operator acknowledgement of licence and redistribution responsibility.', default: false },
         optOut: { type: 'boolean', description: 'Disable mechanical transpilation and fall back to clean-room scaffolding only.', default: false },
@@ -437,6 +466,23 @@ async function callTool(name, args = {}) {
       return asText(migrateData(requireString(args, 'input'), requireString(args, 'out'), {
         force: Boolean(args.force),
       }));
+    case 'decompile': {
+      const input = requireString(args, 'input');
+      const out = requireString(args, 'out');
+      return asText(decompileMod(input, out, {
+        backend: args.backend ?? 'auto',
+        decompilerJar: typeof args.decompilerJar === 'string' ? args.decompilerJar : null,
+        remapperJar: typeof args.remapperJar === 'string' ? args.remapperJar : null,
+        mappings: typeof args.mappings === 'string' ? args.mappings : null,
+        includeLibraries: Boolean(args.includeLibraries),
+        usage: args.usage ?? null,
+        acceptResponsibility: Boolean(args.acceptResponsibility),
+        writtenPermission: typeof args.writtenPermission === 'string' && args.writtenPermission.trim()
+          ? args.writtenPermission
+          : false,
+        force: Boolean(args.force),
+      }));
+    }
     case 'transpile': {
       const input = requireString(args, 'input');
       const gateOnly = Boolean(args.gateOnly);
@@ -447,6 +493,12 @@ async function callTool(name, args = {}) {
       }
       return asText(transpileMod(input, out, {
         target: args.target ?? 'auto',
+        decompile: Boolean(args.decompile),
+        backend: args.backend ?? 'auto',
+        decompilerJar: typeof args.decompilerJar === 'string' ? args.decompilerJar : null,
+        remapperJar: typeof args.remapperJar === 'string' ? args.remapperJar : null,
+        mappings: typeof args.mappings === 'string' ? args.mappings : null,
+        includeLibraries: Boolean(args.includeLibraries),
         usage: args.usage ?? null,
         acceptResponsibility: Boolean(args.acceptResponsibility),
         optOut,

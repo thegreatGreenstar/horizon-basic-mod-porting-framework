@@ -462,8 +462,25 @@ export function translateSimpleExpression(expr, { knownIdentifiers = new Set(), 
   return { rust: rustExpr, supported: true };
 }
 
+const SYNTHETIC_METHOD_RE = /^(?:access\$\d+|lambda\$|\$values$|\$deserializeLambda\$|.*\$default$)/;
+const KOTLIN_INTRINSICS_STMT_RE = /^(?:kotlin\.jvm\.internal\.)?Intrinsics\.(?:checkNotNullParameter|checkNotNullExpressionValue|checkNotNull|checkExpressionValueIsNotNull|checkParameterIsNotNull|areEqual|reifiedOperationMarker)\s*\([^;]*\)\s*;?\s*/;
+
+function stripKotlinIntrinsicsStatements(bodyText) {
+  let text = String(bodyText ?? '').trim();
+  let changed = true;
+  while (changed && text.length > 0) {
+    changed = false;
+    const m = text.match(KOTLIN_INTRINSICS_STMT_RE);
+    if (m && m.index === 0) {
+      text = text.slice(m[0].length).trim();
+      changed = true;
+    }
+  }
+  return text;
+}
+
 function translateSimpleMethodBody(bodyText, { params, returnType, knownFields }) {
-  const trimmed = String(bodyText ?? '').trim();
+  const trimmed = stripKotlinIntrinsicsStatements(bodyText);
   const knownIdentifiers = new Set([
     ...params.map((p) => p.originalName),
     ...knownFields,
@@ -627,17 +644,27 @@ function extractJavaStructures(clean, relPath) {
   const keybinds = [];
   const mixins = [];
 
-  // 1. Mixin target class
+  // 1. Mixin target class (supports @Mixin(Foo.class), @Mixin({Foo.class}), and @Mixin(value = {Foo.class}))
   const mixinTargetMatch = clean.match(/@Mixin\s*\(\s*([^)]+)\)/);
-  const mixinTarget = mixinTargetMatch ? mixinTargetMatch[1].replace(/\.class\b/g, '').trim() : null;
+  let mixinTarget = null;
+  if (mixinTargetMatch) {
+    const rawTarget = mixinTargetMatch[1]
+      .replace(/^\s*value\s*=\s*/, '')
+      .replace(/^\s*\{\s*|\s*\}\s*$/g, '')
+      .split(',')[0]
+      .replace(/\.class\b/g, '')
+      .trim();
+    if (rawTarget) mixinTarget = rawTarget;
+  }
   if (mixinTarget) {
     const injectorRe = /@(Inject|Redirect|Overwrite|ModifyArg|ModifyArgs|ModifyConstant|ModifyVariable|ModifyExpressionValue|WrapOperation)\s*(?:\(([\s\S]*?)\))?\s*(?:(?:public|private|protected|static|final)\s+)*[A-Za-z0-9_<>[\].?]+\s+([A-Za-z0-9_$]+)\s*\(/g;
     for (const match of clean.matchAll(injectorRe)) {
       const kind = match[1];
       const args = match[2] || '';
       const handler = match[3];
-      const methodMatch = args.match(/method\s*=\s*"([^"]+)"/);
-      const atMatch = args.match(/@?(?:[A-Za-z0-9_.]+\.)?At\s*\(\s*(?:value\s*=\s*)?"([^"]+)"/);
+      if (SYNTHETIC_METHOD_RE.test(handler)) continue;
+      const methodMatch = args.match(/method\s*=\s*(?:\{\s*)?"([^"]+)"/);
+      const atMatch = args.match(/(?:\{\s*)?@?(?:[A-Za-z0-9_.]+\.)?At\s*\(\s*(?:value\s*=\s*)?"([^"]+)"/);
       const cancellable = /cancellable\s*=\s*true/.test(args);
       mixins.push({
         file: relPath,
@@ -818,14 +845,15 @@ function extractJavaStructures(clean, relPath) {
     keybinds.push({ file: relPath, translationKey: match[1] });
   }
 
-  // 12. Methods (check if pure/mechanically transpilable; supports generic return types, multi-line annotations, and throws clauses)
+  // 12. Methods (check if pure/mechanically transpilable; supports generic return types, multi-line annotations, throws clauses, and skips synthetic/bridge/lambda artifacts)
   const knownFieldNames = new Set([...fields.map((f) => f.originalName), ...constants.map((c) => c.originalName)]);
-  const methodRe = /(?:@[A-Za-z0-9_.]+\s*(?:\([^)]*\))?\s*)*(public|private|protected)\s+((?:static|final|synchronized|default|abstract)\s+)*([A-Za-z_][A-Za-z0-9_.]*(?:<[^;{}]+>)?(?:\[\])*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{/g;
+  const methodRe = /(?:@[A-Za-z0-9_.]+\s*(?:\([^)]*\))?\s*)*(public|private|protected)\s+((?:static|final|synchronized|default|abstract)\s+)*([A-Za-z_][A-Za-z0-9_.]*(?:<[^;{}]+>)?(?:\[\])*)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{/g;
   const seenMethodOffsets = new Set();
   for (const match of clean.matchAll(methodRe)) {
     const modStr = match[2] || '';
     const rawReturnType = match[3].trim();
     const name = match[4];
+    if (SYNTHETIC_METHOD_RE.test(name)) continue;
     if (['if', 'for', 'while', 'switch', 'catch', 'synchronized', 'record', 'class', 'interface', 'enum'].includes(name)) continue;
     if (['record', 'class', 'interface', 'enum', 'return', 'new', 'throw'].includes(rawReturnType)) continue;
     const openIdx = match.index + match[0].length - 1;
