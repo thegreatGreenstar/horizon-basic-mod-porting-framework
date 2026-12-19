@@ -5,7 +5,7 @@ porting Minecraft Java mods (Fabric, Quilt, Forge, NeoForge) to Horizon
 `.hmod` mods and proving feature parity with text-based, reproducible reports.
 
 This is a basic scaffold. Horizon runs Rust mods only, so a Java JAR never runs
-on Horizon as is. A port is content carry-over plus a clean-room Rust
+on Horizon as is. A port is content carry-over, often with a clean-room Rust
 reimplementation. See `docs/policy.md` and `docs/horizon.md` for the rules and
 source references.
 
