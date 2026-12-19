@@ -8,7 +8,7 @@ import https from 'node:https';
 import { spawnSync } from 'node:child_process';
 import { ARCHIVE_EXT, materialize } from './archive.mjs';
 import { MANIFEST_FILES, readModMetadata, resourceRoot } from './inspect.mjs';
-import { listApiMappings } from './mapping.mjs';
+import { hookMappingSource, listApiMappings, listHookCatalog } from './mapping.mjs';
 import { RESULT_SCHEMA_VERSION, SEARCH_KIND, comparePaths, executableOnPath, launcherEntries, readJson, readText, relative, textField, walkFiles } from './shared.mjs';
 import { parseTomlLite } from './toml.mjs';
 
@@ -560,7 +560,7 @@ function launcherEntryResult(entry, query, tokens) {
   };
 }
 
-const SEARCH_KIND_RANK = { api: 0, mod: 1, 'launcher-mod': 2, 'online-mod': 3, 'registry-project': 4 };
+const SEARCH_KIND_RANK = { api: 0, hook: 1, mod: 2, 'launcher-mod': 3, 'online-mod': 4, 'registry-project': 5 };
 
 function compareSearchResults(a, b) {
   if (b.score !== a.score) return b.score - a.score;
@@ -574,6 +574,7 @@ function summarizeSearchResults(results, { registrySkipped = 0 } = {}) {
   return {
     total: results.length,
     api: results.filter((r) => r.kind === 'api').length,
+    hook: results.filter((r) => r.kind === 'hook').length,
     mod: results.filter((r) => r.kind === 'mod').length,
     launcherMod: results.filter((r) => r.kind === 'launcher-mod').length,
     onlineMod: results.filter((r) => r.kind === 'online-mod').length,
@@ -839,6 +840,42 @@ export function searchRegistry(query, {
     });
   }
 
+  if (tokens.length) {
+    const queryLower = rawQuery.toLowerCase();
+    const hookSource = hookMappingSource();
+    const sourceLabel = `${hookSource.repository}@${hookSource.commit.slice(0, 7)}`;
+    for (const hook of listHookCatalog()) {
+      const counterparts = [...hook.neoforge, ...hook.fabric, ...hook.paper];
+      const fields = [hook.name, hook.side, hook.contract, ...counterparts];
+      let score = searchScore(queryLower, tokens, fields, hook.name);
+      if (score === null) continue;
+      const exactCounterpart = counterparts.some((value) => {
+        const lower = value.toLowerCase();
+        return lower === queryLower || lower.split(',').some((part) => part.trim() === queryLower);
+      });
+      if (exactCounterpart) score += 100;
+      const parts = [];
+      if (hook.neoforge.length) parts.push(`neoforge=${hook.neoforge.join(', ')}`);
+      if (hook.fabric.length) parts.push(`fabric=${hook.fabric.join(', ')}`);
+      if (hook.paper.length) parts.push(`paper=${hook.paper.join(', ')}`);
+      const label = parts.length ? parts.join(' | ') : '(no declared counterpart)';
+      const flags = [`side=${hook.side}`, `contract=${hook.contract}`];
+      if (hook.cancellable) flags.push('cancellable');
+      if (hook.out) flags.push(`out=${hook.out}`);
+      results.push({
+        kind: 'hook',
+        score,
+        id: hook.name,
+        summary: `${label} -> ${hook.name} (${flags.join(', ')})`,
+        status: 'supported',
+        category: 'hook',
+        blocking: false,
+        source: sourceLabel,
+        hook,
+      });
+    }
+  }
+
   let localInfo = null;
   if (roots && roots.length) {
     const discovered = discoverLocalMods(roots, { limit });
@@ -977,7 +1014,7 @@ export function searchRegistry(query, {
 export function searchRegistryToText(result) {
   const lines = [
     `# Registry Search: ${result.query || '(all)'}`,
-    `Results: total=${result.summary.total} api=${result.summary.api} mod=${result.summary.mod} launcherMod=${result.summary.launcherMod} onlineMod=${result.summary.onlineMod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
+    `Results: total=${result.summary.total} api=${result.summary.api} hook=${result.summary.hook} mod=${result.summary.mod} launcherMod=${result.summary.launcherMod} onlineMod=${result.summary.onlineMod} registryProject=${result.summary.registryProject} registryRevoked=${result.summary.registryRevoked} registrySkipped=${result.summary.registrySkipped}`,
   ];
   if (result.index?.error) lines.push(`Index: ${result.index.error}`);
   if (result.local?.truncated) {
