@@ -4120,22 +4120,33 @@ test('transpileMod achieves full automatic conversion on content and pure-logic 
   assert.match(fs.readFileSync(path.join(wasmOut, 'src/generated/helpers.rs'), 'utf8'), /pub fn total\(base: i32, bonus: i32\) -> i32/);
   assert.match(fs.readFileSync(path.join(wasmOut, 'src/generated/helpers.rs'), 'utf8'), /pub fn doubled\(x: i32\) -> i32/);
 
-  // 3. Full Fabric fixture -> deterministic AST-assisted conversion with verified token savings
+  // 3. Full Fabric fixture -> deterministic AST-assisted conversion with verified token savings vs no transpilation
   const sampleOut1 = path.join(tmp, 'sample-out-1');
   const sampleOut2 = path.join(tmp, 'sample-out-2');
+  const scaffoldBaselineOut = path.join(tmp, 'sample-scaffold-baseline');
+  const baselineScaffold = scaffoldPort(FIXTURE, scaffoldBaselineOut);
   const r1 = transpileMod(FIXTURE, sampleOut1);
   const r2 = transpileMod(FIXTURE, sampleOut2);
   assert.equal(r1.status, 'converted');
   assert.equal(r1.conversionStatus, 'partial');
   assert.equal(r1.target, 'native');
   assert.equal(r1.layout.valid, true);
+  assert.equal(r1.metrics.baselineMode, 'without-transpilation');
+  assert.ok(r1.files.length > baselineScaffold.files.length, 'transpile must produce more converted artifacts than scaffold-only baseline');
+  assert.ok(r1.metrics.baselineWithoutTranspile.estimatedTotalTokens > r1.metrics.withTranspile.estimatedTotalTokens);
+  assert.equal(
+    r1.metrics.savingsVsNoTranspile.tokensSaved,
+    r1.metrics.baselineWithoutTranspile.estimatedTotalTokens - r1.metrics.withTranspile.estimatedTotalTokens,
+  );
+  assert.equal(wasmRes.metrics.withTranspile.estimatedTotalTokens, 0, 'automatic conversion needs 0 LLM tokens vs baseline without transpilation');
+  assert.equal(contentRes.metrics.withTranspile.estimatedTotalTokens, 0, 'automatic content conversion needs 0 LLM tokens vs baseline without transpilation');
   assert.ok(r1.metrics.automationCoveragePct >= 70, `expected >=70% coverage, got ${r1.metrics.automationCoveragePct}%`);
-  assert.ok(r1.metrics.estimatedTokensSaved >= 500, `expected >=500 tokens saved, got ${r1.metrics.estimatedTokensSaved}`);
+  assert.ok(r1.metrics.estimatedTokensSaved >= 1000, `expected >=1000 tokens saved vs no transpilation, got ${r1.metrics.estimatedTokensSaved}`);
   assert.ok(r1.converted.matchedHooks.length >= 3);
   assert.deepEqual(r1.digests, r2.digests, 'repeated transpile runs must produce byte-identical files');
   const textReport = transpileToText(r1);
   assert.match(textReport, /Automation coverage:/);
-  assert.match(textReport, /Estimated tokens saved:/);
+  assert.match(textReport, /Estimated tokens vs\. no transpilation:/);
   assert.ok(!textReport.includes(sampleOut1), 'text report must not leak temporary output paths');
 
   // 4. Multi-loader coverage: Forge, NeoForge, Quilt, and bytecode JAR

@@ -798,14 +798,16 @@ function renderPortingMd({ mod, target, conversionStatus, gate, metrics, astSumm
     '',
     gate.disclaimer,
     '',
-    '## Mechanical Coverage and Token-Savings Proof',
+    '## Mechanical Coverage and Token-Savings Proof (vs. Converting Without Transpilation)',
     '',
     `- Source bytes analyzed: ${metrics.sourceBytes} (${metrics.sourceLines} lines, ~${metrics.estimatedSourceTokens} tokens)`,
     `- Generated deterministic output bytes: ${metrics.generatedBytes} (${metrics.generatedLines} lines, ~${metrics.estimatedGeneratedTokens} tokens)`,
+    `- Baseline without transpilation: ~${metrics.baselineWithoutTranspile.estimatedTotalTokens} LLM tokens (${metrics.baselineWithoutTranspile.estimatedInputTokens} input + ${metrics.baselineWithoutTranspile.estimatedAuthoringTokens} authoring)`,
+    `- With mechanical transpilation: ~${metrics.withTranspile.estimatedTotalTokens} LLM tokens remaining (${metrics.withTranspile.estimatedInputTokens} input + ${metrics.withTranspile.estimatedAuthoringTokens} authoring)`,
+    `- Estimated LLM tokens saved vs. no transpilation: ${metrics.estimatedTokensSaved} (~${metrics.estimatedTokenReductionPct}% reduction)`,
     `- Mechanically converted items: ${metrics.mechanicalItems}`,
     `- Unresolved items remaining: ${metrics.unresolvedItems}`,
     `- Automation coverage: ${metrics.automationCoveragePct}%`,
-    `- Estimated LLM tokens saved: ${metrics.estimatedTokensSaved} (~${metrics.estimatedTokenReductionPct}% reduction)`,
     `- Data files migrated: ${metrics.dataMigratedFiles}`,
     `- Assets carried: ${metrics.assetsCarriedFiles}`,
     `- Generated files: ${files.length}`,
@@ -1143,6 +1145,7 @@ export function transpileMod(input, outDir, options = {}) {
     }
 
     // 6. Compute deterministic coverage & token-savings proof metrics
+    //    directly comparing WITH mechanical transpilation vs WITHOUT transpilation.
     const transpiledMethodCount = astSummary.methods.filter((m) => m.transpiled).length;
     const mechanicalItems =
       1 // horizon-mod.toml manifest
@@ -1163,16 +1166,34 @@ export function transpileMod(input, outDir, options = {}) {
     const automationCoveragePct = Math.round((100 * mechanicalItems) / totalItems);
     const estimatedSourceTokens = Math.ceil(astSummary.sourceBytes / 4);
     const estimatedGeneratedTokens = Math.ceil(generatedBytes / 4);
-    // Conservative estimate: each unresolved item needs ~80 tokens of manual/agent authoring;
-    // mechanically generated output saves those tokens directly.
-    const estimatedRemainingTokens = unresolvedItems.length * 80;
-    const estimatedTotalPortTokens = Math.max(estimatedGeneratedTokens + estimatedRemainingTokens, 1);
-    const estimatedTokensSaved = estimatedGeneratedTokens;
-    const estimatedTokenReductionPct = Math.round((100 * estimatedTokensSaved) / estimatedTotalPortTokens);
+
+    // Baseline WITHOUT transpilation: an LLM/developer must read the original source
+    // and author all migrated data, Horizon content JSON, Rust modules, hook bindings,
+    // and unresolved logic from scratch.
+    const estimatedRemainingAuthoringTokens = unresolvedItems.length * 80;
+    const baselineInputTokens = estimatedSourceTokens;
+    const baselineAuthoringTokens = estimatedGeneratedTokens + estimatedRemainingAuthoringTokens;
+    const baselineTotalTokens = Math.max(baselineInputTokens + baselineAuthoringTokens, 1);
+
+    // WITH mechanical transpilation: 0 LLM tokens needed for automatic conversions;
+    // for partial conversions, the LLM only reads the unresolved fraction of source
+    // and authors only the unresolved items.
+    const unresolvedFraction = unresolvedItems.length / totalItems;
+    const withTranspileInputTokens = unresolvedItems.length === 0
+      ? 0
+      : Math.ceil(estimatedSourceTokens * unresolvedFraction);
+    const withTranspileAuthoringTokens = estimatedRemainingAuthoringTokens;
+    const withTranspileTotalTokens = withTranspileInputTokens + withTranspileAuthoringTokens;
+
+    const inputTokensSaved = Math.max(0, baselineInputTokens - withTranspileInputTokens);
+    const authoringTokensSaved = Math.max(0, baselineAuthoringTokens - withTranspileAuthoringTokens);
+    const estimatedTokensSaved = Math.max(0, baselineTotalTokens - withTranspileTotalTokens);
+    const estimatedTokenReductionPct = Math.round((100 * estimatedTokensSaved) / baselineTotalTokens);
 
     const conversionStatus = unresolvedItems.length === 0 ? 'automatic' : 'partial';
 
     const metrics = {
+      baselineMode: 'without-transpilation',
       sourceFiles: astSummary.sourceFileCount,
       sourceBytes: astSummary.sourceBytes,
       sourceLines: astSummary.sourceLines,
@@ -1185,8 +1206,24 @@ export function transpileMod(input, outDir, options = {}) {
       mechanicalItems,
       unresolvedItems: unresolvedItems.length,
       automationCoveragePct,
+      baselineWithoutTranspile: {
+        estimatedInputTokens: baselineInputTokens,
+        estimatedAuthoringTokens: baselineAuthoringTokens,
+        estimatedTotalTokens: baselineTotalTokens,
+      },
+      withTranspile: {
+        estimatedInputTokens: withTranspileInputTokens,
+        estimatedAuthoringTokens: withTranspileAuthoringTokens,
+        estimatedTotalTokens: withTranspileTotalTokens,
+      },
+      savingsVsNoTranspile: {
+        inputTokensSaved,
+        authoringTokensSaved,
+        tokensSaved: estimatedTokensSaved,
+        reductionPct: estimatedTokenReductionPct,
+      },
       estimatedTokensSaved,
-      estimatedRemainingTokens,
+      estimatedRemainingTokens: withTranspileTotalTokens,
       estimatedTokenReductionPct,
     };
 
@@ -1314,7 +1351,7 @@ export function transpileToText(result) {
     `Namespaces: ${result.namespaces.join(', ')}`,
     `Parity plan digest: ${result.planDigest}`,
     `Automation coverage: ${result.metrics.automationCoveragePct}% (${result.metrics.mechanicalItems} mechanical, ${result.metrics.unresolvedItems} unresolved)`,
-    `Estimated tokens saved: ${result.metrics.estimatedTokensSaved} (~${result.metrics.estimatedTokenReductionPct}% reduction)`,
+    `Estimated tokens vs. no transpilation: ${result.metrics.withTranspile.estimatedTotalTokens} remaining vs. ${result.metrics.baselineWithoutTranspile.estimatedTotalTokens} baseline (saved ${result.metrics.estimatedTokensSaved}, ~${result.metrics.estimatedTokenReductionPct}% reduction)`,
     `Layout valid: ${result.layout.valid ? 'yes' : 'no'} (errors=${result.layout.errors.length}, warnings=${result.layout.warnings.length})`,
     `Files: ${result.files.length}`,
     ...result.files.map((file) => `sha256 ${result.digests[file]}  ${file}`),

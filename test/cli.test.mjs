@@ -765,7 +765,7 @@ test('CLI transpile runs by default on open source, blocks restrictive licences 
   const textRes = runCli(['transpile', FIXTURE, '--out', out, '--force']);
   assert.equal(textRes.status, 0, textRes.stderr);
   assert.match(textRes.stdout, /Automation coverage:/);
-  assert.match(textRes.stdout, /Estimated tokens saved:/);
+  assert.match(textRes.stdout, /Estimated tokens vs\. no transpilation:/);
   assert.ok(!textRes.stdout.includes(out), 'text output must not leak temporary output directory');
 
   const optOutRes = runJson(['transpile', FIXTURE, '--opt-out', '--json']);
