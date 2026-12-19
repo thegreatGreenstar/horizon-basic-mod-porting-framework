@@ -1,6 +1,7 @@
 // Horizon .hmod layout validation.
 // Internal module of src/core.mjs. Import public symbols from '../core.mjs'.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { materialize } from './archive.mjs';
@@ -13,6 +14,12 @@ export const HMOD_LAYOUT_KIND = 'horizon-port-hmod-layout';
 export const HMOD_ID_PATTERN = /^[a-z0-9_]{1,64}$/;
 export const HMOD_ICON_LIMITS = Object.freeze({ maxSide: 512, maxBytes: 256 * 1024 });
 export const HMOD_LAYOUT_LIMITS = Object.freeze({ maxEntries: 20000 });
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const SHA512_LOWER_HEX_PATTERN = /^[0-9a-f]{128}$/;
 
 function hmodIssue(list, code, file, message) {
   list.push({ code, path: file, message });
@@ -126,13 +133,20 @@ function validateHmodRoot(root, { sourceType, maxEntries }) {
     }
   }
 
-  const nativeTable = toml?.tables?.native ?? null;
-  const wasmTable = toml?.tables?.wasm ?? null;
+  const nativeTable = toml?.tables?.native ?? (isPlainObject(toml?.top?.native) ? toml.top.native : null);
+  const wasmTable = toml?.tables?.wasm ?? (isPlainObject(toml?.top?.wasm) ? toml.top.wasm : null);
   const hasCargo = files.some((file) => file.rel === 'Cargo.toml');
   const srcPath = path.join(root, 'src');
   const hasSrc = exists(srcPath) && fs.statSync(srcPath).isDirectory();
   const hasWasm = files.some((file) => file.rel === 'mod.wasm');
-  const native = Boolean(nativeTable) || hasCargo;
+  const hasNativeSubtable = Boolean(
+    toml && (
+      isPlainObject(toml.top?.native) ||
+      Object.keys(toml.tables ?? {}).some((name) => name === 'native' || name.startsWith('native.')) ||
+      Object.keys(toml.arrays ?? {}).some((name) => name === 'native' || name.startsWith('native.'))
+    ),
+  );
+  const native = hasNativeSubtable || hasCargo;
   const wasm = Boolean(wasmTable) || hasWasm;
   if (native && wasm) {
     hmodIssue(errors, 'HMOD_MARKER_CONFLICT', 'horizon-mod.toml', 'a package is either native or wasm, not both');
@@ -156,6 +170,36 @@ function validateHmodRoot(root, { sourceType, maxEntries }) {
   }
   if (wasmTable) {
     if (!hasWasm) hmodIssue(errors, 'HMOD_WASM_BINARY_MISSING', 'mod.wasm', 'a [wasm] table requires mod.wasm');
+    const sha512 = asText(wasmTable.sha512);
+    if (!sha512) {
+      hmodIssue(warnings, 'HMOD_WASM_SHA512_MISSING', 'horizon-mod.toml [wasm] sha512', 'sha512 is not set');
+    } else if (!SHA512_LOWER_HEX_PATTERN.test(sha512)) {
+      hmodIssue(errors, 'HMOD_WASM_SHA512_INVALID', 'horizon-mod.toml [wasm] sha512', `sha512 "${sha512}" must be 128 lowercase hex digits`);
+    } else if (hasWasm) {
+      const wasmFile = files.find((file) => file.rel === 'mod.wasm');
+      const actual = crypto.createHash('sha512').update(fs.readFileSync(wasmFile.full)).digest('hex');
+      if (actual !== sha512) {
+        hmodIssue(errors, 'HMOD_WASM_SHA512_MISMATCH', 'mod.wasm', `mod.wasm SHA-512 "${actual}" does not match [wasm].sha512 "${sha512}"`);
+      }
+    }
+    const linked = wasmTable.linked ?? toml?.tables?.['wasm.linked'] ?? null;
+    if (linked !== null) {
+      if (!isPlainObject(linked)) {
+        hmodIssue(errors, 'HMOD_WASM_LINKED_INVALID', 'horizon-mod.toml [wasm] linked', 'linked must be a map of module names to 128 lowercase hex SHA-512 digests');
+      } else {
+        for (const [name, digest] of Object.entries(linked).sort(([a], [b]) => comparePaths(a, b))) {
+          const text = asText(digest);
+          if (!text || !SHA512_LOWER_HEX_PATTERN.test(text)) {
+            hmodIssue(errors, 'HMOD_WASM_LINKED_INVALID', `horizon-mod.toml [wasm.linked] ${name}`, `linked.${name} must be 128 lowercase hex digits`);
+          }
+        }
+      }
+    }
+    for (const field of ['toolchain', 'built_with']) {
+      if (!asText(wasmTable[field])) {
+        hmodIssue(warnings, `HMOD_WASM_${field.toUpperCase()}_MISSING`, `horizon-mod.toml [wasm] ${field}`, `${field} is not set`);
+      }
+    }
   } else if (hasWasm) {
     hmodIssue(errors, 'HMOD_WASM_TABLE_MISSING', 'horizon-mod.toml', 'mod.wasm is present without a [wasm] table');
   }
