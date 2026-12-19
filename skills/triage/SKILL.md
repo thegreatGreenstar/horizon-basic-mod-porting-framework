@@ -83,9 +83,19 @@ mirrors the table in [docs/policy.md](../../docs/policy.md).
 | No-derivatives or non-commercial | Observation and requirements only | Never without written permission |
 | Unknown or unclear | Treat as all rights reserved until verified | Ask the maintainer and record the decision |
 
-The clean-room rule also applies to open source: extract requirements, then
-write the port independently. Never translate Java or Kotlin line by line, and
-never vendor or paraphrase Horizon-Translator code.
+The mechanical transpilation gate in `docs/policy.md` applies before
+conversion:
+
+- Permissive and copyleft open-source licences enable mechanical transpilation
+  by default (`horizon-port transpile`) to save tokens and speed up conversion.
+  Pass `--opt-out` to use clean-room scaffolding only.
+- All-rights-reserved, no-derivatives, non-commercial and unknown licences
+  require opt-in. Always ask the user whether the port is for **personal usage**
+  or **public redistribution** and present the operator responsibility
+  disclaimer before running any mechanical transpiler. Public redistribution is
+  blocked without recorded written permission, and personal usage carries a
+  mandatory private-only non-redistribution marker.
+- Never vendor or paraphrase Horizon-Translator code.
 
 `horizon-port report` and `horizon-port parity plan` print the classifier tier,
 the allowed evidence sources, the publication gate and a `ported_from` reminder.

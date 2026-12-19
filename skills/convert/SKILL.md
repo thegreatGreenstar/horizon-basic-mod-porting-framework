@@ -7,8 +7,11 @@ description: Convert a triaged Minecraft Java mod into a Horizon .hmod scaffold 
 
 Use this skill after triage has produced a report, a licence decision, an
 extraction directory and a parity plan. Read `docs/policy.md`, `docs/horizon.md`
-and `docs/upstream.md`. Write original Rust code against Horizon APIs. Never
-translate Java or Kotlin code line by line.
+and `docs/upstream.md`. Use `horizon-port transpile` (default-on for permissive
+and copyleft mods, `--opt-out` for clean-room scaffolding only) to mechanically
+convert supported content, data packs, constants, enums, records, configs, pure
+helpers, registries, commands, networking and verified Horizon hook bindings,
+then finish any remaining items in `PORTING.md` against Horizon APIs.
 
 All files created by this skill belong to an external port workspace outside
 this framework repository. Never commit a ported mod, `.hmod`, extracted mod
@@ -24,20 +27,24 @@ assets or port crate to this repository.
 
 ## Licence and clean-room gate
 
-Before writing code, confirm the triage licence decision against
-[docs/policy.md](../../docs/policy.md):
+Before running `horizon-port transpile` or writing code, confirm the triage
+licence decision against [docs/policy.md](../../docs/policy.md):
 
-- Permissive or copyleft open source: source may be read for requirements and
-  the original may be run as an oracle, but the Rust implementation is still
-  written independently. Publish under the original terms with attribution and
-  `ported_from`, or with the required notices for copyleft.
-- All rights reserved or no licence file: use jar metadata, resources, public
-  docs and observed behaviour only. Do not copy code. Publish only an
-  independently written port after checking the legal position.
-- No-derivatives or non-commercial: private research and observation only,
-  never published without written permission.
-- Unknown: treat as all rights reserved until verified, and record the
-  maintainer decision.
+- Permissive or copyleft open source: mechanical transpilation is enabled by
+  default for token savings and porting speed (pass `--opt-out` to use
+  clean-room scaffolding only). Publish under the original terms with
+  attribution and `ported_from`, plus required source and notices for copyleft.
+- All rights reserved, no-derivatives, non-commercial or unknown: mechanical
+  transpilation is **opt-in only**. Before transpiling, always ask the user
+  whether the port is for **personal usage** (`--usage personal`) or **public
+  redistribution** (`--usage public`) and present the operator responsibility
+  disclaimer:
+  - Public redistribution is blocked unless explicit written permission from the
+    rightsholder is recorded. For public ports without permission, use
+    clean-room observation and independent reimplementation only.
+  - Personal usage requires explicit responsibility acceptance
+    (`--accept-responsibility`) and attaches a mandatory
+    `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` marker to generated files.
 - Never vendor, copy or closely paraphrase Horizon-Translator code, and never
   copy Horizon source without checking its licence.
 

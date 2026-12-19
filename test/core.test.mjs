@@ -73,6 +73,18 @@ import {
   scaffoldPort,
   DATA_MIGRATION_KIND,
   DATA_MIGRATION_SCHEMA_VERSION,
+  TRANSPILE_KIND,
+  TRANSPILE_GATE_KIND,
+  TRANSPILE_SCHEMA_VERSION,
+  TRANSPILE_USAGES,
+  TRANSPILE_TARGETS,
+  RESTRICTIVE_LICENSE_TIERS,
+  RESPONSIBILITY_DISCLAIMER,
+  PRIVATE_ONLY_DISCLAIMER,
+  parseModSourceFile,
+  evaluateTranspileGate,
+  transpileMod,
+  transpileToText,
   DATA_MIGRATION_RULES,
   migrateData,
   dataMigrationToText,
@@ -3893,4 +3905,292 @@ test('migrateData fails closed on malformed JSON, collisions, non-portable paths
   migrateData(ok, existing, { force: true });
   assert.ok(!fs.existsSync(path.join(existing, 'keep.txt')));
   assert.ok(fs.existsSync(path.join(existing, 'data/sample/recipe/a.json')));
+});
+
+test('evaluateTranspileGate enforces default-on for open source and fail-closed opt-in for restrictive/unknown licences', () => {
+  for (const [raw, expectedTier] of [['MIT', 'permissive'], ['LGPL-3.0-or-later', 'copyleft']]) {
+    const info = classifyLicense(raw);
+    assert.equal(info.tier, expectedTier);
+
+    const def = evaluateTranspileGate(info);
+    assert.equal(def.kind, TRANSPILE_GATE_KIND);
+    assert.equal(def.schemaVersion, TRANSPILE_SCHEMA_VERSION);
+    assert.equal(def.defaultEnabled, true);
+    assert.equal(def.optInRequired, false);
+    assert.equal(def.allowed, true);
+    assert.equal(def.redistributable, true);
+    assert.equal(def.requiresUsagePrompt, false);
+    assert.equal(def.requiresDisclaimer, false);
+    assert.match(def.aidSummary, /conversion aid/i);
+    assert.match(def.disclaimer, /responsibility/i);
+    assert.ok(def.obligations.some((line) => /ported_from/.test(line)));
+    if (expectedTier === 'copyleft') {
+      assert.ok(def.obligations.some((line) => /copyleft/i.test(line)));
+    }
+
+    const explicitPublic = evaluateTranspileGate(info, { usage: 'public', acceptResponsibility: true });
+    assert.equal(explicitPublic.allowed, true);
+    assert.equal(explicitPublic.redistributable, true);
+
+    const optedOut = evaluateTranspileGate(info, { optOut: true });
+    assert.equal(optedOut.allowed, false);
+    assert.equal(optedOut.optedOut, true);
+    assert.equal(optedOut.mode, 'scaffold-only');
+  }
+
+  for (const [raw, expectedTier] of [
+    ['All Rights Reserved', 'all-rights-reserved'],
+    ['CC-BY-ND-4.0', 'no-derivatives'],
+    ['CC-BY-NC-4.0', 'non-commercial'],
+    ['', 'unknown'],
+  ]) {
+    const info = classifyLicense(raw);
+    assert.equal(info.tier, expectedTier);
+    assert.ok(RESTRICTIVE_LICENSE_TIERS.includes(expectedTier));
+
+    const noUsage = evaluateTranspileGate(info);
+    assert.equal(noUsage.defaultEnabled, false);
+    assert.equal(noUsage.optInRequired, true);
+    assert.equal(noUsage.allowed, false);
+    assert.equal(noUsage.requiresUsagePrompt, true);
+    assert.equal(noUsage.redistributable, false);
+    assert.match(noUsage.usagePrompt, /personal/i);
+    assert.match(noUsage.usagePrompt, /public/i);
+    assert.match(noUsage.aidSummary, /conversion aid/i);
+
+    const pubBlocked = evaluateTranspileGate(info, { usage: 'public' });
+    assert.equal(pubBlocked.allowed, false);
+    assert.equal(pubBlocked.redistributable, false);
+    assert.match(pubBlocked.reason, /written permission/i);
+
+    const pubPermittedNoAck = evaluateTranspileGate(info, { usage: 'public', writtenPermission: 'email 2026-12-19' });
+    assert.equal(pubPermittedNoAck.allowed, false);
+    assert.equal(pubPermittedNoAck.requiresDisclaimer, true);
+
+    const pubPermitted = evaluateTranspileGate(info, {
+      usage: 'public',
+      writtenPermission: 'email 2026-12-19',
+      acceptResponsibility: true,
+    });
+    assert.equal(pubPermitted.allowed, true);
+    assert.equal(pubPermitted.redistributable, true);
+
+    const personalNoAck = evaluateTranspileGate(info, { usage: 'personal' });
+    assert.equal(personalNoAck.allowed, false);
+    assert.equal(personalNoAck.requiresDisclaimer, true);
+    assert.equal(personalNoAck.redistributable, false);
+
+    const personalOk = evaluateTranspileGate(info, { usage: 'personal', acceptResponsibility: true });
+    assert.equal(personalOk.allowed, true);
+    assert.equal(personalOk.redistributable, false);
+    assert.equal(personalOk.privateOnlyMarker, 'PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE');
+    assert.ok(personalOk.disclaimer.includes(PRIVATE_ONLY_DISCLAIMER));
+    assert.ok(personalOk.disclaimer.includes(RESPONSIBILITY_DISCLAIMER));
+  }
+
+  assert.throws(() => evaluateTranspileGate('MIT', { usage: 'commercial' }), /Invalid transpile usage/);
+  assert.deepEqual(TRANSPILE_USAGES, ['personal', 'public']);
+  assert.deepEqual(TRANSPILE_TARGETS, ['auto', 'content', 'native', 'wasm']);
+});
+
+test('parseModSourceFile mechanically extracts Java and Kotlin AST structures and pure methods', () => {
+  const javaSrc = `
+    package dev.example.math;
+    public enum Mode { FAST, ACCURATE }
+    public record Vec2(int x, int y) {}
+    public final class Calc {
+      public static final String MOD_ID = "mathmod";
+      public static final int MAX_LEVEL = 10;
+      public static int clampBonus(int raw, int cap) {
+        int scaled = raw * 2;
+        if (scaled > cap) return cap;
+        return Math.max(0, scaled);
+      }
+      public static int tierScore(int tier) {
+        return switch (tier) {
+          case 1 -> 10;
+          case 2, 3 -> 25;
+          default -> 0;
+        };
+      }
+    }
+  `;
+  const parsedJava = parseModSourceFile(javaSrc, 'src/main/java/dev/example/math/Calc.java');
+  assert.equal(parsedJava.enums.length, 1);
+  assert.deepEqual(parsedJava.enums[0].variants.map((v) => v.rustName), ['Fast', 'Accurate']);
+  assert.equal(parsedJava.records.length, 1);
+  assert.deepEqual(parsedJava.records[0].fields.map((f) => `${f.rustName}:${f.rustType}`), ['x:i32', 'y:i32']);
+  assert.equal(parsedJava.constants.length, 2);
+  assert.equal(parsedJava.methods.length, 2);
+  assert.ok(parsedJava.methods.every((m) => m.transpiled), 'both pure Java methods must transpile atomically');
+  assert.match(parsedJava.methods[0].rustBody, /let mut scaled: i32 = raw \* 2;/);
+  assert.match(parsedJava.methods[0].rustBody, /\(0\)\.max\(scaled\)/);
+  assert.match(parsedJava.methods[1].rustBody, /match tier/);
+
+  const ktSrc = `
+    package dev.example.kt
+    enum class Tier { LOW, HIGH }
+    data class Settings(val enabled: Boolean = true, val radius: Int = 8)
+    object Defaults {
+      const val MOD_ID: String = "ktmod"
+      fun doubleRadius(r: Int): Int = r * 2
+    }
+  `;
+  const parsedKt = parseModSourceFile(ktSrc, 'src/main/kotlin/dev/example/kt/Settings.kt');
+  assert.equal(parsedKt.enums.length, 1);
+  assert.equal(parsedKt.records.length, 1);
+  assert.equal(parsedKt.constants.length, 1);
+  assert.equal(parsedKt.methods.length, 1);
+  assert.equal(parsedKt.methods[0].transpiled, true);
+  assert.equal(parsedKt.methods[0].rustBody, 'r * 2');
+});
+
+test('transpileMod achieves full automatic conversion on content and pure-logic wasm mods and proves token savings across loaders', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hzk-transpile-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  // 1. Content-only mod -> automatic content conversion with 1.21 data migration
+  const contentMod = path.join(tmp, 'content-src');
+  fs.mkdirSync(path.join(contentMod, 'assets/purecontent/lang'), { recursive: true });
+  fs.mkdirSync(path.join(contentMod, 'data/purecontent/recipes'), { recursive: true });
+  fs.writeFileSync(path.join(contentMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'purecontent',
+    version: '1.0.0',
+    name: 'Pure Content',
+    license: 'MIT',
+  }));
+  fs.writeFileSync(path.join(contentMod, 'assets/purecontent/lang/en_us.json'), '{"item.purecontent.gem":"Gem"}\n');
+  fs.writeFileSync(path.join(contentMod, 'data/purecontent/recipes/gem.json'), '{"type":"minecraft:crafting_shapeless"}\n');
+
+  const contentOut = path.join(tmp, 'content-out');
+  const contentRes = transpileMod(contentMod, contentOut);
+  assert.equal(contentRes.kind, TRANSPILE_KIND);
+  assert.equal(contentRes.status, 'converted');
+  assert.equal(contentRes.conversionStatus, 'automatic');
+  assert.equal(contentRes.target, 'content');
+  assert.equal(contentRes.metrics.automationCoveragePct, 100);
+  assert.equal(contentRes.metrics.unresolvedItems, 0);
+  assert.ok(contentRes.metrics.estimatedTokensSaved > 0);
+  assert.equal(contentRes.layout.valid, true);
+  assert.ok(contentRes.files.includes('data/purecontent/recipe/gem.json'));
+
+  // 2. Pure-logic Java + Kotlin mod -> automatic wasm conversion (0 unresolved items)
+  const wasmSrc = path.join(tmp, 'wasm-src');
+  fs.mkdirSync(path.join(wasmSrc, 'src/main/java/dev/example/purewasm'), { recursive: true });
+  fs.mkdirSync(path.join(wasmSrc, 'src/main/kotlin/dev/example/purewasm'), { recursive: true });
+  fs.mkdirSync(path.join(wasmSrc, 'src/main/resources'), { recursive: true });
+  fs.writeFileSync(path.join(wasmSrc, 'src/main/resources/fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'purewasm',
+    version: '2.0.0',
+    name: 'Pure Wasm Logic',
+    license: 'Apache-2.0',
+  }));
+  fs.writeFileSync(path.join(wasmSrc, 'src/main/java/dev/example/purewasm/PureMath.java'), `
+    package dev.example.purewasm;
+    public enum Grade { COMMON, RARE }
+    public record Stat(int base, int bonus) {}
+    public final class PureMath {
+      public static final int MAX_STACK = 64;
+      public static int total(int base, int bonus) {
+        return Math.min(MAX_STACK, base + bonus);
+      }
+    }
+  `);
+  fs.writeFileSync(path.join(wasmSrc, 'src/main/kotlin/dev/example/purewasm/PureConfig.kt'), `
+    package dev.example.purewasm
+    data class PureSettings(val active: Boolean = true, val limit: Int = 16)
+    object PureConsts {
+      const val LABEL: String = "purewasm"
+      fun doubled(x: Int): Int = x * 2
+    }
+  `);
+
+  const wasmOut = path.join(tmp, 'wasm-out');
+  const wasmRes = transpileMod(wasmSrc, wasmOut);
+  assert.equal(wasmRes.status, 'converted');
+  assert.equal(wasmRes.conversionStatus, 'automatic');
+  assert.equal(wasmRes.target, 'wasm');
+  assert.equal(wasmRes.metrics.automationCoveragePct, 100);
+  assert.equal(wasmRes.metrics.unresolvedItems, 0);
+  assert.equal(wasmRes.metrics.estimatedTokenReductionPct, 100);
+  assert.equal(wasmRes.layout.valid, true);
+  assert.match(fs.readFileSync(path.join(wasmOut, 'Cargo.toml'), 'utf8'), /crate-type = \["cdylib"\]/);
+  assert.match(fs.readFileSync(path.join(wasmOut, 'src/generated/helpers.rs'), 'utf8'), /pub fn total\(base: i32, bonus: i32\) -> i32/);
+  assert.match(fs.readFileSync(path.join(wasmOut, 'src/generated/helpers.rs'), 'utf8'), /pub fn doubled\(x: i32\) -> i32/);
+
+  // 3. Full Fabric fixture -> deterministic AST-assisted conversion with verified token savings vs no transpilation
+  const sampleOut1 = path.join(tmp, 'sample-out-1');
+  const sampleOut2 = path.join(tmp, 'sample-out-2');
+  const scaffoldBaselineOut = path.join(tmp, 'sample-scaffold-baseline');
+  const baselineScaffold = scaffoldPort(FIXTURE, scaffoldBaselineOut);
+  const r1 = transpileMod(FIXTURE, sampleOut1);
+  const r2 = transpileMod(FIXTURE, sampleOut2);
+  assert.equal(r1.status, 'converted');
+  assert.equal(r1.conversionStatus, 'partial');
+  assert.equal(r1.target, 'native');
+  assert.equal(r1.layout.valid, true);
+  assert.equal(r1.metrics.baselineMode, 'without-transpilation');
+  assert.ok(r1.files.length > baselineScaffold.files.length, 'transpile must produce more converted artifacts than scaffold-only baseline');
+  assert.ok(r1.metrics.baselineWithoutTranspile.estimatedTotalTokens > r1.metrics.withTranspile.estimatedTotalTokens);
+  assert.equal(
+    r1.metrics.savingsVsNoTranspile.tokensSaved,
+    r1.metrics.baselineWithoutTranspile.estimatedTotalTokens - r1.metrics.withTranspile.estimatedTotalTokens,
+  );
+  assert.equal(wasmRes.metrics.withTranspile.estimatedTotalTokens, 0, 'automatic conversion needs 0 LLM tokens vs baseline without transpilation');
+  assert.equal(contentRes.metrics.withTranspile.estimatedTotalTokens, 0, 'automatic content conversion needs 0 LLM tokens vs baseline without transpilation');
+  assert.ok(r1.metrics.automationCoveragePct >= 70, `expected >=70% coverage, got ${r1.metrics.automationCoveragePct}%`);
+  assert.ok(r1.metrics.estimatedTokensSaved >= 1000, `expected >=1000 tokens saved vs no transpilation, got ${r1.metrics.estimatedTokensSaved}`);
+  assert.ok(r1.converted.matchedHooks.length >= 3);
+  assert.deepEqual(r1.digests, r2.digests, 'repeated transpile runs must produce byte-identical files');
+  const textReport = transpileToText(r1);
+  assert.match(textReport, /Automation coverage:/);
+  assert.match(textReport, /Estimated tokens vs\. no transpilation:/);
+  assert.ok(!textReport.includes(sampleOut1), 'text report must not leak temporary output paths');
+
+  // 4. Multi-loader coverage: Forge, NeoForge, Quilt, and bytecode JAR
+  const loadersRoot = path.join(path.dirname(FIXTURE), 'loaders');
+  const jarFixture = path.join(path.dirname(FIXTURE), 'samplecraft-1.2.3.jar');
+  for (const [label, inputPath] of [
+    ['forge', path.join(loadersRoot, 'forge-mod')],
+    ['neoforge', path.join(loadersRoot, 'neoforge-mod')],
+    ['quilt', path.join(loadersRoot, 'quilt-mod')],
+    ['jar', jarFixture],
+  ]) {
+    const out = path.join(tmp, `loader-${label}`);
+    const res = transpileMod(inputPath, out);
+    assert.equal(res.status, 'converted', `${label} must convert by default on permissive licence`);
+    assert.equal(res.layout.valid, true, `${label} output must pass hmod layout validation`);
+    assert.ok(res.metrics.estimatedTokensSaved > 0, `${label} must report positive token savings`);
+  }
+
+  // 5. Restrictive licence mod -> fail-closed by default, private-only marker on personal opt-in
+  const arrMod = path.join(tmp, 'arr-src');
+  fs.mkdirSync(arrMod, { recursive: true });
+  fs.writeFileSync(path.join(arrMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'closedmod',
+    version: '1.0.0',
+    name: 'Closed Mod',
+    license: 'All Rights Reserved',
+  }));
+  const arrOut = path.join(tmp, 'arr-out');
+  const arrBlocked = transpileMod(arrMod, arrOut);
+  assert.equal(arrBlocked.status, 'blocked');
+  assert.equal(arrBlocked.gate.requiresUsagePrompt, true);
+  assert.equal(fs.existsSync(arrOut), false, 'blocked gate must not create output directory');
+
+  const arrPersonal = transpileMod(arrMod, arrOut, { usage: 'personal', acceptResponsibility: true });
+  assert.equal(arrPersonal.status, 'converted');
+  assert.equal(arrPersonal.gate.redistributable, false);
+  assert.match(fs.readFileSync(path.join(arrOut, 'horizon-mod.toml'), 'utf8'), /PRIVATE-USE-ONLY \/ DO NOT REDISTRIBUTE/);
+  assert.match(fs.readFileSync(path.join(arrOut, 'PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY \/ DO NOT REDISTRIBUTE/);
+
+  // 6. Opt-out on permissive mod -> does not transpile or write files
+  const optOutDir = path.join(tmp, 'opt-out-dir');
+  const optedOut = transpileMod(FIXTURE, optOutDir, { optOut: true });
+  assert.equal(optedOut.status, 'opted-out');
+  assert.equal(optedOut.gate.optedOut, true);
+  assert.equal(fs.existsSync(optOutDir), false);
 });
