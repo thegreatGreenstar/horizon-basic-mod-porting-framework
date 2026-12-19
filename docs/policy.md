@@ -92,6 +92,26 @@ in `src/core.mjs`:
      for public redistribution of mods whose licence does not allow derivative
      translation.
 
+3. **Optional external bytecode decompilation (`--decompile`, governed by `evaluateDecompileGate()`)**:
+   - Optional external JVM tools only (Vineflower [VINEFLOWER], CFR [CFR], or
+     JDK `javap` [JDK-JAVAP], plus optional pre-decompile remapping via
+     `tiny-remapper` [TINY-REMAPPER] or `AutoRenamingTool` [NEOFORGED-ART] for
+     pre-`26.1` obfuscated JARs [MC-UNOBFUSCATED][FABRIC-UNOBFUSCATED]). Zero
+     third-party npm runtime dependencies are added.
+   - **Permissive and copyleft open-source mods** (`permissive`, `copyleft`):
+     allowed when `--decompile` is requested, preserving attribution,
+     `ported_from`, and any copyleft source-sharing and notice obligations.
+   - **Restrictive or unknown licences** (`all-rights-reserved`,
+     `no-derivatives`, `non-commercial`, `unknown`): disabled by default and
+     fail-closed under `evaluateDecompileGate()`. Requires either
+     `--usage personal --accept-responsibility` (stamping
+     `PRIVATE-USE-ONLY / DO NOT REDISTRIBUTE` on decompiled and transpiled
+     outputs) or `--usage public --written-permission <ref>
+     --accept-responsibility`.
+   - Decompiled source is an intermediate artifact tagged `[decompiled-source]`
+     and lives strictly in a caller-supplied external workspace outside this
+     repository. It is never committed here.
+
 ## Clean-room rule
 
 Horizon's own modpack documentation forbids reading or paraphrasing mod code
