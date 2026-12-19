@@ -20,6 +20,9 @@ import {
   searchRegistryOnline,
   probeHorizonEnv,
   runHorizonModCommand,
+  runHorizonLauncherCommand,
+  BUILD_ACTIONS,
+  LAUNCHER_ACTIONS,
   validateHmodLayout,
   readWasmSections,
   triageModpack,
@@ -152,15 +155,36 @@ const TOOLS = [
   },
   {
     name: 'build',
-    description: 'Run cargo horizon-mod build or check with a timeout and return deterministic evidence. A missing subcommand is reported as blocked.',
+    description: 'Run cargo horizon-mod build, check, hooks, fits, sdk-diff or use-jar with a timeout and return deterministic evidence. A missing subcommand is reported as blocked.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['build', 'check'], default: 'build' },
-        modPath: { type: 'string', description: 'The .hmod file to check. Required for check.' },
+        action: { type: 'string', enum: ['build', 'check', 'hooks', 'fits', 'sdk-diff', 'use-jar'], default: 'build' },
+        modPath: { type: 'string', description: 'The .hmod file to check or inspect with fits. Required for check.' },
         wasm: { type: 'boolean', description: 'Build wasm output for a wasm mod.' },
         kind: { type: 'string', description: 'Optional check --kind value.' },
+        query: { type: 'string', description: 'Search text for action "hooks".' },
+        all: { type: 'boolean', description: 'Pass --all to action "hooks".' },
+        builds: { type: 'array', items: { type: 'string' }, description: 'Build names for action "fits" (--build).' },
+        fromBuild: { type: 'string', description: 'Base build name for action "sdk-diff".' },
+        toBuild: { type: 'string', description: 'Target build name for action "sdk-diff".' },
+        jarPath: { type: 'string', description: 'Input JAR path for action "use-jar".' },
+        take: { type: 'array', items: { type: 'string' }, description: 'Resource prefixes for action "use-jar" (--take).' },
         cargoPath: { type: 'string', description: 'Optional cargo executable path.' },
+        timeout: { type: 'integer', minimum: 1, description: 'Timeout in milliseconds.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'launcher',
+    description: 'Run a read-only horizon-launcher inspection command (versions, instance-list, mods-list, mods-check) with a timeout and return deterministic evidence. Never passes --trust-native-code.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['versions', 'instance-list', 'mods-list', 'mods-check'], default: 'mods-list' },
+        installed: { type: 'boolean', description: 'Pass --installed to action "versions".' },
+        launcherPath: { type: 'string', description: 'Optional horizon-launcher executable path.' },
         timeout: { type: 'integer', minimum: 1, description: 'Timeout in milliseconds.' },
       },
       additionalProperties: false,
@@ -331,14 +355,45 @@ async function callTool(name, args = {}) {
     }
     case 'build': {
       const action = args.action ?? 'build';
-      if (action !== 'build' && action !== 'check') throw new Error(`Unknown build action: ${action}`);
+      if (!BUILD_ACTIONS.includes(action)) throw new Error(`Unknown build action: ${action}`);
       if (action === 'check' && typeof args.modPath !== 'string') throw new Error('Missing required string argument: modPath');
+      if (action === 'hooks' && (typeof args.query !== 'string' || !args.query.trim())) {
+        throw new Error('Missing required string argument: query');
+      }
+      if (action === 'sdk-diff') {
+        if (typeof args.fromBuild !== 'string' || !args.fromBuild.trim()) {
+          throw new Error('Missing required string argument: fromBuild');
+        }
+        if (typeof args.toBuild !== 'string' || !args.toBuild.trim()) {
+          throw new Error('Missing required string argument: toBuild');
+        }
+      }
+      if (action === 'use-jar' && (typeof args.jarPath !== 'string' || !args.jarPath.trim())) {
+        throw new Error('Missing required string argument: jarPath');
+      }
       return asText(runHorizonModCommand({
         action,
         modPath: typeof args.modPath === 'string' ? args.modPath : null,
         wasm: args.wasm === true,
         kind: typeof args.kind === 'string' ? args.kind : null,
+        query: typeof args.query === 'string' ? args.query : null,
+        all: args.all === true,
+        builds: Array.isArray(args.builds) ? args.builds : [],
+        fromBuild: typeof args.fromBuild === 'string' ? args.fromBuild : null,
+        toBuild: typeof args.toBuild === 'string' ? args.toBuild : null,
+        jarPath: typeof args.jarPath === 'string' ? args.jarPath : null,
+        take: Array.isArray(args.take) ? args.take : [],
         cargoPath: typeof args.cargoPath === 'string' ? args.cargoPath : null,
+        timeout: Number.isInteger(args.timeout) ? args.timeout : undefined,
+      }));
+    }
+    case 'launcher': {
+      const action = args.action ?? 'mods-list';
+      if (!LAUNCHER_ACTIONS.includes(action)) throw new Error(`Unknown launcher action: ${action}`);
+      return asText(runHorizonLauncherCommand({
+        action,
+        installed: args.installed === true,
+        launcherPath: typeof args.launcherPath === 'string' ? args.launcherPath : null,
         timeout: Number.isInteger(args.timeout) ? args.timeout : undefined,
       }));
     }

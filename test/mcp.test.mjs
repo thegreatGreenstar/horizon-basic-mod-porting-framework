@@ -230,7 +230,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -657,6 +657,18 @@ test('tool argument validation fails cleanly and unknown tools return -32602', a
   assert.equal(envNoVersions.result.isError, false);
   assert.equal(JSON.parse(parseToolText(envNoVersions)).kind, 'horizon-port-env-probe');
 
+  for (const args of [
+    { action: 'publish' },
+    { action: 'hooks' },
+    { action: 'sdk-diff', fromBuild: 'b1' },
+    { action: 'use-jar' },
+  ]) {
+    const response = await call('build', args);
+    assert.equal(response.result.isError, true, `build should reject ${JSON.stringify(args)}`);
+  }
+  const badLauncher = await call('launcher', { action: 'native-build' });
+  assert.equal(badLauncher.result.isError, true);
+
   const exitCode = await server.close();
   assert.equal(exitCode, 0);
   assert.equal(server.stderr, '');
@@ -700,6 +712,27 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
   assert.deepEqual(
     await mcpJson('build', { action: 'build', cargoPath: missingCargo }),
     runCliJson(['build', '--cargo', missingCargo, '--json']),
+  );
+  assert.deepEqual(
+    await mcpJson('build', { action: 'hooks', query: 'PlayerTick', all: true, cargoPath: missingCargo }),
+    runCliJson(['build', 'hooks', '--query', 'PlayerTick', '--all', '--cargo', missingCargo, '--json']),
+  );
+  assert.deepEqual(
+    await mcpJson('build', { action: 'fits', modPath: 'sample.hmod', builds: ['n1', 'n2'], cargoPath: missingCargo }),
+    runCliJson(['build', 'fits', '--mod', 'sample.hmod', '--build', 'n1', '--build', 'n2', '--cargo', missingCargo, '--json']),
+  );
+  assert.deepEqual(
+    await mcpJson('build', { action: 'sdk-diff', fromBuild: 'b1', toBuild: 'b2', cargoPath: missingCargo }),
+    runCliJson(['build', 'sdk-diff', '--from', 'b1', '--to', 'b2', '--cargo', missingCargo, '--json']),
+  );
+  assert.deepEqual(
+    await mcpJson('build', { action: 'use-jar', jarPath: 'sample.jar', take: ['assets/sample'], cargoPath: missingCargo }),
+    runCliJson(['build', 'use-jar', '--jar', 'sample.jar', '--take', 'assets/sample', '--cargo', missingCargo, '--json']),
+  );
+  const missingLauncher = path.join(temp, 'missing-launcher');
+  assert.deepEqual(
+    await mcpJson('launcher', { action: 'versions', installed: true, launcherPath: missingLauncher }),
+    runCliJson(['launcher', 'versions', '--installed', '--launcher', missingLauncher, '--json']),
   );
 
   // Layout and wasm tools return the same documents as the CLI --json modes,
