@@ -45,6 +45,8 @@ action allowlist.
 | `test/workflows.test.mjs` | Test workflow matrix, permissions, action allowlist and the PR sign-off contract |
 | `test/exports.test.mjs` | Direct calls and error paths for every exported helper and constant |
 | `test/fixture-build.test.mjs` | Deterministic rebuild of `samplecraft-1.2.3.jar` and inspection of the built jar |
+| `test/compile-fix.test.mjs` | Mock-`cargo` JSON diagnostic auto-fixer convergence, borrow-checker exclusion, iteration caps, path traversal rejection, blocked-toolchain handling and deterministic `HANDOFF.json` token savings |
+| `test/auto-port.test.mjs` | End-to-end `autoPortMod` / `autoPortModpack` fail-closed licence gating, mechanical evidence (`PENDING` runtime rows), batch modpack skipping and CLI/MCP JSON parity |
 | `test/fixtures/sample-mod/` | Synthetic Fabric Java fixture with mixins, assets and data |
 | `test/fixtures/samplecraft-1.2.3.jar` | Synthetic archive fixture for jar inspection and extraction |
 | `test/fixtures/loaders/` | Synthetic Quilt, Forge, NeoForge, Horizon, hybrid Fabric+Forge, conflicting-id and Forge coremod manifests with loader source patterns for metadata and classification coverage |
