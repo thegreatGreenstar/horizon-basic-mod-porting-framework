@@ -230,7 +230,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'validate-layout', 'inspect-wasm', 'triage-modpack']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -736,6 +736,12 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
     await mcpJson('triage-modpack', { path: packManifest }),
     runCliJson(['triage-modpack', packManifest, '--json']),
   );
+
+  const scaffoldMcpOut = path.join(temp, 'scaffold-out');
+  const scaffoldCliOut = path.join(temp, 'scaffold-out');
+  const mcpScaffold = await mcpJson('scaffold', { input: FIXTURE, out: scaffoldMcpOut, kind: 'native' });
+  const cliScaffold = runCliJson(['scaffold', FIXTURE, '--out', scaffoldCliOut, '--kind', 'native', '--force', '--json']);
+  assert.deepEqual(mcpScaffold, cliScaffold);
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);

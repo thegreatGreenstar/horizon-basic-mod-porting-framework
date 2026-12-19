@@ -23,6 +23,7 @@ import {
   validateHmodLayout,
   readWasmSections,
   triageModpack,
+  scaffoldPort,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -200,6 +201,23 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'scaffold',
+    description: 'Generate a deterministic, validated Horizon .hmod skeleton (horizon-mod.toml, carried assets/data, and Cargo.toml/src/lib.rs with PAR-xxx anchors for code mods). Refuses to overwrite without force and fails closed on invalid layouts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a mod directory, .jar, .zip or .hmod archive.' },
+        out: { type: 'string', description: 'Output directory for the generated .hmod scaffold.' },
+        kind: { type: 'string', enum: ['content', 'native', 'wasm'], description: 'Scaffold target kind. Defaults to native when code signals are detected, otherwise content.' },
+        force: { type: 'boolean', description: 'Replace an existing output directory.', default: false },
+        horizonCommit: { type: 'string', description: 'Exact 40-hex Horizon commit pin for a native [native] table. Must be paired with mixinsCommit.' },
+        mixinsCommit: { type: 'string', description: 'Exact 40-hex mixins commit pin for a native [native] table. Must be paired with horizonCommit.' },
+      },
+      required: ['input', 'out'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -315,6 +333,13 @@ async function callTool(name, args = {}) {
       return asText(readWasmSections(requireString(args, 'path')));
     case 'triage-modpack':
       return asText(triageModpack(requireString(args, 'path')));
+    case 'scaffold':
+      return asText(scaffoldPort(requireString(args, 'input'), requireString(args, 'out'), {
+        kind: args.kind,
+        force: Boolean(args.force),
+        horizonCommit: typeof args.horizonCommit === 'string' ? args.horizonCommit : null,
+        mixinsCommit: typeof args.mixinsCommit === 'string' ? args.mixinsCommit : null,
+      }));
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

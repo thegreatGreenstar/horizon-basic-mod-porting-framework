@@ -385,6 +385,35 @@ test('CLI triage-modpack reports deterministic JSON and Markdown offline', (t) =
   assert.equal(runCli(['triage-modpack', manifestPath]).stdout, text.stdout, 'markdown output must be deterministic');
 });
 
+test('CLI scaffold generates validated content and native scaffolds deterministically', (t) => {
+  const dir = tempDir(t);
+  const outA = path.join(dir, 'scaffold-a');
+  const outB = path.join(dir, 'scaffold-b');
+  const json = runJson(['scaffold', FIXTURE, '--out', outA, '--kind', 'native']);
+  assert.equal(json.kind, 'horizon-port-scaffold');
+  assert.equal(json.schemaVersion, 1);
+  assert.equal(json.target, 'native');
+  assert.equal(json.outDir, outA);
+  assert.equal(json.layout.valid, true);
+  assert.ok(fs.existsSync(path.join(outA, 'horizon-mod.toml')));
+  assert.ok(fs.existsSync(path.join(outA, 'Cargo.toml')));
+  assert.ok(fs.existsSync(path.join(outA, 'src', 'lib.rs')));
+
+  const text = runCli(['scaffold', FIXTURE, '--out', outB, '--kind', 'native']);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /^# Horizon port scaffold:/);
+  assert.ok(!text.stdout.includes(dir), 'scaffold text output must not contain temp paths');
+
+  const refused = runCli(['scaffold', FIXTURE, '--out', outA]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /already exists/);
+
+  const forced = runJson(['scaffold', FIXTURE, '--out', outA, '--kind', 'content', '--force']);
+  assert.equal(forced.target, 'content');
+  assert.ok(!fs.existsSync(path.join(outA, 'Cargo.toml')));
+});
+
 test('CLI help forms exit 0 and print usage', () => {
   for (const args of [[], ['help'], ['--help'], ['-h']]) {
     const result = runCli(args);
@@ -419,6 +448,11 @@ test('CLI usage errors exit 2 with a message and no stdout', () => {
     [['inspect-wasm', 'a.wasm', 'b.wasm'], /inspect-wasm: expected one input path/],
     [['triage-modpack'], /triage-modpack: missing <path>/],
     [['triage-modpack', 'a', 'b'], /triage-modpack: expected one input path/],
+    [['scaffold'], /scaffold: missing <path>/],
+    [['scaffold', FIXTURE], /scaffold: missing --out <dir>/],
+    [['scaffold', FIXTURE, '--out'], /missing value for --out/],
+    [['scaffold', FIXTURE, '--out', '/tmp/x', '--kind', 'bogus'], /scaffold: --kind must be content, native or wasm/],
+    [['scaffold', FIXTURE, 'extra', '--out', '/tmp/x'], /scaffold: expected one input path/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);
@@ -462,6 +496,8 @@ test('CLI runtime errors exit 1 with an actionable message and no stdout', (t) =
     [['validate-layout', missing], /Not found:/],
     [['inspect-wasm', path.join(dir, 'missing.wasm')], /Not found:/],
     [['triage-modpack', path.join(dir, 'missing-pack')], /Not found:/],
+    [['scaffold', missing, '--out', path.join(dir, 'scaffold-missing')], /Not found:/],
+    [['scaffold', FIXTURE, '--out', path.join(dir, 'scaffold-one-pin'), '--kind', 'native', '--horizon-commit', 'a'.repeat(40)], /Both horizonCommit and mixinsCommit/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);

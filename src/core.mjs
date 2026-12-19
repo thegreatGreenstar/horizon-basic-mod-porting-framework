@@ -15,3 +15,4 @@ export { BUILD_EVIDENCE_SCHEMA_VERSION, BUILD_EVIDENCE_KIND, BUILD_ACTIONS, BUIL
 export { HMOD_LAYOUT_SCHEMA_VERSION, HMOD_LAYOUT_KIND, HMOD_ID_PATTERN, HMOD_ICON_LIMITS, HMOD_LAYOUT_LIMITS, hmodInstallTarget, validateHmodLayout, hmodLayoutToText } from './core/hmod.mjs';
 export { WASM_SECTION_NAMES, readWasmSections, wasmInventoryToText } from './core/wasm.mjs';
 export { MODPACK_TRIAGE_SCHEMA_VERSION, MODPACK_TRIAGE_KIND, triageModpack, modpackTriageToMarkdown } from './core/modpack.mjs';
+export { SCAFFOLD_SCHEMA_VERSION, SCAFFOLD_KIND, SCAFFOLD_KINDS, scaffoldPort, scaffoldToText } from './core/scaffold.mjs';
