@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function read(rel) {
-  return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  return fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 }
 
 const TASK_SECTIONS = ['References', 'Research', 'On-device data', 'Plan', 'How to prove it', 'Source checks', 'Gaps and open questions'];
@@ -19,6 +19,10 @@ function missingTaskSections(text) {
 
 function refKeys(text) {
   return [...text.matchAll(/^\* \*\*\[([A-Z0-9-]+)\]\*\*/gm)].map((match) => match[1]);
+}
+
+function firstLine(text) {
+  return text.split(/\r?\n/)[0];
 }
 
 function duplicateValues(values) {
@@ -37,7 +41,8 @@ function unknownCitedKeys(text, keys) {
   return [...cited].filter((key) => key !== 'KEY' && !keys.includes(key)).sort();
 }
 
-function skillErrors(text, dirName) {
+function skillErrors(raw, dirName) {
+  const text = raw.replace(/\r\n/g, '\n');
   const errors = [];
   const match = text.match(/^---\n([\s\S]+?)\n---\n/);
   if (!match) return ['missing frontmatter'];
@@ -160,6 +165,12 @@ test('skill examples are real transcripts and licence gates match policy', () =>
       assert.match(text, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), `${name} licence gate missing ${needle}`);
     }
   }
+});
+
+test('.gitattributes keeps text files LF on every platform', () => {
+  const attributes = read('.gitattributes');
+  assert.match(attributes, /^\* text=auto eol=lf$/m, 'text files must check out with LF');
+  assert.match(attributes, /^\*\.jar binary$/m, 'the fixture archive must stay binary');
 });
 
 test('AGENTS.md and CLAUDE.md use a symlink and required docs exist', () => {
@@ -328,6 +339,8 @@ test('docs validators reject broken inputs', async () => {
   }
 
   assert.deepEqual(skillErrors('---\nname: triage\ndescription: Port mods. Use it when porting.\n---\n', 'triage'), []);
+  assert.deepEqual(skillErrors('---\r\nname: triage\r\ndescription: Port mods. Use it when porting.\r\n---\r\n', 'triage'), []);
+  assert.equal(firstLine('#!/usr/bin/env node\r\nrest'), '#!/usr/bin/env node');
   assert.ok(skillErrors('---\nname: convert\ndescription: Port mods. Use it when porting.\n---\n', 'triage').some((error) => /does not match directory/.test(error)), 'mismatched skill name must fail');
   assert.ok(skillErrors('---\nname: triage\ndescription: Port mods.\n---\n', 'triage').some((error) => /missing description/.test(error)), 'skill without a "Use it when" clause must fail');
 
@@ -350,7 +363,7 @@ test('runtime sources have zero third-party imports and package metadata is clea
   for (const [name, target] of Object.entries(pkg.bin)) {
     const full = path.join(ROOT, target);
     assert.ok(fs.existsSync(full), `bin ${name} missing ${target}`);
-    assert.match(fs.readFileSync(full, 'utf8').split('\n')[0], /^#!\/usr\/bin\/env node$/, `bin ${name} needs a node shebang`);
+    assert.match(firstLine(fs.readFileSync(full, 'utf8')), /^#!\/usr\/bin\/env node$/, `bin ${name} needs a node shebang`);
     assert.ok(fs.statSync(full).mode & 0o111, `bin ${name} (${target}) is not executable`);
   }
 

@@ -1961,6 +1961,21 @@ test('searchRegistry dedupes local roots and labels hmod and jar archives', (t) 
   assert.equal(horizonMod.source, 'local horizon-mod.toml');
 });
 
+test('searchRegistry dedupes one manifest with LF and CRLF line endings', (t) => {
+  const dir = tempDir(t);
+  const manifest = '{\n  "schemaVersion": 1,\n  "id": "line_endings",\n  "version": "1.0.0",\n  "name": "Line Endings",\n  "license": "MIT"\n}\n';
+  const lf = path.join(dir, 'lf');
+  const crlf = path.join(dir, 'crlf');
+  fs.mkdirSync(lf);
+  fs.mkdirSync(crlf);
+  fs.writeFileSync(path.join(lf, 'fabric.mod.json'), manifest);
+  fs.writeFileSync(path.join(crlf, 'fabric.mod.json'), manifest.replace(/\n/g, '\r\n'));
+
+  const result = searchRegistry('line_endings', { roots: [lf, crlf] });
+  assert.equal(result.results.filter((item) => item.kind === 'mod').length, 1);
+  assert.equal(result.local.duplicates, 1);
+});
+
 test('searchRegistry limits local discovery and reports truncation', (t) => {
   const root = tempDir(t);
   for (const id of ['alpha_mod', 'beta_mod', 'gamma_mod']) {

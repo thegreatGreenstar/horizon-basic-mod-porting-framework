@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildFixtureJar, fixtureEntries, readZipEntries, sameFixtureEntries, FIXTURE_JAR } from '../scripts/build-fixture-jar.mjs';
+import { buildFixtureJar, fixtureEntries, normalizeFixtureData, readZipEntries, sameFixtureEntries, FIXTURE_JAR } from '../scripts/build-fixture-jar.mjs';
 import { inspectMod } from '../src/core.mjs';
 
 function digest(bytes) {
@@ -28,6 +28,16 @@ test('fixture jar build is deterministic', () => {
   const second = buildFixtureJar();
   assert.ok(first.equals(second), 'two builds must produce identical bytes');
   assert.equal(digest(first), digest(second));
+});
+
+test('fixture entry data is normalized to LF and binary data is untouched', () => {
+  const crlf = Buffer.from('{\r\n  "id": "samplecraft"\r\n}\r\n');
+  const lf = Buffer.from('{\n  "id": "samplecraft"\n}\n');
+  assert.deepEqual(normalizeFixtureData(crlf), lf);
+  const withNul = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+  assert.equal(normalizeFixtureData(withNul), withNul);
+  const invalidUtf8 = Buffer.from([0xc3, 0x28, 0x0d, 0x0a]);
+  assert.equal(normalizeFixtureData(invalidUtf8), invalidUtf8);
 });
 
 test('the committed fixture jar matches a fresh build entry for entry', () => {

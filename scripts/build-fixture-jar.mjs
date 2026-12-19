@@ -42,13 +42,23 @@ export function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+// Git can check text resources out with CRLF on Windows. Normalize them so the
+// fixture archive is byte-identical on every platform. Binary data (a NUL byte
+// or bytes that are not valid UTF-8) is left untouched.
+export function normalizeFixtureData(data) {
+  if (data.includes(0)) return data;
+  const text = data.toString('utf8');
+  if (!Buffer.from(text, 'utf8').equals(data)) return data;
+  return Buffer.from(text.replace(/\r\n/g, '\n'), 'utf8');
+}
+
 function collectEntries(dir, prefix = '') {
   const entries = [];
   for (const name of fs.readdirSync(dir).sort()) {
     const full = path.join(dir, name);
     const rel = prefix ? `${prefix}/${name}` : name;
     if (fs.statSync(full).isDirectory()) entries.push(...collectEntries(full, rel));
-    else entries.push({ name: rel, data: fs.readFileSync(full) });
+    else entries.push({ name: rel, data: normalizeFixtureData(fs.readFileSync(full)) });
   }
   return entries;
 }

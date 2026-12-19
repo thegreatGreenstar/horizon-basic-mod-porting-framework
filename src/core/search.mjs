@@ -3,17 +3,21 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import https from 'node:https';
 import { spawnSync } from 'node:child_process';
 import { ARCHIVE_EXT, materialize } from './archive.mjs';
 import { MANIFEST_FILES, readModMetadata, resourceRoot } from './inspect.mjs';
 import { listApiMappings } from './mapping.mjs';
-import { RESULT_SCHEMA_VERSION, SEARCH_KIND, comparePaths, executableOnPath, launcherEntries, readJson, readText, relative, sha256File, textField, walkFiles } from './shared.mjs';
+import { RESULT_SCHEMA_VERSION, SEARCH_KIND, comparePaths, executableOnPath, launcherEntries, readJson, readText, relative, textField, walkFiles } from './shared.mjs';
 import { parseTomlLite } from './toml.mjs';
 
 function hashManifestFile(file) {
   try {
-    return sha256File(file).slice(0, 12);
+    // Manifests are text. Hash them with LF endings so a manifest checked out
+    // with CRLF on Windows dedupes with the same manifest inside an archive.
+    const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
   } catch {
     return null;
   }
