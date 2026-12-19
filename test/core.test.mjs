@@ -94,6 +94,12 @@ import {
   dataMigrationToText,
   scaffoldToText,
   WASM_SECTION_NAMES,
+  DECOMPILE_SCHEMA_VERSION,
+  DECOMPILE_KIND,
+  DECOMPILE_BACKENDS,
+  DECOMPILE_LIMITS,
+  decompileMod,
+  decompileToText,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -4399,4 +4405,532 @@ test('evaluateDecompileGate enforces personal-vs-public gate across all 6 licenc
     assert.equal(publicPermOk.provenanceTag, '[decompiled-source]');
   }
 });
+
+function makeSyntheticClassBytes(majorVersion = 65, tag = 'SYNTH') {
+  const magic = Buffer.alloc(8);
+  magic.writeUInt32BE(0xcafebabe, 0);
+  magic.writeUInt16BE(0, 4);
+  magic.writeUInt16BE(majorVersion, 6);
+  return Buffer.concat([magic, Buffer.from(tag, 'utf8')]);
+}
+
+function makeDecompileFixtureJar(file, {
+  id = 'decomptest',
+  license = 'MIT',
+  extraClasses = [],
+  includeLibraryClass = true,
+  majorVersion = 65,
+} = {}) {
+  const entries = [
+    {
+      name: 'fabric.mod.json',
+      data: JSON.stringify({
+        schemaVersion: 1,
+        id,
+        version: '1.0.0',
+        name: 'Decomp Test',
+        license,
+      }),
+    },
+    {
+      name: 'com/example/decomptest/Main.class',
+      data: makeSyntheticClassBytes(majorVersion, 'MAIN'),
+    },
+    {
+      name: 'com/example/decomptest/Helper.class',
+      data: makeSyntheticClassBytes(majorVersion, 'HELPER'),
+    },
+  ];
+  if (includeLibraryClass) {
+    entries.push({
+      name: 'org/slf4j/Logger.class',
+      data: makeSyntheticClassBytes(majorVersion, 'SLF4J'),
+    });
+    entries.push({
+      name: 'com/google/gson/Gson.class',
+      data: makeSyntheticClassBytes(majorVersion, 'GSON'),
+    });
+  }
+  for (const cls of extraClasses) entries.push(cls);
+  makeZip(file, entries);
+  return file;
+}
+
+function listDecompileTempDirs() {
+  try {
+    return fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('horizon-decompile-')).sort();
+  } catch {
+    return [];
+  }
+}
+
+function writeNodeExecutable(dir, name, jsSource) {
+  const scriptsDir = path.join(path.dirname(dir), '.mock-scripts');
+  fs.mkdirSync(scriptsDir, { recursive: true });
+  const scriptFile = path.join(scriptsDir, `${path.basename(dir)}-${name}.mjs`);
+  fs.writeFileSync(scriptFile, `${jsSource}\n`, 'utf8');
+  const file = path.join(dir, name);
+  const shQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+  fs.writeFileSync(file, `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(scriptFile)} "$@"\n`, 'utf8');
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+test('decompile exports keep documented values and immutability', () => {
+  assert.equal(DECOMPILE_SCHEMA_VERSION, 1);
+  assert.equal(DECOMPILE_KIND, 'horizon-port-decompile');
+  assert.ok(Object.isFrozen(DECOMPILE_BACKENDS));
+  assert.deepEqual(DECOMPILE_BACKENDS, ['auto', 'vineflower', 'cfr', 'javap']);
+  assert.ok(Object.isFrozen(DECOMPILE_LIMITS));
+  assert.ok(DECOMPILE_LIMITS.timeoutMs > 0);
+  assert.ok(DECOMPILE_LIMITS.maxHeapMb > 0);
+  assert.ok(DECOMPILE_LIMITS.javapBatchSize > 0);
+});
+
+test('decompileMod enforces fail-closed licence gate without invoking external tools', (t) => {
+  const dir = tempDir(t);
+  const jar = makeDecompileFixtureJar(path.join(dir, 'arr.jar'), {
+    id: 'arrmod',
+    license: 'All Rights Reserved',
+  });
+  const mitJar = makeDecompileFixtureJar(path.join(dir, 'mit.jar'), {
+    id: 'mitmod',
+    license: 'MIT',
+  });
+  const marker = path.join(dir, 'java-was-invoked');
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const fakeJava = path.join(binDir, 'java');
+  const fakeJavap = path.join(binDir, 'javap');
+  if (process.platform !== 'win32') {
+    writeNodeExecutable(binDir, 'java', `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'ran');`);
+    writeNodeExecutable(binDir, 'javap', `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'ran');`);
+  }
+  const env = { ...process.env, PATH: binDir };
+
+  const outBlocked = path.join(dir, 'out-blocked');
+  const missingUsage = decompileMod(jar, outBlocked, { env, javaPath: fakeJava, javapPath: fakeJavap });
+  assert.equal(missingUsage.kind, DECOMPILE_KIND);
+  assert.equal(missingUsage.status, 'blocked');
+  assert.equal(missingUsage.gate.requiresUsagePrompt, true);
+  assert.equal(missingUsage.backend, null);
+  assert.equal(fs.existsSync(outBlocked), false);
+  assert.equal(fs.existsSync(marker), false);
+  assert.match(decompileToText(missingUsage), /\[blocked\]/);
+
+  const personalNoAck = decompileMod(jar, outBlocked, {
+    env,
+    javaPath: fakeJava,
+    javapPath: fakeJavap,
+    usage: 'personal',
+  });
+  assert.equal(personalNoAck.status, 'blocked');
+  assert.equal(personalNoAck.gate.requiresDisclaimer, true);
+  assert.equal(fs.existsSync(marker), false);
+
+  const publicNoPerm = decompileMod(jar, outBlocked, {
+    env,
+    javaPath: fakeJava,
+    javapPath: fakeJavap,
+    usage: 'public',
+    acceptResponsibility: true,
+  });
+  assert.equal(publicNoPerm.status, 'blocked');
+  assert.equal(fs.existsSync(marker), false);
+
+  const optedOut = decompileMod(mitJar, path.join(dir, 'out-opt-out'), {
+    env,
+    javaPath: fakeJava,
+    javapPath: fakeJavap,
+    optOut: true,
+  });
+  assert.equal(optedOut.status, 'opted-out');
+  assert.equal(optedOut.gate.optedOut, true);
+  assert.equal(fs.existsSync(marker), false);
+
+  // Invalid backend throws explicitly
+  assert.throws(() => decompileMod(mitJar, path.join(dir, 'out-bad-backend'), { backend: 'jadx' }), /Invalid decompile backend/i);
+
+  // Missing / unsafe output directory checks
+  assert.throws(() => decompileMod(mitJar, '', {}), /output directory/i);
+  assert.throws(() => decompileMod(mitJar, dir, {}), /contains the input/i);
+  const existing = path.join(dir, 'existing');
+  fs.mkdirSync(existing, { recursive: true });
+  assert.throws(() => decompileMod(mitJar, existing, {}), /already exists/i);
+});
+
+test('decompileMod runs vineflower, cfr, javap, and auto selection with library filtering and determinism', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java/javap scripts use a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const jar = makeDecompileFixtureJar(path.join(dir, 'mod.jar'), {
+    id: 'decomptest',
+    license: 'MIT',
+    includeLibraryClass: true,
+  });
+  const binDir = path.join(dir, 'bin');
+  const bin11 = path.join(dir, 'bin11');
+  const toolsDir = path.join(dir, 'tools');
+  const logFile = path.join(dir, 'invocations.jsonl');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(bin11, { recursive: true });
+  fs.mkdirSync(toolsDir, { recursive: true });
+
+  const vineflowerJar = path.join(toolsDir, 'vineflower-1.12.0.jar');
+  const cfrJar = path.join(toolsDir, 'cfr-0.152.jar');
+  fs.writeFileSync(vineflowerJar, 'vf-placeholder');
+  fs.writeFileSync(cfrJar, 'cfr-placeholder');
+
+  const mockJavaCode = (javaVer) => `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-version') {
+  console.error('openjdk version "${javaVer}" 2026-10-24');
+  process.exit(0);
+}
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ tool: 'java', args }) + '\\n');
+const jarIdx = args.indexOf('-jar');
+const jarPath = jarIdx >= 0 ? args[jarIdx + 1] : '';
+if (jarPath.includes('vineflower')) {
+  const srcDir = args[args.length - 2];
+  const outDir = args[args.length - 1];
+  const walk = (base) => {
+    for (const ent of fs.readdirSync(base, { withFileTypes: true })) {
+      const full = path.join(base, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.class')) {
+        const rel = path.relative(srcDir, full).replace(/\\.class$/, '.java');
+        const dest = path.join(outDir, rel);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, '// Decompiled on 2026-12-19T12:34:56Z from ' + srcDir + '\\npublic class ' + path.basename(rel, '.java') + ' {}\\n');
+      }
+    }
+  };
+  walk(srcDir);
+  process.exit(0);
+}
+if (jarPath.includes('cfr')) {
+  const inputPath = args[jarIdx + 2];
+  const outIdx = args.indexOf('--outputdir');
+  const outDir = outIdx >= 0 ? args[outIdx + 1] : '';
+  const data = fs.readFileSync(inputPath);
+  const text = data.toString('latin1');
+  for (const name of ['com/example/decomptest/Main.class', 'com/example/decomptest/Helper.class', 'org/slf4j/Logger.class', 'com/google/gson/Gson.class']) {
+    if (text.includes(name)) {
+      const dest = path.join(outDir, name.replace(/\\.class$/, '.java'));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, '// Decompiled with CFR 0.152.\\npublic class ' + path.basename(name, '.class') + ' {}\\n');
+    }
+  }
+  process.exit(0);
+}
+console.error('unknown jar');
+process.exit(2);
+`;
+  const mockJavapCode = `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-version') {
+  console.log('21.0.13.0.3');
+  process.exit(0);
+}
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ tool: 'javap', args }) + '\\n');
+const classFiles = args.filter((a) => !a.startsWith('-'));
+for (const file of classFiles) {
+  const pkgClass = file.replace(/\\\\/g, '/').replace(/^.*\\/(com|org)\\//, '$1/').replace(/\\.class$/, '').replace(/\\//g, '.');
+  console.log('Classfile ' + file);
+  console.log('  Last modified Dec 19, 2026; size 12 bytes');
+  console.log('Compiled from "' + path.basename(file, '.class') + '.java"');
+  console.log('public class ' + pkgClass + ' {');
+  console.log('  public ' + pkgClass + '();');
+  console.log('    descriptor: ()V');
+  console.log('}');
+}
+`;
+  writeNodeExecutable(binDir, 'java', mockJavaCode('21.0.13.0.3'));
+  writeNodeExecutable(binDir, 'javap', mockJavapCode);
+  writeNodeExecutable(bin11, 'java', mockJavaCode('11.0.24'));
+
+  const envBoth = {
+    ...process.env,
+    PATH: binDir,
+    HORIZON_VINEFLOWER_JAR: vineflowerJar,
+    HORIZON_CFR_JAR: cfrJar,
+  };
+  const readLog = () => (fs.existsSync(logFile)
+    ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    : []);
+
+  // 1. Auto mode prefers Vineflower when Java >= 17, filters out library packages
+  const vfOut1 = path.join(dir, 'vf-out-1');
+  const vfOut2 = path.join(dir, 'vf-out-2');
+  const vfRes1 = decompileMod(jar, vfOut1, { env: envBoth, maxHeapMb: 512 });
+  const vfRes2 = decompileMod(jar, vfOut2, { env: envBoth, maxHeapMb: 512 });
+  assert.equal(vfRes1.status, 'decompiled');
+  assert.equal(vfRes1.backend, 'vineflower');
+  assert.equal(vfRes1.javaMajor, 21);
+  assert.equal(vfRes1.classes.total, 4);
+  assert.equal(vfRes1.classes.selected, 2);
+  assert.equal(vfRes1.classes.skippedLibraries, 2);
+  assert.deepEqual(vfRes1.files, [
+    'com/example/decomptest/Helper.java',
+    'com/example/decomptest/Main.java',
+  ]);
+  const vfCall = readLog().find((entry) => entry.tool === 'java');
+  assert.ok(vfCall.args.includes('-Xmx512m'));
+  assert.ok(vfCall.args.includes('--threads=1'));
+  // Stripped timestamps and temp paths
+  const mainJava = fs.readFileSync(path.join(vfOut1, 'com/example/decomptest/Main.java'), 'utf8');
+  assert.doesNotMatch(mainJava, /2026-12-19T12:34:56Z/);
+  assert.doesNotMatch(mainJava, /horizon-decompile-/);
+  assert.match(mainJava, /<timestamp>/);
+  // Byte-identical report & emitted files across distinct output dirs
+  const report1 = fs.readFileSync(path.join(vfOut1, 'decompile-report.json'), 'utf8');
+  const report2 = fs.readFileSync(path.join(vfOut2, 'decompile-report.json'), 'utf8');
+  assert.equal(report1, report2);
+  assert.doesNotMatch(report1, new RegExp(vfOut1.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(report1, /horizon-decompile-/);
+  assert.match(decompileToText(vfRes1), /Backend: vineflower/);
+
+  // 2. includeLibraries: true passes all 4 classes
+  const vfAllOut = path.join(dir, 'vf-all');
+  const vfAll = decompileMod(jar, vfAllOut, { env: envBoth, backend: 'vineflower', includeLibraries: true });
+  assert.equal(vfAll.classes.selected, 4);
+  assert.equal(vfAll.classes.skippedLibraries, 0);
+  assert.equal(vfAll.files.length, 4);
+
+  // 3. Auto mode falls back to CFR when Java < 17
+  const envOldJava = { ...envBoth, PATH: bin11 };
+  const cfrOut = path.join(dir, 'cfr-out');
+  const cfrRes = decompileMod(jar, cfrOut, { env: envOldJava });
+  assert.equal(cfrRes.status, 'decompiled');
+  assert.equal(cfrRes.backend, 'cfr');
+  assert.equal(cfrRes.javaMajor, 11);
+  assert.deepEqual(cfrRes.files, [
+    'com/example/decomptest/Helper.java',
+    'com/example/decomptest/Main.java',
+  ]);
+  const cfrCall = [...readLog()].reverse().find((entry) => entry.tool === 'java' && entry.args.includes('--outputdir'));
+  assert.ok(cfrCall.args.includes('--silent'));
+  assert.ok(cfrCall.args.includes('true'));
+
+  // 4. Auto mode falls back to javap when no decompiler JAR is configured
+  const envJavapOnly = { ...process.env, PATH: binDir };
+  const javapOut = path.join(dir, 'javap-out');
+  const javapRes = decompileMod(jar, javapOut, { env: envJavapOnly, javapBatchSize: 1, javapCode: true });
+  assert.equal(javapRes.status, 'decompiled');
+  assert.equal(javapRes.backend, 'javap');
+  assert.deepEqual(javapRes.files, [
+    'com/example/decomptest/Helper.javap.txt',
+    'com/example/decomptest/Main.javap.txt',
+  ]);
+  const javapCalls = readLog().filter((entry) => entry.tool === 'javap');
+  assert.equal(javapCalls.length, 2);
+  assert.ok(javapCalls[0].args.includes('-p'));
+  assert.ok(javapCalls[0].args.includes('-s'));
+  assert.ok(javapCalls[0].args.includes('-c'));
+  const mainJavap = fs.readFileSync(path.join(javapOut, 'com/example/decomptest/Main.javap.txt'), 'utf8');
+  assert.doesNotMatch(mainJavap, /Dec 19, 2026/);
+  assert.doesNotMatch(mainJavap, /horizon-decompile-/);
+
+  // 5. Blocked when no decompiler JAR and no javap exist
+  const emptyBin = path.join(dir, 'empty-bin');
+  fs.mkdirSync(emptyBin, { recursive: true });
+  const noBackend = decompileMod(jar, path.join(dir, 'no-backend'), { env: { ...process.env, PATH: emptyBin } });
+  assert.equal(noBackend.status, 'blocked');
+  assert.ok(noBackend.errors.length > 0);
+});
+
+test('decompileMod stamps PRIVATE-USE-ONLY markers on personal-use restrictive JARs', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock javap script uses a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const jar = makeDecompileFixtureJar(path.join(dir, 'arr.jar'), {
+    id: 'privatemod',
+    license: 'All Rights Reserved',
+  });
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  writeNodeExecutable(binDir, 'javap', `
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-version') { console.log('21.0.13.0.3'); process.exit(0); }
+console.log('public class PrivateClass {}');
+`);
+  const outDir = path.join(dir, 'private-out');
+  const res = decompileMod(jar, outDir, {
+    env: { ...process.env, PATH: binDir },
+    usage: 'personal',
+    acceptResponsibility: true,
+    javapBatchSize: 1,
+  });
+  assert.equal(res.status, 'decompiled');
+  assert.equal(res.privateUseOnly, true);
+  assert.equal(res.gate.redistributable, false);
+  assert.ok(res.files.includes('PRIVATE-USE-ONLY.txt'));
+  const notice = fs.readFileSync(path.join(outDir, 'PRIVATE-USE-ONLY.txt'), 'utf8');
+  assert.match(notice, /PRIVATE-USE-ONLY \/ DO NOT REDISTRIBUTE/);
+  const emitted = fs.readFileSync(path.join(outDir, 'com/example/decomptest/Main.javap.txt'), 'utf8');
+  assert.match(emitted, /^\/\/ PRIVATE-USE-ONLY \/ DO NOT REDISTRIBUTE/);
+  assert.match(emitted, /\[decompiled-source\]/);
+});
+
+test('decompileMod handles timeout, non-zero exit, Java 25 hints, symlinks, unsafe paths, and cleans up temp dirs', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java scripts use a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const jar = makeDecompileFixtureJar(path.join(dir, 'j25.jar'), {
+    id: 'j25mod',
+    license: 'MIT',
+    majorVersion: 69,
+  });
+  const toolsDir = path.join(dir, 'tools');
+  fs.mkdirSync(toolsDir, { recursive: true });
+  const vfJar = path.join(toolsDir, 'vineflower-1.12.0.jar');
+  fs.writeFileSync(vfJar, 'vf');
+
+  const beforeTemps = listDecompileTempDirs();
+
+  // 1. Non-zero exit with Java 25 UnsupportedClassVersionError preserves existing outDir and emits hint
+  const failBin = path.join(dir, 'fail-bin');
+  fs.mkdirSync(failBin, { recursive: true });
+  writeNodeExecutable(failBin, 'java', `
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.13"'); process.exit(0); }
+console.error('java.lang.UnsupportedClassVersionError: unsupported class file major version 69 at ' + args[args.length - 2]);
+process.exit(1);
+`);
+  const existingOut = path.join(dir, 'existing-out');
+  fs.mkdirSync(existingOut, { recursive: true });
+  fs.writeFileSync(path.join(existingOut, 'keep.txt'), 'keep');
+  const failed = decompileMod(jar, existingOut, {
+    env: { ...process.env, PATH: failBin, HORIZON_VINEFLOWER_JAR: vfJar },
+    force: true,
+  });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.exitCode, 1);
+  assert.equal(failed.maxClassMajorVersion, 69);
+  assert.ok(failed.hints.some((h) => /69|Java 25/i.test(h)));
+  assert.ok(failed.errors.every((e) => !e.includes('horizon-decompile-')));
+  assert.equal(fs.readFileSync(path.join(existingOut, 'keep.txt'), 'utf8'), 'keep');
+
+  // 2. Timeout leaves no outDir and no temp dir
+  const timeoutBin = path.join(dir, 'timeout-bin');
+  fs.mkdirSync(timeoutBin, { recursive: true });
+  writeNodeExecutable(timeoutBin, 'java', `
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.13"'); process.exit(0); }
+setTimeout(() => {}, 10000);
+`);
+  const timeoutOut = path.join(dir, 'timeout-out');
+  const timedOut = decompileMod(jar, timeoutOut, {
+    env: { ...process.env, PATH: timeoutBin, HORIZON_VINEFLOWER_JAR: vfJar },
+    timeoutMs: 150,
+  });
+  assert.equal(timedOut.status, 'timeout');
+  assert.equal(fs.existsSync(timeoutOut), false);
+
+  // 3. Symlink emitted by decompiler is rejected
+  const symBin = path.join(dir, 'sym-bin');
+  fs.mkdirSync(symBin, { recursive: true });
+  writeNodeExecutable(symBin, 'java', `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.13"'); process.exit(0); }
+const outDir = args[args.length - 1];
+fs.symlinkSync('/etc/hosts', path.join(outDir, 'escape.java'));
+`);
+  const symOut = path.join(dir, 'sym-out');
+  assert.throws(() => decompileMod(jar, symOut, {
+    env: { ...process.env, PATH: symBin, HORIZON_VINEFLOWER_JAR: vfJar },
+  }), /symlink/i);
+  assert.equal(fs.existsSync(symOut), false);
+
+  // 4. Non-portable filename (Windows reserved name) emitted by decompiler is rejected
+  const badPathBin = path.join(dir, 'badpath-bin');
+  fs.mkdirSync(badPathBin, { recursive: true });
+  writeNodeExecutable(badPathBin, 'java', `
+import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+if (args[0] === '-version') { console.error('openjdk version "21.0.13"'); process.exit(0); }
+const outDir = args[args.length - 1];
+fs.writeFileSync(path.join(outDir, 'CON.java'), 'class CON {}');
+`);
+  const badPathOut = path.join(dir, 'badpath-out');
+  assert.throws(() => decompileMod(jar, badPathOut, {
+    env: { ...process.env, PATH: badPathBin, HORIZON_VINEFLOWER_JAR: vfJar },
+  }), /not portable|reserved/i);
+  assert.equal(fs.existsSync(badPathOut), false);
+
+  // No leaked temp dirs
+  const afterTemps = listDecompileTempDirs();
+  assert.deepEqual(afterTemps, beforeTemps);
+});
+
+test('decompileMod handles JAR with only shaded library classes without invoking java', (t) => {
+  const dir = tempDir(t);
+  const jar = path.join(dir, 'libs-only.jar');
+  makeZip(jar, [
+    {
+      name: 'fabric.mod.json',
+      data: JSON.stringify({ schemaVersion: 1, id: 'libsonly', version: '1.0.0', name: 'Libs Only', license: 'MIT' }),
+    },
+    {
+      name: 'org/slf4j/Logger.class',
+      data: makeSyntheticClassBytes(65, 'SLF4J'),
+    },
+  ]);
+  const outDir = path.join(dir, 'libs-only-out');
+  const res = decompileMod(jar, outDir, { env: { ...process.env, PATH: path.join(dir, 'nonexistent') } });
+  assert.equal(res.status, 'decompiled');
+  assert.equal(res.classes.total, 1);
+  assert.equal(res.classes.selected, 0);
+  assert.equal(res.classes.skippedLibraries, 1);
+  assert.deepEqual(res.files, []);
+  assert.ok(fs.existsSync(path.join(outDir, 'decompile-report.json')));
+});
+
+test('decompileMod splits multi-class javap batch output without SourceFile headers', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock javap script uses a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const jar = makeDecompileFixtureJar(path.join(dir, 'stripped.jar'), {
+    id: 'strippedmod',
+    license: 'MIT',
+    includeLibraryClass: false,
+  });
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  writeNodeExecutable(binDir, 'javap', `
+const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-version') { console.log('21.0.13.0.3'); process.exit(0); }
+console.log('public class com.example.decomptest.Helper {\\n  public Helper();\\n}');
+console.log('public class com.example.decomptest.Main {\\n  public Main();\\n}');
+`);
+  const outDir = path.join(dir, 'stripped-out');
+  const res = decompileMod(jar, outDir, {
+    env: { ...process.env, PATH: binDir },
+    backend: 'javap',
+    javapBatchSize: 10,
+  });
+  assert.equal(res.status, 'decompiled');
+  assert.deepEqual(res.files, [
+    'com/example/decomptest/Helper.javap.txt',
+    'com/example/decomptest/Main.javap.txt',
+  ]);
+  assert.match(fs.readFileSync(path.join(outDir, 'com/example/decomptest/Helper.javap.txt'), 'utf8'), /class com\.example\.decomptest\.Helper/);
+  assert.match(fs.readFileSync(path.join(outDir, 'com/example/decomptest/Main.javap.txt'), 'utf8'), /class com\.example\.decomptest\.Main/);
+});
+
 
