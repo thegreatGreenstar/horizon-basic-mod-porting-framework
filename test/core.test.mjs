@@ -87,6 +87,11 @@ import {
   AST_IR_SCHEMA_VERSION,
   PARSER_BACKENDS,
   TREE_SITTER_LIMITS,
+  SYMBOL_TABLE_SCHEMA_VERSION,
+  KNOWN_EXTERNAL_TYPES,
+  buildSymbolTable,
+  resolveSymbol,
+  classifyInheritance,
   tokenizeModSource,
   parseGenericType,
   runTreeSitterAdapter,
@@ -4374,6 +4379,96 @@ test('runTreeSitterAdapter and parseModSourceFile support mock tree-sitter backe
     assert.equal(slowRes.backend, 'builtin');
     assert.match(slowRes.reason, /timed out/i);
   }
+});
+
+test('buildSymbolTable resolves cross-file imports, constants, helpers, enums, and Horizon part subclasses deterministically', () => {
+  const constantsSrc = `
+    package dev.example.core;
+    public final class ModConstants {
+      public static final int MAX_RANGE = 16;
+      public static final String MOD_ID = "multifile";
+    }
+  `;
+  const mathSrc = `
+    package dev.example.util;
+    public final class MathHelper {
+      public static int clampValue(int x, int max) {
+        return Math.min(x, max);
+      }
+    }
+  `;
+  const blockSrc = `
+    package dev.example.blocks;
+    import dev.example.core.ModConstants;
+    import dev.example.util.*;
+    import static dev.example.core.ModConstants.MAX_RANGE;
+    import net.minecraft.world.level.block.Block;
+    import com.unknown.ExternalLibrary;
+
+    public class RubyBlock extends Block {
+      public static final int DEFAULT_RANGE = 8;
+    }
+  `;
+  const parsedA = parseModSourceFile(constantsSrc, 'src/main/java/dev/example/core/ModConstants.java');
+  const parsedB = parseModSourceFile(mathSrc, 'src/main/java/dev/example/util/MathHelper.java');
+  const parsedC = parseModSourceFile(blockSrc, 'src/main/java/dev/example/blocks/RubyBlock.java');
+
+  const table1 = buildSymbolTable([parsedC, parsedA, parsedB]);
+  const table2 = buildSymbolTable([parsedA, parsedB, parsedC]);
+  assert.equal(table1.schemaVersion, SYMBOL_TABLE_SCHEMA_VERSION);
+  assert.equal(JSON.stringify(table1), JSON.stringify(table2), 'symbol table must be independent of input order');
+
+  assert.equal(KNOWN_EXTERNAL_TYPES.Block.horizonPart, 'BlockPart');
+  const blockFile = parsedC.file;
+
+  // Explicit import resolution
+  const modConst = resolveSymbol(table1, blockFile, 'ModConstants');
+  assert.equal(modConst.resolved, true);
+  assert.equal(modConst.resolution, 'local');
+  assert.equal(modConst.fqn, 'dev.example.core.ModConstants');
+
+  // Qualified member lookup -> crate::generated::constants::MAX_RANGE
+  const maxRangeQual = resolveSymbol(table1, blockFile, 'ModConstants.MAX_RANGE');
+  assert.equal(maxRangeQual.resolved, true);
+  assert.equal(maxRangeQual.rustPath, 'crate::generated::constants::MAX_RANGE');
+
+  // Static import lookup
+  const maxRangeStatic = resolveSymbol(table1, blockFile, 'MAX_RANGE');
+  assert.equal(maxRangeStatic.resolved, true);
+  assert.equal(maxRangeStatic.rustPath, 'crate::generated::constants::MAX_RANGE');
+
+  // Wildcard import helper lookup -> crate::generated::helpers::clamp_value
+  const helper = resolveSymbol(table1, blockFile, 'MathHelper.clampValue');
+  assert.equal(helper.resolved, true);
+  assert.equal(helper.rustPath, 'crate::generated::helpers::clamp_value');
+
+  // Known external Minecraft base type
+  const blockRes = resolveSymbol(table1, blockFile, 'Block');
+  assert.equal(blockRes.resolved, true);
+  assert.equal(blockRes.resolution, 'external-known');
+  assert.equal(blockRes.horizonPart, 'BlockPart');
+
+  // Unknown external type fails closed as external-unresolved
+  const unknownRes = resolveSymbol(table1, blockFile, 'ExternalLibrary');
+  assert.equal(unknownRes.resolved, false);
+  assert.equal(unknownRes.resolution, 'external-unresolved');
+
+  // Horizon part candidate detection via inheritance
+  assert.equal(table1.horizonPartCandidates.length, 1);
+  assert.equal(table1.horizonPartCandidates[0].fqn, 'dev.example.blocks.RubyBlock');
+  assert.deepEqual(table1.horizonPartCandidates[0].horizonParts, ['BlockPart']);
+});
+
+test('classifyInheritance handles cyclic inheritance safely without infinite recursion', () => {
+  const srcA = 'package dev.cycle; public class Alpha extends Beta {}';
+  const srcB = 'package dev.cycle; public class Beta extends Alpha {}';
+  const table = buildSymbolTable([
+    parseModSourceFile(srcA, 'Alpha.java'),
+    parseModSourceFile(srcB, 'Beta.java'),
+  ]);
+  const info = classifyInheritance('dev.cycle.Alpha', table);
+  assert.equal(info.cyclic, true);
+  assert.ok(info.chain.includes('dev.cycle.Beta'));
 });
 
 test('transpileMod achieves full automatic conversion on content and pure-logic wasm mods and proves token savings across loaders', (t) => {

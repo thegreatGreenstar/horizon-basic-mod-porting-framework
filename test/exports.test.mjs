@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import {
   ARCHIVE_LIMITS,
   EVIDENCE_AUTHORITIES,
+  KNOWN_EXTERNAL_TYPES,
   NESTED_ARCHIVE_MAX_DEPTH,
   ONLINE_SOURCES,
+  SYMBOL_TABLE_SCHEMA_VERSION,
   comparePaths,
   copyTree,
   readJson,
@@ -45,6 +47,9 @@ test('exported constants keep their documented values and immutability', () => {
   assert.deepEqual(EVIDENCE_AUTHORITIES, ['shipped-artifact', 'controlled-replay', 'live-observation', 'external']);
   assert.ok(Object.isFrozen(ONLINE_SOURCES));
   assert.deepEqual(ONLINE_SOURCES, ['modrinth', 'curseforge']);
+  assert.equal(SYMBOL_TABLE_SCHEMA_VERSION, 1);
+  assert.ok(Object.isFrozen(KNOWN_EXTERNAL_TYPES));
+  assert.equal(KNOWN_EXTERNAL_TYPES.Block.horizonPart, 'BlockPart');
 });
 
 test('readText, readJson and comparePaths handle missing and invalid input', (t) => {

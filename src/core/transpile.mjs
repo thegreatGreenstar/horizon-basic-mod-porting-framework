@@ -20,6 +20,7 @@ import {
   toScreamingSnake,
   toSnakeCase,
 } from './java-ast.mjs';
+import { buildSymbolTable } from './symbol-table.mjs';
 import { mapJavaToHorizon } from './mapping.mjs';
 import { createParityPlan } from './parity.mjs';
 import { comparePaths, exists, readText, relative, sha256File, walkFiles } from './shared.mjs';
@@ -550,12 +551,15 @@ function collectSourceAst(root, { origin = 'source', ...parserOptions } = {}) {
     }
   }
 
+  const symbolTable = buildSymbolTable(parsedFiles);
+
   return {
     sourceFileCount: parsedFiles.length,
     sourceBytes,
     sourceLines,
     parserBackendUsed: parserBackendsUsed.size > 0 ? [...parserBackendsUsed].sort() : ['builtin'],
     parsedFiles,
+    symbolTable,
     constants: sortByKey(constants, (c) => `${c.rustName}:${c.file}`),
     enums: sortByKey(enums, (e) => `${e.rustName}:${e.file}`),
     records: sortByKey(records, (r) => `${r.rustName}:${r.file}`),
@@ -1438,6 +1442,8 @@ export function transpileMod(input, outDir, options = {}) {
         keybinds: astSummary.keybinds.length,
       },
       parserBackendUsed: astSummary.parserBackendUsed,
+      symbolStats: astSummary.symbolTable.stats,
+      horizonPartCandidates: astSummary.symbolTable.horizonPartCandidates,
       unresolvedItems,
       files: records.map((record) => record.path),
       digests: Object.fromEntries(records.map((record) => [record.path, record.sha256])),
