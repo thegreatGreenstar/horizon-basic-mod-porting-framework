@@ -68,6 +68,11 @@ import {
   SCAFFOLD_SCHEMA_VERSION,
   SCAFFOLD_KINDS,
   scaffoldPort,
+  DATA_MIGRATION_KIND,
+  DATA_MIGRATION_SCHEMA_VERSION,
+  DATA_MIGRATION_RULES,
+  migrateData,
+  dataMigrationToText,
   scaffoldToText,
   WASM_SECTION_NAMES,
 } from '../src/core.mjs';
@@ -3584,4 +3589,178 @@ test('scaffoldPort fails closed on invalid options, existing output, overlaps an
   writeFile(badAsset, 'assets/badasset/lang/nul.json', '{}');
   assert.throws(() => scaffoldPort(badAsset, path.join(stagingParent, 'bad-asset-out'), { kind: 'content' }), /not portable/);
   assert.deepEqual(fs.readdirSync(stagingParent), [], 'non-portable asset failure must leave no output or staging dir');
+});
+
+test('migrateData migrates documented 1.21 and NeoForge layouts deterministically and reports unmapped schemas', (t) => {
+  const dir = tempDir(t);
+  const input = path.join(dir, 'mod-input');
+  const outA = path.join(dir, 'out-a');
+  const outB = path.join(dir, 'out-b');
+
+  const files = {
+    'fabric.mod.json': JSON.stringify({ id: 'sample', version: '1.0.0', license: 'MIT' }),
+    'data/sample/recipes/shaped.json': JSON.stringify({ type: 'minecraft:crafting_shaped', result: { id: 'sample:gem' } }),
+    'data/sample/recipe/smelt.json': JSON.stringify({ type: 'smelting', result: { id: 'sample:ingot' } }),
+    'data/sample/loot_tables/blocks/gem_block.json': JSON.stringify({ type: 'minecraft:block', pools: [] }),
+    'data/sample/loot_table/chests/cache.json': JSON.stringify({ type: 'minecraft:chest', pools: [] }),
+    'data/sample/tags/items/gems.json': JSON.stringify({ values: ['sample:gem'] }),
+    'data/sample/tags/block/mineable.json': JSON.stringify({
+      values: ['sample:gem_block'],
+      remove: ['#c:ores/gold'],
+      'neoforge:conditions': [{ type: 'neoforge:mod_loaded', modid: 'sample' }],
+    }),
+    'data/c/tags/items/gems/glint.json': JSON.stringify({ values: ['minecraft:diamond'] }),
+    'data/sample/advancements/root.json': JSON.stringify({ criteria: {} }),
+    'data/sample/worldgen/configured_feature/ore.json': JSON.stringify({ type: 'minecraft:ore', config: {} }),
+    'data/sample/worldgen/configured_carver/cave.json': JSON.stringify({ type: 'minecraft:cave', config: {} }),
+    'data/sample/horizon/block/gem_block.json': JSON.stringify({ template: 'minecraft:iron_block' }),
+    'data/sample/neoforge/biome_modifier/add_ore.json': JSON.stringify({
+      type: 'neoforge:add_features',
+      biomes: {
+        type: 'neoforge:and',
+        values: ['#minecraft:is_overworld', { type: 'horizon:climate', temperature: { min: 0.8 } }],
+      },
+      features: 'sample:ore',
+      step: 'underground_ores',
+    }),
+    'data/neoforge/data_maps/entity_type/acceptable_villager_distances.json': JSON.stringify({
+      values: { 'sample:wraith': { acceptable_villager_distance: 8 } },
+    }),
+    // Unsupported / unmapped entries
+    'data/sample/recipes/kiln_custom.json': JSON.stringify({ type: 'sample:kiln_firing', ingredient: { item: 'sample:clay' } }),
+    'data/sample/neoforge/loot_modifiers/bonus.json': JSON.stringify({ type: 'sample:bonus_drop', conditions: [] }),
+    'data/sample/neoforge/structure_modifier/add_piece.json': JSON.stringify({ type: 'sample:add_piece' }),
+    'data/sample/neoforge/biome_modifier/custom_mod.json': JSON.stringify({ type: 'sample:custom_modifier' }),
+    'data/sample/neoforge/biome_modifier/custom_set.json': JSON.stringify({
+      type: 'neoforge:add_features',
+      biomes: { type: 'sample:custom_holder_set' },
+      features: 'sample:ore',
+      step: 'underground_ores',
+    }),
+    'data/sample/recipe/bad_condition.json': JSON.stringify({
+      type: 'minecraft:crafting_shapeless',
+      'neoforge:conditions': [{ type: 'neoforge:not', value: { type: 'sample:unknown_cond' } }],
+    }),
+    'data/minecraft/recipes/override.json': JSON.stringify({ type: 'minecraft:crafting_shapeless' }),
+    'data/sample/worldgen/structure/tower.nbt': 'SYNTHETIC-NBT',
+    'data/neoforge/data_maps/entity_type/custom_map.json': JSON.stringify({ values: {} }),
+    'data/sample/horizon/unknown_kind/foo.json': JSON.stringify({}),
+  };
+
+  for (const [rel, body] of Object.entries(files)) writeFile(input, rel, body);
+  const snapshotBefore = {};
+  for (const rel of Object.keys(files).sort()) {
+    snapshotBefore[rel] = crypto.createHash('sha256').update(fs.readFileSync(path.join(input, rel))).digest('hex');
+  }
+
+  const resA = migrateData(input, outA);
+  const resB = migrateData(input, outB);
+
+  assert.equal(resA.schemaVersion, DATA_MIGRATION_SCHEMA_VERSION);
+  assert.equal(resA.kind, DATA_MIGRATION_KIND);
+  assert.ok(Object.isFrozen(DATA_MIGRATION_RULES));
+  assert.equal(resA.summary.total, resA.summary.migrated + resA.summary.carried + resA.summary.unmapped);
+  assert.equal(resA.summary.migrated, 7);
+  assert.equal(resA.summary.carried, 6);
+  assert.equal(resA.summary.unmapped, 10);
+
+  const migratedMap = new Map(resA.migrated.map((entry) => [entry.from, entry]));
+  assert.equal(migratedMap.get('data/sample/recipes/shaped.json').to, 'data/sample/recipe/shaped.json');
+  assert.equal(migratedMap.get('data/sample/loot_tables/blocks/gem_block.json').to, 'data/sample/loot_table/blocks/gem_block.json');
+  assert.equal(migratedMap.get('data/sample/tags/items/gems.json').to, 'data/sample/tags/item/gems.json');
+  assert.equal(migratedMap.get('data/c/tags/items/gems/glint.json').to, 'data/c/tags/item/gems/glint.json');
+  assert.equal(migratedMap.get('data/sample/advancements/root.json').to, 'data/sample/advancement/root.json');
+  assert.equal(migratedMap.get('data/sample/worldgen/configured_feature/ore.json').to, 'data/sample/worldgen/feature/ore.json');
+  assert.equal(migratedMap.get('data/sample/worldgen/configured_carver/cave.json').to, 'data/sample/worldgen/carver/cave.json');
+
+  for (const entry of resA.migrated) {
+    const dest = path.join(outA, entry.to);
+    assert.ok(fs.existsSync(dest), `missing migrated file ${entry.to}`);
+    const bytes = fs.readFileSync(dest);
+    JSON.parse(bytes.toString('utf8'));
+    const actualSha = crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(actualSha, entry.newSha256);
+    assert.equal(entry.oldSha256, snapshotBefore[entry.from]);
+  }
+
+  const unmappedByPath = new Map(resA.unmapped.map((entry) => [entry.path, entry]));
+  assert.equal(unmappedByPath.get('data/sample/recipes/kiln_custom.json').code, 'unsupported-recipe-serializer');
+  assert.equal(unmappedByPath.get('data/sample/neoforge/loot_modifiers/bonus.json').code, 'unsupported-global-loot-modifier');
+  assert.equal(unmappedByPath.get('data/sample/neoforge/structure_modifier/add_piece.json').code, 'unsupported-structure-modifier');
+  assert.equal(unmappedByPath.get('data/sample/neoforge/biome_modifier/custom_mod.json').code, 'unsupported-biome-modifier-type');
+  assert.equal(unmappedByPath.get('data/sample/neoforge/biome_modifier/custom_set.json').code, 'unsupported-holder-set-type');
+  assert.equal(unmappedByPath.get('data/sample/recipe/bad_condition.json').code, 'unsupported-load-condition');
+  assert.equal(unmappedByPath.get('data/minecraft/recipes/override.json').code, 'namespace-fence');
+  assert.equal(unmappedByPath.get('data/sample/worldgen/structure/tower.nbt').code, 'non-json-data-file');
+  assert.equal(unmappedByPath.get('data/neoforge/data_maps/entity_type/custom_map.json').code, 'unverified-data-map');
+  assert.equal(unmappedByPath.get('data/sample/horizon/unknown_kind/foo.json').code, 'unknown-horizon-category');
+
+  // Unmapped files must not be copied into the output data tree.
+  assert.ok(!fs.existsSync(path.join(outA, 'data/sample/recipes/kiln_custom.json')));
+  assert.ok(!fs.existsSync(path.join(outA, 'data/sample/recipe/kiln_custom.json')));
+  assert.ok(!fs.existsSync(path.join(outA, 'data/sample/neoforge/loot_modifiers/bonus.json')));
+
+  // Input directory must be completely unmodified.
+  for (const [rel, expectedSha] of Object.entries(snapshotBefore)) {
+    const actualSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(input, rel))).digest('hex');
+    assert.equal(actualSha, expectedSha, `source file modified: ${rel}`);
+  }
+
+  // Determinism and absence of temp paths in written reports.
+  const reportJsonA = fs.readFileSync(resA.reportJsonPath, 'utf8');
+  const reportJsonB = fs.readFileSync(resB.reportJsonPath, 'utf8');
+  const reportTxtA = fs.readFileSync(resA.reportPath, 'utf8');
+  const reportTxtB = fs.readFileSync(resB.reportPath, 'utf8');
+  assert.equal(reportJsonA, reportJsonB);
+  assert.equal(reportTxtA, reportTxtB);
+  assert.equal(reportTxtA, dataMigrationToText(JSON.parse(reportJsonA)));
+  assert.ok(!reportJsonA.includes(dir), 'migration-report.json must not leak temp paths');
+  assert.ok(!reportTxtA.includes(dir), 'migration-report.txt must not leak temp paths');
+});
+
+test('migrateData fails closed on malformed JSON, collisions, non-portable paths and unsafe outputs', (t) => {
+  const dir = tempDir(t);
+  const stagingParent = path.join(dir, 'parent');
+  fs.mkdirSync(stagingParent, { recursive: true });
+
+  // Malformed JSON fails cleanly without leaving output or staging dir.
+  const badJson = path.join(dir, 'bad-json');
+  writeFile(badJson, 'data/sample/recipes/broken.json', '{not json');
+  assert.throws(() => migrateData(badJson, path.join(stagingParent, 'bad-json-out')), /Malformed JSON/);
+  assert.deepEqual(fs.readdirSync(stagingParent), []);
+
+  // Target path collision (plural + singular both mapping to data/sample/recipe/dup.json).
+  const dupTarget = path.join(dir, 'dup-target');
+  writeFile(dupTarget, 'data/sample/recipes/dup.json', JSON.stringify({ type: 'minecraft:crafting_shapeless' }));
+  writeFile(dupTarget, 'data/sample/recipe/dup.json', JSON.stringify({ type: 'minecraft:crafting_shapeless' }));
+  assert.throws(() => migrateData(dupTarget, path.join(stagingParent, 'dup-out')), /collision/i);
+  assert.deepEqual(fs.readdirSync(stagingParent), []);
+
+  // Case collision across plural and singular directories (portable across macOS/Linux/Windows).
+  const caseCollide = path.join(dir, 'case-collision');
+  writeFile(caseCollide, 'data/sample/recipes/CaseItem.json', JSON.stringify({ type: 'minecraft:crafting_shapeless' }));
+  writeFile(caseCollide, 'data/sample/recipe/caseitem.json', JSON.stringify({ type: 'minecraft:crafting_shapeless' }));
+  assert.throws(() => migrateData(caseCollide, path.join(stagingParent, 'case-out')), /case-insensitive/i);
+  assert.deepEqual(fs.readdirSync(stagingParent), []);
+
+  // Non-portable path (Windows reserved name).
+  const badPath = path.join(dir, 'bad-path');
+  writeFile(badPath, 'data/sample/recipe/nul.json', JSON.stringify({ type: 'minecraft:crafting_shapeless' }));
+  assert.throws(() => migrateData(badPath, path.join(stagingParent, 'bad-path-out')), /not portable/);
+  assert.deepEqual(fs.readdirSync(stagingParent), []);
+
+  // Output path guards and force flag.
+  const ok = path.join(dir, 'ok');
+  writeFile(ok, 'data/sample/recipes/a.json', JSON.stringify({ type: 'minecraft:crafting_shapeless' }));
+  assert.throws(() => migrateData(ok, ''), /requires an output directory/);
+  assert.throws(() => migrateData(ok, path.join(ok, 'inside')), /inside the input/);
+  assert.throws(() => migrateData(ok, dir, { force: true }), /contains the input/);
+
+  const existing = path.join(stagingParent, 'existing');
+  writeFile(existing, 'keep.txt', 'keep');
+  assert.throws(() => migrateData(ok, existing), /already exists/);
+  assert.equal(fs.readFileSync(path.join(existing, 'keep.txt'), 'utf8'), 'keep');
+  migrateData(ok, existing, { force: true });
+  assert.ok(!fs.existsSync(path.join(existing, 'keep.txt')));
+  assert.ok(fs.existsSync(path.join(existing, 'data/sample/recipe/a.json')));
 });

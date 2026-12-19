@@ -32,6 +32,8 @@ import {
   scaffoldPort,
   scaffoldToText,
   SCAFFOLD_KINDS,
+  migrateData,
+  dataMigrationToText,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -83,6 +85,9 @@ Commands:
       Generate a deterministic, validated Horizon .hmod skeleton in an external
       directory with horizon-mod.toml, carried assets/data and (for native or
       wasm) Cargo.toml and src/lib.rs with PAR-xxx anchors.
+  migrate-data <path> --out <dir> [--force] [--json]
+      Migrate documented Minecraft 1.21 data-pack layouts and NeoForge data
+      files into Horizon 26.3 paths and report unmapped schemas explicitly.
   help
       Show this help.
 
@@ -434,6 +439,17 @@ async function run(argv) {
     });
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(scaffoldToText(result));
+    return;
+  }
+
+  if (command === 'migrate-data') {
+    const { positional, values, flags } = parseOptions(rest, { value: ['out'], boolean: ['force', 'json'] });
+    const input = requireInput(positional, 'migrate-data');
+    if (positional.length > 1) throw new UsageError('migrate-data: expected one input path');
+    if (!values.out) throw new UsageError('migrate-data: missing --out <dir>');
+    const result = migrateData(input, values.out, { force: flags.has('force') });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(result.report);
     return;
   }
 
