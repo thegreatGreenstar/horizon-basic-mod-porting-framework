@@ -528,6 +528,9 @@ const BYTECODE_RISK_PATTERNS = [
 ];
 
 const BYTECODE_MIXIN_ANNOTATION_RE = /^L(org\/spongepowered\/asm\/mixin\/Mixin|org\/spongepowered\/asm\/mixin\/injection\/(Inject|Redirect|ModifyArg|ModifyArgs|ModifyVariable|ModifyConstant|Overwrite)|com\/llamalad7\/mixinextras\/injector\/(WrapOperation|WrapWithCondition));$/;
+const BYTECODE_INTERMEDIARY_RE = /(?:^|\/|L)net\/minecraft\/class_\d+(?:$|[/$.;])|(?:^|\.)(?:method|field|comp)_\d+$/;
+const BYTECODE_SRG_RE = /(?:^|\/|L)net\/minecraft\/src\/C_\d+_?(?:$|[/$.;])|(?:^|\.)(?:m|f|C)_\d+_$/;
+const BYTECODE_UNOBFUSCATED_MC_RE = /(?:^|\/|L)net\/minecraft\/(?!class_\d+|src\/C_\d+)[a-z][a-z0-9_]*\/[A-Z][A-Za-z0-9_$]*/;
 
 function scanBytecode(root, nestedRoots = []) {
   let scanned = 0;
@@ -538,6 +541,7 @@ function scanBytecode(root, nestedRoots = []) {
   const injectors = [];
   const seenEvents = new Set();
   const seenSignals = new Set();
+  const obfuscation = { intermediary: 0, srg: 0, unobfuscated: 0 };
 
   const scanDir = (base, originPrefix) => {
     walkFiles(base, (file) => {
@@ -554,6 +558,9 @@ function scanBytecode(root, nestedRoots = []) {
 
       const symbols = [...parsed.classes, ...parsed.refs];
       for (const sym of symbols) {
+        if (BYTECODE_INTERMEDIARY_RE.test(sym)) obfuscation.intermediary += 1;
+        else if (BYTECODE_SRG_RE.test(sym)) obfuscation.srg += 1;
+        else if (BYTECODE_UNOBFUSCATED_MC_RE.test(sym)) obfuscation.unobfuscated += 1;
         for (const pattern of BYTECODE_EVENT_PATTERNS) {
           const m = sym.match(pattern.re);
           if (!m) continue;
@@ -605,6 +612,7 @@ function scanBytecode(root, nestedRoots = []) {
     events: events.slice(0, 1000),
     signals: signals.slice(0, 1000),
     annotations,
+    obfuscation,
   };
 }
 
