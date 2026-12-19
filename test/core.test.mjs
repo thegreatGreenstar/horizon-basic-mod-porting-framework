@@ -92,6 +92,10 @@ import {
   buildSymbolTable,
   resolveSymbol,
   classifyInheritance,
+  translateExpression,
+  translateMethodBody,
+  renderPojoImplRs,
+  estimateStatementsTokenSavings,
   tokenizeModSource,
   parseGenericType,
   runTreeSitterAdapter,
@@ -4469,6 +4473,129 @@ test('classifyInheritance handles cyclic inheritance safely without infinite rec
   const info = classifyInheritance('dev.cycle.Alpha', table);
   assert.equal(info.cyclic, true);
   assert.ok(info.chain.includes('dev.cycle.Beta'));
+});
+
+test('rust-codegen translates control flow, switch/match, Option, collections, streams, math/vec, and POJOs deterministically', (t) => {
+  // Math / Mth / Vec3 / BlockPos
+  assert.equal(translateExpression('Mth.clamp(val, 0, 10)', { knownIdentifiers: new Set(['val']) }).rust, '(val).clamp(0, 10)');
+  assert.equal(translateExpression('Mth.lerp(d, a, b)', { knownIdentifiers: new Set(['d', 'a', 'b']) }).rust, '((a) + (d) * ((b) - (a)))');
+  assert.equal(translateExpression('Math.sin(angle)', { knownIdentifiers: new Set(['angle']) }).rust, '(angle).sin()');
+  assert.equal(translateExpression('pos.offset(1, 2, 3)', { knownIdentifiers: new Set(['pos']) }).rust, '(pos.0 + 1, pos.1 + 2, pos.2 + 3)');
+  assert.equal(translateExpression('vec.scale(2.0)', { knownIdentifiers: new Set(['vec']) }).rust, '(vec.0 * 2.0, vec.1 * 2.0, vec.2 * 2.0)');
+  assert.equal(translateExpression('vec.lengthSqr()', { knownIdentifiers: new Set(['vec']) }).rust, '(vec.0 * vec.0 + vec.1 * vec.1 + vec.2 * vec.2)');
+
+  // Optional idioms
+  assert.equal(translateExpression('Optional.empty()').rust, 'None');
+  assert.equal(translateExpression('Optional.of(x)', { knownIdentifiers: new Set(['x']) }).rust, 'Some(x)');
+  assert.equal(translateExpression('opt.map(v -> v + 1).orElse(0)', { knownIdentifiers: new Set(['opt']) }).rust, 'opt.map(|v| v + 1).unwrap_or(0)');
+
+  // Collections & streams
+  assert.equal(translateExpression('items.size()', { knownIdentifiers: new Set(['items']) }).rust, '(items.len() as i32)');
+  assert.equal(translateExpression('items.add(x)', { knownIdentifiers: new Set(['items', 'x']) }).rust, 'items.push(x)');
+  assert.equal(translateExpression('map.put(k, v)', { knownIdentifiers: new Set(['map', 'k', 'v']) }).rust, 'map.insert(k, v)');
+  assert.equal(translateExpression('map.getOrDefault(k, 0)', { knownIdentifiers: new Set(['map', 'k']) }).rust, 'map.get(&k).cloned().unwrap_or(0)');
+  assert.equal(
+    translateExpression('xs.stream().filter(x -> x > 0).map(x -> x * 2).toList()', { knownIdentifiers: new Set(['xs']) }).rust,
+    'xs.iter().filter(|x| x > 0).map(|x| x * 2).collect::<Vec<_>>()',
+  );
+
+  // Control flow: if/else if/else, counting for, enhanced for, while
+  const loopBody = translateMethodBody(`
+    int total = 0;
+    for (int i = 0; i < limit; i++) {
+      if (i > 5) {
+        total += i;
+      } else if (i == 5) {
+        total += 10;
+      } else {
+        total += 1;
+      }
+    }
+    return total;
+  `, {
+    params: [{ originalName: 'limit' }],
+    returnType: 'i32',
+  });
+  assert.equal(loopBody.supported, true);
+  assert.ok(loopBody.statementCount >= 5);
+  assert.match(loopBody.rustBody, /for i in 0\.\.limit \{/);
+  assert.match(loopBody.rustBody, /\} else if i == 5 \{/);
+  assert.match(loopBody.rustBody, /\} else \{/);
+
+  const forEachBody = translateMethodBody(`
+    int sum = 0;
+    for (int n : values) {
+      sum += n;
+    }
+    return sum;
+  `, {
+    params: [{ originalName: 'values' }],
+    returnType: 'i32',
+  });
+  assert.equal(forEachBody.supported, true);
+  assert.match(forEachBody.rustBody, /for n in &values \{/);
+
+  const whileBody = translateMethodBody(`
+    int count = 0;
+    while (count < max) {
+      count++;
+    }
+    return count;
+  `, {
+    params: [{ originalName: 'max' }],
+    returnType: 'i32',
+  });
+  assert.equal(whileBody.supported, true);
+  assert.match(whileBody.rustBody, /while count < max \{/);
+  assert.match(whileBody.rustBody, /count \+= 1;/);
+
+  // Classic switch statement -> match
+  const switchBody = translateMethodBody(`
+    switch (tier) {
+      case 1: return 10; break;
+      case 2: return 20; break;
+      default: return 0;
+    }
+  `, {
+    params: [{ originalName: 'tier' }],
+    returnType: 'i32',
+  });
+  assert.equal(switchBody.supported, true);
+  assert.match(switchBody.rustBody, /match tier \{/);
+  assert.match(switchBody.rustBody, /_ => 0,/);
+
+  // POJO struct + impl block
+  const pojoRs = renderPojoImplRs({
+    name: 'CounterState',
+    fields: [
+      { originalName: 'value', rustName: 'value', rustType: 'i32' },
+      { originalName: 'cap', rustName: 'cap', rustType: 'i32' },
+    ],
+    methods: [
+      {
+        originalName: 'doubleCap',
+        rustName: 'double_cap',
+        isStatic: true,
+        params: [{ rustName: 'c', rustType: 'i32' }],
+        returnType: 'i32',
+        transpiled: true,
+        rustBody: 'c * 2',
+      },
+    ],
+  });
+  assert.match(pojoRs, /pub struct CounterState \{/);
+  assert.match(pojoRs, /pub fn new\(value: i32, cap: i32\) -> Self/);
+  assert.match(pojoRs, /pub fn double_cap\(c: i32\) -> i32/);
+  assert.ok(!/std::(thread|fs|net)/.test(pojoRs), 'generated code must remain Wasm/Native safe');
+  assert.ok(estimateStatementsTokenSavings(loopBody.statementCount) > 0);
+
+  // Negative / fail-closed tests
+  const reflection = translateMethodBody('Class.forName("com.example.Secret"); return 0;', { params: [], returnType: 'i32' });
+  assert.equal(reflection.supported, false);
+  const tryCatch = translateMethodBody('try { return 1; } catch (Exception e) { return 0; }', { params: [], returnType: 'i32' });
+  assert.equal(tryCatch.supported, false);
+  const threaded = translateMethodBody('new Thread(() -> {}); return 0;', { params: [], returnType: 'i32' });
+  assert.equal(threaded.supported, false);
 });
 
 test('transpileMod achieves full automatic conversion on content and pure-logic wasm mods and proves token savings across loaders', (t) => {

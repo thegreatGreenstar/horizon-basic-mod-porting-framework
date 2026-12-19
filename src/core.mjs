@@ -19,6 +19,7 @@ export { SCAFFOLD_SCHEMA_VERSION, SCAFFOLD_KIND, SCAFFOLD_KINDS, scaffoldPort, s
 export { DATA_MIGRATION_SCHEMA_VERSION, DATA_MIGRATION_KIND, DATA_MIGRATION_RULES, migrateData, dataMigrationToText } from './core/data-migration.mjs';
 export { AST_IR_SCHEMA_VERSION, PARSER_BACKENDS, TREE_SITTER_LIMITS, tokenizeModSource, parseGenericType, runTreeSitterAdapter, parseModSourceFile, mapTypeToRust, translateSimpleExpression } from './core/java-ast.mjs';
 export { SYMBOL_TABLE_SCHEMA_VERSION, KNOWN_EXTERNAL_TYPES, buildSymbolTable, resolveSymbol, classifyInheritance } from './core/symbol-table.mjs';
+export { translateExpression, translateMethodBody, renderPojoImplRs, estimateStatementsTokenSavings } from './core/rust-codegen.mjs';
 export { TRANSPILE_SCHEMA_VERSION, TRANSPILE_KIND, TRANSPILE_GATE_KIND, DECOMPILE_GATE_KIND, DECOMPILE_PROVENANCE_TAG, TRANSPILE_USAGES, TRANSPILE_TARGETS, TRANSPILE_MODES, RESTRICTIVE_LICENSE_TIERS, RESPONSIBILITY_DISCLAIMER, DECOMPILE_RESPONSIBILITY_DISCLAIMER, PRIVATE_ONLY_DISCLAIMER, TRANSPILE_AID_SUMMARY, DECOMPILE_AID_SUMMARY, evaluateTranspileGate, evaluateDecompileGate, transpileMod, transpileToText } from './core/transpile.mjs';
 export { DECOMPILE_SCHEMA_VERSION, DECOMPILE_KIND, DECOMPILE_BACKENDS, DECOMPILE_LIMITS, decompileMod, decompileToText } from './core/decompile.mjs';
 export { REMAP_SCHEMA_VERSION, REMAP_KIND, REMAP_BACKENDS, REMAP_LIMITS, detectObfuscationNamespace, remapModJar } from './core/remap.mjs';
