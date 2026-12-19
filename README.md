@@ -17,10 +17,10 @@ source references.
   plan and fail-closed comparison, offline registry search, a local Horizon
   environment probe, `.hmod` layout validation and static wasm inventory.
 - `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`,
-  `env`, `build`, `validate-layout` and `inspect-wasm` commands. JSON results
-  carry a stable `kind` and `schemaVersion`; `docs/cli.md` documents every
-  command contract and exit code.
-- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same ten
+  `env`, `build`, `validate-layout`, `inspect-wasm` and `triage-modpack`
+  commands. JSON results carry a stable `kind` and `schemaVersion`;
+  `docs/cli.md` documents every command contract and exit code.
+- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same eleven
   tools through `initialize`, `tools/list` and `tools/call`.
 - `skills/`: `triage`, `convert`, `build-verify` and `parity` skills.
 - `docs/`: porting playbook, research notes with source keys, policy, Horizon
@@ -90,6 +90,7 @@ framing of its request. Diagnostics go to stderr.
 | `build` | Run `cargo horizon-mod build` or `check` with a timeout and return deterministic evidence. |
 | `validate-layout` | Validate a `.hmod` package layout and return the install target. It does not read `mod.wasm` or run the mod. |
 | `inspect-wasm` | Inventory a wasm module's sections, imports, exports and memory limits without running it. |
+| `triage-modpack` | Triage a mod directory, Modrinth `.mrpack` archive or CurseForge manifest offline, reporting remote-only entries as `uninspected`. |
 
 ## Classification meanings
 
