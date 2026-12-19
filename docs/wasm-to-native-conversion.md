@@ -59,6 +59,18 @@ oracle.
   the rebuild is a separate package.
 - `cargo horizon-mod` is absent on the probe host, so no native build was run.
 
+## Scope decision (#143)
+
+Maintainer decision recorded on 2026-12-18: keep #126 to #132 scoped to
+synthetic fixtures. The "wasm pilot" and "native pilot" in #126 to #128 are
+the synthetic fixtures in this brief and in `docs/native-to-wasm-conversion.md`,
+not real upstream mods. #126 therefore does not ask for upstream source
+availability. It decides source and licence for the synthetic fixture only.
+Real mod ports are limited to mods the maintainer personally uses and intends
+to maintain, recorded in `docs/pilot-ports.md`. Candidate lists for future
+real ports, split by native and wasm suitability, are recorded in
+`docs/conversion-candidates.md` and are not targets for #126 to #132.
+
 ## Ordered plan
 
 1. Decide source and licence: #126.
