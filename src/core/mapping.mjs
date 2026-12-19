@@ -23,11 +23,15 @@ export function entrypointEvidence(metadata) {
 // Forge-family coremods are declared outside mods.toml. Record only the
 // signatures that are actually present so a normal Forge mod is not blocked.
 function eventList(inspection, kind) {
-  return (inspection.source?.events ?? []).filter((event) => event.kind === kind);
+  const sourceEvents = (inspection.source?.events ?? []).filter((event) => event.kind === kind);
+  const bytecodeEvents = (inspection.classes?.bytecode?.events ?? []).filter((event) => event.kind === kind);
+  return [...sourceEvents, ...bytecodeEvents];
 }
 
 function signalList(inspection, kind) {
-  return (inspection.source?.signals ?? []).filter((signal) => signal.kind === kind);
+  const sourceSignals = (inspection.source?.signals ?? []).filter((signal) => signal.kind === kind);
+  const bytecodeSignals = (inspection.classes?.bytecode?.signals ?? []).filter((signal) => signal.kind === kind);
+  return [...sourceSignals, ...bytecodeSignals];
 }
 
 function importMatches(inspection, re) {
@@ -35,11 +39,11 @@ function importMatches(inspection, re) {
 }
 
 function eventEvidence(events) {
-  return [...new Set(events.map((e) => `${e.file}:${e.line} ${e.match}`))].sort();
+  return [...new Set(events.map((e) => (e.origin === 'bytecode' ? `${e.file} [bytecode] ${e.match}` : `${e.file}:${e.line} ${e.match}`)))].sort();
 }
 
 function signalEvidence(signals) {
-  return [...new Set(signals.map((e) => `${e.file}:${e.line} ${e.match}`))].sort();
+  return [...new Set(signals.map((e) => (e.origin === 'bytecode' ? `${e.file} [bytecode] ${e.match}` : `${e.file}:${e.line} ${e.match}`)))].sort();
 }
 
 function importEvidence(imports) {
@@ -467,19 +471,23 @@ const API_MAP = [
     detect: (ins) => {
       const annotations = ins.source?.annotations?.mixin ?? [];
       const injectors = ins.source?.annotations?.injectors ?? [];
+      const bytecodeAnnotations = ins.classes?.bytecode?.annotations?.mixin ?? [];
+      const bytecodeInjectors = ins.classes?.bytecode?.annotations?.injectors ?? [];
       const configs = ins.mixins ?? [];
       const configMixins = configs.flatMap((config) => (config.mixins ?? []).map((m) => ({
         config: config.path,
         name: m.name,
         env: m.env,
       })));
-      if (!annotations.length && !injectors.length && !configMixins.length) return null;
+      if (!annotations.length && !injectors.length && !bytecodeAnnotations.length && !bytecodeInjectors.length && !configMixins.length) return null;
       const evidence = [
         ...annotations.map((a) => `${a.file}:${a.line} @Mixin(${a.target})`),
         ...injectors.map((i) => `${i.file}:${i.line} @${i.kind}${i.methods.length ? ` method=${i.methods.join('|')}` : ''}${i.at ? ` at=${i.at}` : ''}${i.atTarget ? ` target=${i.atTarget}` : ''} -> Hooks first; native candidate ${nativeMixinCandidate(i) ?? 'not documented'} only if pinned`),
+        ...bytecodeAnnotations.map((a) => `${a.file} [bytecode] @Mixin`),
+        ...bytecodeInjectors.map((i) => `${i.file} [bytecode] @${i.kind}`),
         ...configs.map((c) => `${c.path}${c.package ? ` package=${c.package}` : ''}${(c.mixins ?? []).length ? ` targets=${c.mixins.map((m) => m.name).join(',')}` : ''}`),
       ];
-      const count = annotations.length + injectors.length || configMixins.length;
+      const count = annotations.length + injectors.length + bytecodeAnnotations.length + bytecodeInjectors.length || configMixins.length;
       return { count, evidence };
     },
   },

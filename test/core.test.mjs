@@ -2828,3 +2828,212 @@ test('readWasmSections inventories a wasm module without running it', (t) => {
   fs.writeFileSync(file, bytes);
   assert.deepEqual(readWasmSections(file), inventory);
 });
+
+// Build a minimal valid JVM .class file buffer with the given constant-pool
+// class names, UTF-8 annotation descriptors, and method refs. No bytecode
+// bodies are emitted. Synthetic, not a real mod.
+function buildSyntheticClassfile({
+  major = 65,
+  minor = 0,
+  classes = [],
+  utf8 = [],
+  methodRefs = [],
+} = {}) {
+  const pool = [null];
+  const pushUtf8 = (str) => {
+    const buf = Buffer.from(str, 'utf8');
+    const header = Buffer.alloc(3);
+    header.writeUInt8(1, 0);
+    header.writeUInt16BE(buf.length, 1);
+    pool.push(Buffer.concat([header, buf]));
+    return pool.length - 1;
+  };
+  const pushClass = (internalName) => {
+    const nameIndex = pushUtf8(internalName);
+    const entry = Buffer.alloc(3);
+    entry.writeUInt8(7, 0);
+    entry.writeUInt16BE(nameIndex, 1);
+    pool.push(entry);
+    return pool.length - 1;
+  };
+  const pushNameAndType = (name, descriptor) => {
+    const nameIndex = pushUtf8(name);
+    const descIndex = pushUtf8(descriptor);
+    const entry = Buffer.alloc(5);
+    entry.writeUInt8(12, 0);
+    entry.writeUInt16BE(nameIndex, 1);
+    entry.writeUInt16BE(descIndex, 3);
+    pool.push(entry);
+    return pool.length - 1;
+  };
+  const pushMethodRef = (owner, name, descriptor) => {
+    const classIndex = pushClass(owner);
+    const ntIndex = pushNameAndType(name, descriptor);
+    const entry = Buffer.alloc(5);
+    entry.writeUInt8(10, 0);
+    entry.writeUInt16BE(classIndex, 1);
+    entry.writeUInt16BE(ntIndex, 3);
+    pool.push(entry);
+    return pool.length - 1;
+  };
+
+  for (const name of classes) pushClass(name);
+  for (const text of utf8) pushUtf8(text);
+  for (const ref of methodRefs) pushMethodRef(ref.owner, ref.name, ref.descriptor);
+
+  const header = Buffer.alloc(10);
+  header.writeUInt32BE(0xcafebabe, 0);
+  header.writeUInt16BE(minor, 4);
+  header.writeUInt16BE(major, 6);
+  header.writeUInt16BE(pool.length, 8);
+  return Buffer.concat([header, ...pool.slice(1)]);
+}
+
+function writeZipFromBuffers(zipPath, entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const body = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    const crc = crc32(body);
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32BE(0x504b0304, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(body.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    localParts.push(local, nameBuf, body);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32BE(0x504b0102, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(0, 12);
+    central.writeUInt16LE(0, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(body.length, 20);
+    central.writeUInt32LE(body.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBuf);
+
+    offset += local.length + nameBuf.length + body.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32BE(0x504b0506, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  fs.writeFileSync(zipPath, Buffer.concat([...localParts, centralDir, eocd]));
+}
+
+test('inspectMod and mapJavaToHorizon extract JVM constant-pool signals from JARs', (t) => {
+  const dir = tempDir(t);
+  const jarPath = path.join(dir, 'bytecode-signals.jar');
+  const classBytes = buildSyntheticClassfile({
+    classes: [
+      'net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents',
+      'net/neoforged/bus/api/SubscribeEvent',
+      'net/minecraft/client/gui/GuiGraphics',
+      'net/fabricmc/fabric/api/networking/v1/ServerPlayNetworking',
+      'me/shedaniel/clothconfig2/api/ConfigBuilder',
+      'org/objectweb/asm/ClassVisitor',
+    ],
+    utf8: [
+      'Lorg/spongepowered/asm/mixin/Mixin;',
+      'Lorg/spongepowered/asm/mixin/injection/Inject;',
+    ],
+    methodRefs: [
+      { owner: 'java/lang/System', name: 'loadLibrary', descriptor: '(Ljava/lang/String;)V' },
+    ],
+  });
+
+  writeZipFromBuffers(jarPath, [
+    { name: 'fabric.mod.json', data: makeFabricManifest('bytecode_sample', 'Bytecode Sample') },
+    { name: 'com/example/SignalHolder.class', data: classBytes },
+  ]);
+
+  const first = inspectMod(jarPath);
+  const second = inspectMod(jarPath);
+  assert.deepEqual(first, second, 'inspectMod must be deterministic');
+  assert.equal(JSON.stringify(first.classes.bytecode).includes(dir), false, 'no temp directory path may leak into bytecode inspection output');
+  assert.equal(first.source.javaFiles, 0);
+  assert.equal(first.classes.bytecode.scanned, 1);
+  assert.deepEqual(first.classes.bytecode.errors, []);
+
+  const mapped = mapJavaToHorizon(first);
+  assert.equal(JSON.stringify(mapped).includes(dir), false, 'no temp directory path may leak into mapped output');
+  const ids = mapped.mappings.map((m) => m.id);
+  for (const expected of [
+    'fabric-events',
+    'neoforge-events',
+    'render',
+    'networking',
+    'config',
+    'mixin',
+    'coremod-asm',
+    'jni-native',
+  ]) {
+    assert.ok(ids.includes(expected), `expected mapping ${expected} in ${ids.join(', ')}`);
+    const entry = mapped.mappings.find((m) => m.id === expected);
+    assert.ok(entry.evidence.length > 0, `expected evidence for ${expected}`);
+    assert.ok(
+      entry.evidence.every((line) => line.includes('[bytecode]')),
+      `expected every evidence line for ${expected} to be tagged [bytecode], got: ${JSON.stringify(entry.evidence)}`,
+    );
+  }
+});
+
+test('inspectMod fails closed on malformed, truncated, wrong-magic, and invalid-tag classfiles', (t) => {
+  const dir = tempDir(t);
+  const jarPath = path.join(dir, 'bad-classes.jar');
+
+  const wrongMagic = Buffer.from([0xde, 0xad, 0xbe, 0xef, 0, 0, 0, 65, 0, 1]);
+  const truncated = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65]);
+  const badTag = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65, 0, 2, 99]);
+
+  writeZipFromBuffers(jarPath, [
+    { name: 'fabric.mod.json', data: makeFabricManifest('bad_classes', 'Bad Classes') },
+    { name: 'com/example/WrongMagic.class', data: wrongMagic },
+    { name: 'com/example/Truncated.class', data: truncated },
+    { name: 'com/example/BadTag.class', data: badTag },
+  ]);
+
+  const inspection = inspectMod(jarPath);
+  assert.equal(inspection.classes.bytecode.scanned, 0);
+  assert.equal(inspection.classes.bytecode.errors.length, 3);
+  assert.equal(JSON.stringify(inspection.classes.bytecode).includes(dir), false, 'no temp directory path may leak on classfile errors');
+  assert.deepEqual(
+    inspection.classes.bytecode.errors.map((e) => e.file),
+    [
+      'com/example/BadTag.class',
+      'com/example/Truncated.class',
+      'com/example/WrongMagic.class',
+    ],
+  );
+  assert.match(inspection.classes.bytecode.errors[0].reason, /invalid constant pool tag/i);
+  assert.match(inspection.classes.bytecode.errors[1].reason, /truncated/i);
+  assert.match(inspection.classes.bytecode.errors[2].reason, /magic/i);
+});
