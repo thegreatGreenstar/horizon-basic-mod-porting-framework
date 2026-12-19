@@ -101,6 +101,10 @@ test('applyRustDiagnosticFixes returns blocked when local Horizon SDK is missing
 });
 
 test('applyRustDiagnosticFixes converges across passes with reverse-offset MachineApplicable patches', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   const original = [
     'use std::collections::HashMap;',
@@ -181,6 +185,10 @@ test('applyRustDiagnosticFixes converges across passes with reverse-offset Machi
 });
 
 test('applyRustDiagnosticFixes refuses excluded borrow-checker codes and stops on no-progress', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   const src = 'pub fn bad(a: &mut Vec<i32>) { let b = &a[0]; a.push(1); let _ = b; }\n';
   writeFile(dir, 'Cargo.toml', '[package]\nname = "demo"\nversion = "0.1.0"\n');
@@ -213,6 +221,10 @@ test('applyRustDiagnosticFixes refuses excluded borrow-checker codes and stops o
 });
 
 test('applyRustDiagnosticFixes enforces maxIterations cap even when errors decrease', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   writeFile(dir, 'Cargo.toml', '[package]\nname = "demo"\nversion = "0.1.0"\n');
   writeFile(dir, 'src/lib.rs', 'let a = 1;\nlet b = 2;\nlet c = 3;\n');
@@ -245,6 +257,10 @@ test('applyRustDiagnosticFixes enforces maxIterations cap even when errors decre
 });
 
 test('applyRustDiagnosticFixes ignores diagnostic spans outside projectDir', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   const project = path.join(dir, 'proj');
   const outside = writeFile(dir, 'secret.rs', 'do not touch\n');
