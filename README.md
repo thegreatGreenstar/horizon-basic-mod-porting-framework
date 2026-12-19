@@ -16,10 +16,10 @@ source references.
   Java-to-Horizon API mapping, content extraction with SHA-256 digests, parity
   plan and fail-closed comparison, offline registry search and a local Horizon
   environment probe.
-- `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`
-  and `env` commands. JSON results carry a stable `kind` and `schemaVersion`;
-  `docs/cli.md` documents every command contract and exit code.
-- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same seven
+- `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`,
+  `env` and `build` commands. JSON results carry a stable `kind` and
+  `schemaVersion`; `docs/cli.md` documents every command contract and exit code.
+- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same eight
   tools through `initialize`, `tools/list` and `tools/call`.
 - `skills/`: `triage`, `convert`, `build-verify` and `parity` skills.
 - `docs/`: porting playbook, research notes with source keys, policy, Horizon
@@ -86,6 +86,7 @@ framing of its request. Diagnostics go to stderr.
 | `parity` | Action `plan` builds a parity plan with a deterministic plan digest. Action `compare` compares a plan with evidence and rejects a stale or malformed plan. |
 | `search` | Search the built-in API map, local mod roots, an optional registry index, opt-in launcher results and opt-in Modrinth or CurseForge results. |
 | `env` | Probe the local Horizon environment and toolchain. Its JSON contract is documented in `docs/env-probe.md`. |
+| `build` | Run `cargo horizon-mod build` or `check` with a timeout and return deterministic evidence. |
 
 ## Classification meanings
 

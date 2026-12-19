@@ -4639,15 +4639,25 @@ function normalizeBuildText(raw, { roots = [], maxLines = BUILD_OUTPUT_LIMITS.ma
   return { text: textOut, lines: allLines.length, omitted, truncated };
 }
 
+function addRootWithRealpath(roots, target, label) {
+  if (!target) return;
+  roots.push([target, label]);
+  try {
+    const real = fs.realpathSync(target);
+    if (real && real !== target) roots.push([real, label]);
+  } catch {
+    // Missing or inaccessible paths keep their literal form only.
+  }
+}
+
 function buildEvidenceRoots({ cwd, env, cargoPath }) {
   const home = env.HOME || env.USERPROFILE || os.homedir();
-  const roots = [
-    [cwd, '<workspace>'],
-    [home, '<home>'],
-    [os.tmpdir(), '<tmp>'],
-  ];
-  if (cargoPath) roots.push([path.dirname(cargoPath), '<bin>']);
-  if (env.HORIZON_SDK_BASE) roots.push([env.HORIZON_SDK_BASE, '<sdk>']);
+  const roots = [];
+  addRootWithRealpath(roots, cwd, '<workspace>');
+  addRootWithRealpath(roots, home, '<home>');
+  addRootWithRealpath(roots, os.tmpdir(), '<tmp>');
+  if (cargoPath) addRootWithRealpath(roots, path.dirname(cargoPath), '<bin>');
+  if (env.HORIZON_SDK_BASE) addRootWithRealpath(roots, env.HORIZON_SDK_BASE, '<sdk>');
   return roots;
 }
 
@@ -4915,7 +4925,7 @@ function validateHmodRoot(root, { sourceType, maxEntries }) {
       if (!value) hmodIssue(errors, 'HMOD_NATIVE_PIN_MISSING', `horizon-mod.toml [native] ${pin}`, `${pin} must pin an exact 40 hex commit`);
       else if (!/^[0-9a-f]{40}$/i.test(value)) hmodIssue(errors, 'HMOD_NATIVE_PIN_INVALID', `horizon-mod.toml [native] ${pin}`, `${pin} "${value}" is not a 40 hex commit`);
     }
-    if (toml?.tables?.['native.state']) {
+    if (toml?.tables?.['native.state'] || toml?.arrays?.['native.state']) {
       hmodIssue(errors, 'HMOD_NATIVE_STATE_REFUSED', 'horizon-mod.toml [native.state]', '[[native.state]] is refused');
     }
     if (toml?.top?.inject || toml?.arrays?.inject) {

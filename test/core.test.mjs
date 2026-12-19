@@ -2098,7 +2098,7 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   script('java', 'echo "openjdk 21" >&2');
   script('unzip', 'echo "UnZip 6.00"');
   const home = path.join(tempDir(t), 'home');
-  const game = path.join(home, '.local', 'share', 'horizon');
+  const game = path.join(resolveDataHome({ HOME: home }, home), 'horizon');
   fs.mkdirSync(path.join(game, 'horizon-mods'), { recursive: true });
   fs.writeFileSync(path.join(game, 'options.txt'), '');
   fs.writeFileSync(path.join(game, 'horizon-mods', 'sample.hmod'), 'fixture');
@@ -2130,7 +2130,7 @@ test('probeHorizonEnv parses launcher instances and mod lists with redacted path
   }
   const dir = tempDir(t);
   const home = path.join(dir, 'home');
-  const game = path.join(home, '.local', 'share', 'horizon');
+  const game = path.join(resolveDataHome({ HOME: home }, home), 'horizon');
   fs.mkdirSync(game, { recursive: true });
   const gameJson = JSON.stringify(game);
   writeMockLauncher(path.join(dir, 'bin'), `
@@ -2574,6 +2574,12 @@ test('validateHmodLayout rejects bad packages', (t) => {
   const badNativeCodes = codes(validateHmodLayout(badNative));
   assert.ok(badNativeCodes.includes('HMOD_NATIVE_PIN_INVALID'));
   assert.ok(badNativeCodes.includes('HMOD_NATIVE_STATE_REFUSED'));
+
+  const badNativeArrayState = emptyRoot();
+  writeFile(badNativeArrayState, 'horizon-mod.toml', `${NATIVE_HMOD_MANIFEST}\n[[native.state]]\nkey = "x"\n`);
+  writeFile(badNativeArrayState, 'Cargo.toml', '');
+  writeFile(badNativeArrayState, 'src/lib.rs', '');
+  assert.ok(codes(validateHmodLayout(badNativeArrayState)).includes('HMOD_NATIVE_STATE_REFUSED'));
 
   const missingPins = emptyRoot();
   writeFile(missingPins, 'horizon-mod.toml', 'id = "sample_port"\n[native]\ngame = "26.3"\n');

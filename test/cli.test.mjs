@@ -458,7 +458,7 @@ test('CLI accepts paths with spaces without shell quoting', (t) => {
 });
 
 test('CLI resolves relative input and output paths against the working directory', (t) => {
-  const dir = tempDir(t);
+  const dir = fs.realpathSync(tempDir(t));
   copyFixture(t, dir, 'mod');
 
   const inspect = runJson(['inspect', 'mod'], dir);
