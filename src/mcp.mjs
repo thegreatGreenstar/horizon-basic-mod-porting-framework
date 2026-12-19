@@ -24,6 +24,7 @@ import {
   readWasmSections,
   triageModpack,
   scaffoldPort,
+  migrateData,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -218,6 +219,20 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'migrate-data',
+    description: 'Migrate documented Minecraft 1.21 data-pack layouts and NeoForge data files into Horizon 26.3 paths with SHA-256 digests and explicit unmapped schema reporting. Leaves the source untouched and fails closed on malformed JSON or path collisions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a mod directory, .jar, .zip or .hmod archive.' },
+        out: { type: 'string', description: 'Output directory for migrated data files and migration reports.' },
+        force: { type: 'boolean', description: 'Replace an existing output directory.', default: false },
+      },
+      required: ['input', 'out'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -339,6 +354,10 @@ async function callTool(name, args = {}) {
         force: Boolean(args.force),
         horizonCommit: typeof args.horizonCommit === 'string' ? args.horizonCommit : null,
         mixinsCommit: typeof args.mixinsCommit === 'string' ? args.mixinsCommit : null,
+      }));
+    case 'migrate-data':
+      return asText(migrateData(requireString(args, 'input'), requireString(args, 'out'), {
+        force: Boolean(args.force),
       }));
     default:
       throw new Error(`Unknown tool: ${name}`);
