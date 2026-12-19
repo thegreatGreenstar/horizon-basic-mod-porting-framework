@@ -59,9 +59,10 @@ on those platforms.
 | `schemaVersion` | integer | Contract version, currently `1`. |
 | `kind` | string | Always `horizon-port-env-probe`. |
 | `platform` | object | `os` (`process.platform`), `arch` (`process.arch`) and `node` (`process.version`). |
-| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`. |
+| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`. |
 | `cargoHorizonMod` | object | Result of `cargo horizon-mod --help`. |
 | `horizon` | object | `launcher` and `rust` probe results. |
+| `decompile` | object | Optional Java runtime major version, `javap` fallback status, and configured decompiler/remapper JAR probes. |
 | `paths` | object | Resolved directories and the SDK base. |
 | `readiness` | object | `inspect`, `build` and `launch` readiness with missing items. |
 | `summary` | object | Boolean readiness copies and installed mod entry counts. |
@@ -110,6 +111,32 @@ path.
 
 `queried`, `available`, `pinned`, `host`, `version`, `installPath` and `error`.
 Values are `null` when the launcher did not report them.
+
+## `decompile`
+
+Optional decompilation and remapping probe. Reports the parsed Java major version
+(from `java -version`), whether Java 17+ is satisfied for Vineflower [VINEFLOWER],
+whether `javap` is available on `PATH`, and whether optional tool JARs were
+configured via options or environment variables:
+
+| Key in `decompile.jars` | Option | Environment variable |
+| --- | --- | --- |
+| `decompiler` | `decompilerJar` | `HORIZON_DECOMPILER_JAR` |
+| `vineflower` | `vineflowerJar` | `HORIZON_VINEFLOWER_JAR` |
+| `cfr` | `cfrJar` | `HORIZON_CFR_JAR` |
+| `remapper` | `remapperJar` | `HORIZON_REMAPPER_JAR` |
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `javaMajor` | integer or null | Parsed major version (e.g. `8` for `1.8.0_402`, `21` for `21.0.13.0.3`, `25` for `25`), or `null` when missing or not queried. |
+| `javaRaw` | string or null | Raw first line of `java -version` output, or `null`. |
+| `vineflowerJavaOk` | boolean | `true` when `javaMajor >= 17`. |
+| `javapAvailable` | boolean | `true` when `javap` was found on `PATH`. |
+| `jars` | object | Fixed keys `decompiler`, `vineflower`, `cfr`, `remapper`. Each entry is `{ configured, exists, backend, label }` with `label` redacted to `<game>`, `<horizon>`, `<data>`, `<home>` relative labels or a bare file name. |
+| `availableBackends` | string array | Ready backends in fixed order (`vineflower`, `cfr`, `javap`). |
+| `remapperReady` | boolean | `true` when `java` is found and the configured remapper JAR exists. |
+
+Adding `decompile` is additive and keeps `schemaVersion: 1`.
 
 ## `paths`
 

@@ -39,6 +39,8 @@ import {
   hookMappingSource,
   matchHooksByCounterpart,
   ENV_PROBE_SCHEMA_VERSION,
+  VINEFLOWER_MIN_JAVA_MAJOR,
+  parseJavaVersion,
   RESULT_SCHEMA_VERSION,
   INSPECTION_KIND,
   CLASSIFICATION_KIND,
@@ -2432,8 +2434,17 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   assert.equal(probe.schemaVersion, 1);
   assert.equal(probe.kind, 'horizon-port-env-probe');
   assert.deepEqual(Object.keys(probe).sort(), [
-    'cargoHorizonMod', 'horizon', 'kind', 'paths', 'platform', 'readiness', 'schemaVersion', 'summary', 'tools',
+    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'paths', 'platform', 'readiness', 'schemaVersion', 'summary', 'tools',
   ]);
+  assert.deepEqual(Object.keys(probe.decompile).sort(), [
+    'availableBackends', 'jars', 'javaMajor', 'javaRaw', 'javapAvailable', 'remapperReady', 'vineflowerJavaOk',
+  ]);
+  assert.deepEqual(Object.keys(probe.decompile.jars).sort(), [
+    'cfr', 'decompiler', 'remapper', 'vineflower',
+  ]);
+  for (const entry of Object.values(probe.decompile.jars)) {
+    assert.deepEqual(Object.keys(entry).sort(), ['backend', 'configured', 'exists', 'label']);
+  }
   assert.deepEqual(Object.keys(probe.platform).sort(), ['arch', 'node', 'os']);
   assert.ok(probe.tools.length > 0);
   for (const tool of probe.tools) {
@@ -2469,6 +2480,112 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   ]);
   assert.equal(JSON.stringify(probe), JSON.stringify(probeHorizonEnv({ env, runVersions: false })));
   assert.ok(!/\d{4}-\d{2}-\d{2}T/.test(JSON.stringify(probe)));
+});
+
+test('parseJavaVersion handles legacy, modern, and unparseable formats', () => {
+  assert.equal(VINEFLOWER_MIN_JAVA_MAJOR, 17);
+  assert.deepEqual(parseJavaVersion('java version "1.8.0_402"'), { raw: 'java version "1.8.0_402"', major: 8 });
+  assert.deepEqual(parseJavaVersion('openjdk version "11.0.24" 2024-07-16'), { raw: 'openjdk version "11.0.24" 2024-07-16', major: 11 });
+  assert.deepEqual(parseJavaVersion('openjdk version "17.0.12" 2024-07-16 LTS'), { raw: 'openjdk version "17.0.12" 2024-07-16 LTS', major: 17 });
+  assert.deepEqual(parseJavaVersion('openjdk version "21.0.13.0.3" 2026-10-24'), { raw: 'openjdk version "21.0.13.0.3" 2026-10-24', major: 21 });
+  assert.deepEqual(parseJavaVersion('openjdk version "25" 2025-09-16'), { raw: 'openjdk version "25" 2025-09-16', major: 25 });
+  assert.deepEqual(parseJavaVersion('openjdk version "25-ea" 2025-06-01'), { raw: 'openjdk version "25-ea" 2025-06-01', major: 25 });
+  assert.deepEqual(parseJavaVersion('openjdk 21'), { raw: 'openjdk 21', major: 21 });
+  assert.deepEqual(parseJavaVersion(''), { raw: null, major: null });
+  assert.deepEqual(parseJavaVersion(null), { raw: null, major: null });
+  assert.deepEqual(parseJavaVersion('unknown runtime'), { raw: 'unknown runtime', major: null });
+});
+
+test('probeHorizonEnv reports Java major version, javap fallback, and redacted decompiler/remapper JARs', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock java/javap scripts use a POSIX shell shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const home = path.join(dir, 'home');
+  const toolsDir = path.join(home, 'tools');
+  const bin21 = path.join(dir, 'bin21');
+  const bin11 = path.join(dir, 'bin11');
+  fs.mkdirSync(toolsDir, { recursive: true });
+  fs.mkdirSync(bin21, { recursive: true });
+  fs.mkdirSync(bin11, { recursive: true });
+
+  const writeScript = (binDir, name, body) => {
+    const file = path.join(binDir, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(file, 0o755);
+  };
+  writeScript(bin21, 'java', 'echo \'openjdk version "21.0.13.0.3" 2026-10-24\' >&2');
+  writeScript(bin21, 'javap', 'echo "21.0.13.0.3"');
+  writeScript(bin11, 'java', 'echo \'openjdk version "11.0.24" 2024-07-16\' >&2');
+
+  const vineflowerJar = path.join(toolsDir, 'vineflower-1.12.0.jar');
+  const cfrJar = path.join(toolsDir, 'cfr-0.152.jar');
+  const remapperJar = path.join(toolsDir, 'tiny-remapper-0.10.4.jar');
+  const missingJar = path.join(dir, 'external', 'AutoRenamingTool-2.0.0.jar');
+  fs.writeFileSync(vineflowerJar, 'placeholder');
+  fs.writeFileSync(cfrJar, 'placeholder');
+  fs.writeFileSync(remapperJar, 'placeholder');
+
+  // Case 1: Java 21 + javap + existing Vineflower/CFR/tiny-remapper JARs
+  const env21 = {
+    PATH: bin21,
+    HOME: home,
+    HORIZON_VINEFLOWER_JAR: vineflowerJar,
+    HORIZON_CFR_JAR: cfrJar,
+    HORIZON_REMAPPER_JAR: remapperJar,
+  };
+  const probe21 = probeHorizonEnv({ env: env21 });
+  assert.equal(probe21.decompile.javaMajor, 21);
+  assert.equal(probe21.decompile.vineflowerJavaOk, true);
+  assert.equal(probe21.decompile.javapAvailable, true);
+  assert.deepEqual(probe21.decompile.availableBackends, ['vineflower', 'cfr', 'javap']);
+  assert.equal(probe21.decompile.remapperReady, true);
+  assert.equal(probe21.decompile.jars.vineflower.configured, true);
+  assert.equal(probe21.decompile.jars.vineflower.exists, true);
+  assert.equal(probe21.decompile.jars.vineflower.backend, 'vineflower');
+  assert.equal(probe21.decompile.jars.vineflower.label, '<home>/tools/vineflower-1.12.0.jar');
+  assert.equal(probe21.decompile.jars.remapper.backend, 'tiny-remapper');
+  assert.equal(probe21.decompile.jars.decompiler.configured, false);
+  const decompileJson = JSON.stringify(probe21.decompile);
+  assert.ok(!decompileJson.includes(home), 'decompile block leaks home path');
+  assert.ok(!decompileJson.includes(dir), 'decompile block leaks temp dir path');
+  assert.equal(JSON.stringify(probe21.decompile), JSON.stringify(probeHorizonEnv({ env: env21 }).decompile));
+  const text21 = probeHorizonEnvToText(probe21);
+  assert.ok(text21.includes('java major: 21 (Vineflower 17+: ok)'));
+  assert.ok(text21.includes('javap fallback: available'));
+  assert.ok(text21.includes('vineflower JAR: found (<home>/tools/vineflower-1.12.0.jar; backend=vineflower)'));
+  assert.ok(text21.includes('remapper: ready'));
+
+  // Case 2: Java 11 (too old for Vineflower), no javap, CFR still allowed, missing ART remapper
+  const env11 = {
+    PATH: bin11,
+    HOME: home,
+    HORIZON_DECOMPILER_JAR: vineflowerJar,
+    HORIZON_CFR_JAR: cfrJar,
+    HORIZON_REMAPPER_JAR: missingJar,
+  };
+  const probe11 = probeHorizonEnv({ env: env11 });
+  assert.equal(probe11.decompile.javaMajor, 11);
+  assert.equal(probe11.decompile.vineflowerJavaOk, false);
+  assert.equal(probe11.decompile.javapAvailable, false);
+  assert.equal(probe11.decompile.jars.decompiler.backend, 'vineflower');
+  assert.equal(probe11.decompile.jars.remapper.backend, 'auto-renaming-tool');
+  assert.equal(probe11.decompile.jars.remapper.exists, false);
+  assert.equal(probe11.decompile.jars.remapper.label, 'AutoRenamingTool-2.0.0.jar');
+  assert.equal(probe11.decompile.remapperReady, false);
+  assert.deepEqual(probe11.decompile.availableBackends, ['cfr']);
+  const text11 = probeHorizonEnvToText(probe11);
+  assert.ok(text11.includes('java major: 11 (Vineflower 17+: too old)'));
+  assert.ok(text11.includes('javap fallback: unavailable'));
+
+  // Case 3: Missing Java and javap
+  const missing = probeHorizonEnv({ env: { PATH: '', HOME: home, HORIZON_VINEFLOWER_JAR: vineflowerJar } });
+  assert.equal(missing.decompile.javaMajor, null);
+  assert.equal(missing.decompile.vineflowerJavaOk, false);
+  assert.equal(missing.decompile.javapAvailable, false);
+  assert.deepEqual(missing.decompile.availableBackends, []);
+  assert.equal(missing.decompile.remapperReady, false);
 });
 
 test('result documents carry stable kind and schemaVersion identifiers', (t) => {
