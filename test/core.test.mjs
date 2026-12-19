@@ -58,6 +58,12 @@ import {
   HMOD_LAYOUT_KIND,
   HMOD_LAYOUT_SCHEMA_VERSION,
   readWasmSections,
+  LIBRARY_PACKAGE_PREFIXES,
+  isLibraryPackage,
+  MODPACK_TRIAGE_KIND,
+  MODPACK_TRIAGE_SCHEMA_VERSION,
+  triageModpack,
+  modpackTriageToMarkdown,
   WASM_SECTION_NAMES,
 } from '../src/core.mjs';
 
@@ -3188,4 +3194,226 @@ test('mapJavaToHorizon resolves exact NeoForge and Fabric event counterparts fro
   const fabric = mapping.mappings.find((entry) => entry.id === 'fabric-events');
   assert.ok(neoforge?.hookMatches?.some((hook) => hook.name === 'animal_tame' && hook.contract === 'cancel'));
   assert.ok(fabric?.hookMatches?.some((hook) => hook.name === 'client_tick_post' && hook.contract === 'listen'));
+});
+
+test('inspectMod separates mod-owned classes from nested and shaded library classes', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  assert.ok(Object.isFrozen(LIBRARY_PACKAGE_PREFIXES));
+  assert.equal(isLibraryPackage('me.shedaniel.clothconfig'), true);
+  assert.equal(isLibraryPackage('com.google'), true);
+  assert.equal(isLibraryPackage('com.google.gson'), true);
+  assert.equal(isLibraryPackage('com.googleish.mymod'), false);
+  assert.equal(isLibraryPackage('com.example.mymod'), false);
+  assert.equal(isLibraryPackage('(root)'), false);
+
+  const libEntries = [
+    { name: 'fabric.mod.json', data: makeFabricManifest('cloth-config', 'Cloth Config') },
+  ];
+  for (let i = 0; i < 20; i += 1) {
+    libEntries.push({ name: `me/shedaniel/clothconfig/Lib${i}.class`, data: `lib-${i}` });
+  }
+  const nestedLibJar = makeZip(path.join(dir, 'cloth-config.jar'), libEntries);
+
+  const modJar = makeZip(path.join(dir, 'mymod.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('mymod', 'My Mod') },
+    { name: 'com/example/mymod/Alpha.class', data: 'a' },
+    { name: 'com/example/mymod/Beta.class', data: 'b' },
+    { name: 'com/example/mymod/Gamma.class', data: 'c' },
+    { name: 'META-INF/jars/cloth-config.jar', data: fs.readFileSync(nestedLibJar) },
+  ]);
+
+  const first = inspectMod(modJar);
+  const second = inspectMod(modJar);
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.deepEqual(fs.readdirSync(scratch), []);
+  assert.equal(first.classes.total, 23);
+  assert.equal(first.classes.modOwned, 3);
+  assert.equal(first.classes.nestedOrLibrary, 20);
+  assert.equal(first.classes.modOwned + first.classes.nestedOrLibrary, first.classes.total);
+
+  const shadedJar = makeZip(path.join(dir, 'shaded.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('shadedmod', 'Shaded Mod') },
+    { name: 'com/example/shaded/Main.class', data: 'm' },
+    { name: 'com/google/gson/Gson.class', data: 'g' },
+    { name: 'org/apache/commons/Strings.class', data: 's' },
+    { name: 'com/googleish/own/Own.class', data: 'o' },
+  ]);
+  const shaded = inspectMod(shadedJar);
+  assert.equal(shaded.classes.total, 4);
+  assert.equal(shaded.classes.modOwned, 2);
+  assert.equal(shaded.classes.nestedOrLibrary, 2);
+});
+
+test('triageModpack classifies local mod directories, deduplicates shared IDs and reports deterministic output', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const modsDir = path.join(dir, 'mods');
+  fs.mkdirSync(modsDir, { recursive: true });
+
+  const sharedLibJar = makeZip(path.join(dir, 'sharedlib-nested.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('sharedlib', 'Shared Lib') },
+    { name: 'me/shedaniel/shared/Api.class', data: 'api' },
+  ]);
+
+  // Works: content-only Fabric mod with no code/mixins/blockers.
+  makeZip(path.join(modsDir, 'works.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('worksmod', 'Works Mod') },
+    { name: 'assets/worksmod/lang/en_us.json', data: '{}' },
+  ]);
+
+  // Partly: Fabric mod with a mixin config and nested library JAR.
+  makeZip(path.join(modsDir, 'partly.jar'), [
+    {
+      name: 'fabric.mod.json',
+      data: JSON.stringify({
+        schemaVersion: 1,
+        id: 'partlymod',
+        version: '1.0.0',
+        name: 'Partly Mod',
+        license: 'MIT',
+        mixins: ['partlymod.mixins.json'],
+      }),
+    },
+    { name: 'partlymod.mixins.json', data: JSON.stringify({ package: 'com.example.partly.mixin', mixins: ['SomeMixin'] }) },
+    { name: 'assets/partlymod/lang/en_us.json', data: '{}' },
+    { name: 'com/example/partly/Main.class', data: 'main' },
+    { name: 'META-INF/jars/sharedlib.jar', data: fs.readFileSync(sharedLibJar) },
+  ]);
+
+  // Doesn't-run: Forge coremod signature.
+  makeZip(path.join(modsDir, 'blocked.jar'), [
+    { name: 'META-INF/mods.toml', data: '[[mods]]\nmodId = "blockedmod"\nversion = "1.0.0"\ndisplayName = "Blocked Mod"\n' },
+    { name: 'META-INF/coremods.json', data: '{}' },
+    { name: 'com/example/blocked/Core.class', data: 'core' },
+  ]);
+
+  // Duplicate shared library ID present as two standalone JARs.
+  makeZip(path.join(modsDir, 'sharedlib-a.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('sharedlib', 'Shared Lib') },
+    { name: 'assets/sharedlib/lang/en_us.json', data: '{}' },
+    { name: 'me/shedaniel/shared/Api.class', data: 'api' },
+  ]);
+  makeZip(path.join(modsDir, 'sharedlib-b.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('sharedlib', 'Shared Lib') },
+    { name: 'assets/sharedlib/lang/en_us.json', data: '{}' },
+    { name: 'me/shedaniel/shared/Api.class', data: 'api' },
+  ]);
+
+  const first = triageModpack(modsDir);
+  const second = triageModpack(modsDir);
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.deepEqual(fs.readdirSync(scratch), []);
+  assert.equal(first.schemaVersion, MODPACK_TRIAGE_SCHEMA_VERSION);
+  assert.equal(first.kind, MODPACK_TRIAGE_KIND);
+  assert.equal(first.format, 'directory');
+  assert.equal(first.source, 'mods');
+  assert.deepEqual(first.summary, {
+    total: 4,
+    inspected: 4,
+    uninspected: 0,
+    deduplicated: 1,
+    byClassification: {
+      Works: 1,
+      Partly: 2,
+      "Doesn't-run": 1,
+      uninspected: 0,
+    },
+  });
+  assert.deepEqual(first.deduplicated, [
+    { id: 'sharedlib', keptPath: 'sharedlib-a.jar', duplicatePaths: ['sharedlib-b.jar'] },
+  ]);
+  assert.deepEqual(first.nestedLibraryIds, ['sharedlib']);
+  assert.deepEqual(first.entries.map((entry) => entry.classification), ['Works', 'Partly', 'Partly', "Doesn't-run"]);
+
+  const partlyEntry = first.entries.find((entry) => entry.id === 'partlymod');
+  assert.deepEqual(partlyEntry.classes, { total: 2, modOwned: 1, nestedOrLibrary: 1 });
+
+  const md1 = modpackTriageToMarkdown(first);
+  const md2 = modpackTriageToMarkdown(second);
+  assert.equal(md1, md2);
+  assert.match(md1, /# Modpack triage/);
+  assert.match(md1, /\| ID \| Classification \| Score \| Mod classes \| Nested\/lib classes \| Status \| Path \|/);
+  assert.ok(!JSON.stringify(first).includes(os.tmpdir()));
+  assert.ok(!md1.includes(os.tmpdir()));
+});
+
+test('triageModpack handles .mrpack and CurseForge manifests offline with remote-only entries uninspected', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+
+  const localOverrideJar = makeZip(path.join(dir, 'localmod.jar'), [
+    { name: 'fabric.mod.json', data: makeFabricManifest('localmod', 'Local Mod') },
+    { name: 'assets/localmod/lang/en_us.json', data: '{}' },
+  ]);
+
+  const mrpackPath = makeZip(path.join(dir, 'sample.mrpack'), [
+    {
+      name: 'modrinth.index.json',
+      data: JSON.stringify({
+        formatVersion: 1,
+        game: 'minecraft',
+        versionId: '1.0.0',
+        name: 'Synthetic Pack',
+        files: [
+          { path: 'mods/remote-one.jar', downloads: ['https://example.invalid/remote-one.jar'] },
+          { path: 'mods/remote-two.jar', downloads: ['https://example.invalid/remote-two.jar'] },
+          { path: 'mods/localmod.jar', downloads: ['https://example.invalid/localmod.jar'] },
+        ],
+      }),
+    },
+    { name: 'overrides/mods/localmod.jar', data: fs.readFileSync(localOverrideJar) },
+  ]);
+
+  const mrpackResult = triageModpack(mrpackPath);
+  const mrpackRepeat = triageModpack(mrpackPath);
+  assert.equal(JSON.stringify(mrpackResult), JSON.stringify(mrpackRepeat));
+  assert.deepEqual(fs.readdirSync(scratch), []);
+  assert.equal(mrpackResult.format, 'mrpack');
+  assert.equal(mrpackResult.name, 'Synthetic Pack');
+  assert.equal(mrpackResult.version, '1.0.0');
+  assert.deepEqual(mrpackResult.summary, {
+    total: 3,
+    inspected: 1,
+    uninspected: 2,
+    deduplicated: 0,
+    byClassification: {
+      Works: 1,
+      Partly: 0,
+      "Doesn't-run": 0,
+      uninspected: 2,
+    },
+  });
+  const remoteEntries = mrpackResult.entries.filter((entry) => entry.status === 'remote-only');
+  assert.equal(remoteEntries.length, 2);
+  for (const entry of remoteEntries) {
+    assert.equal(entry.classification, 'uninspected');
+    assert.equal(entry.score, null);
+    assert.match(entry.reason, /offline/i);
+  }
+  assert.ok(!JSON.stringify(mrpackResult).includes(os.tmpdir()));
+
+  const cfDir = path.join(dir, 'cf');
+  fs.mkdirSync(cfDir, { recursive: true });
+  const cfManifest = path.join(cfDir, 'manifest.json');
+  fs.writeFileSync(cfManifest, JSON.stringify({
+    manifestType: 'minecraftModpack',
+    manifestVersion: 1,
+    name: 'Synthetic CF Pack',
+    version: '2.0.0',
+    minecraft: { version: '1.21.1', modLoaders: [] },
+    overrides: 'overrides',
+    files: [
+      { projectID: 12345, fileID: 67890, required: true },
+    ],
+  }), 'utf8');
+
+  const cfResult = triageModpack(cfManifest);
+  assert.equal(cfResult.format, 'curseforge');
+  assert.equal(cfResult.summary.uninspected, 1);
+  assert.equal(cfResult.summary.byClassification.uninspected, 1);
+  assert.equal(cfResult.entries[0].id, 'curseforge-12345-67890');
+  assert.equal(cfResult.entries[0].classification, 'uninspected');
+  assert.equal(cfResult.entries[0].status, 'remote-only');
+  assert.ok(!JSON.stringify(cfResult).includes(os.tmpdir()));
 });

@@ -27,6 +27,8 @@ import {
   hmodLayoutToText,
   readWasmSections,
   wasmInventoryToText,
+  triageModpack,
+  modpackTriageToMarkdown,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -70,6 +72,9 @@ Commands:
   inspect-wasm <path> [--json]
       Inventory a wasm module's sections, imports, exports and memory limits
       without instantiating or running it.
+  triage-modpack <path> [--json]
+      Triage a mod directory, Modrinth .mrpack archive or CurseForge manifest
+      offline. Remote-only entries are reported as uninspected.
   help
       Show this help.
 
@@ -389,6 +394,16 @@ async function run(argv) {
     const result = readWasmSections(input);
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(wasmInventoryToText(result));
+    return;
+  }
+
+  if (command === 'triage-modpack') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    const input = requireInput(positional, 'triage-modpack');
+    if (positional.length > 1) throw new UsageError('triage-modpack: expected one input path');
+    const result = triageModpack(input);
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(modpackTriageToMarkdown(result));
     return;
   }
 

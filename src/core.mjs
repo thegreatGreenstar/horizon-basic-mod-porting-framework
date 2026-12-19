@@ -5,7 +5,7 @@
 export { RESULT_SCHEMA_VERSION, INSPECTION_KIND, CLASSIFICATION_KIND, EXTRACTION_KIND, PARITY_COMPARISON_KIND, SEARCH_KIND, readText, readJson, exists, comparePaths, walkFiles, toPosix, relative, copyTree } from './core/shared.mjs';
 export { ARCHIVE_LIMITS, NESTED_ARCHIVE_MAX_DEPTH, materialize } from './core/archive.mjs';
 export { parseTomlLite } from './core/toml.mjs';
-export { resourceRoot, readModMetadata, classifyLicense, readMixinConfigs, scanContent, scanClasses, scanSource, inspectMod } from './core/inspect.mjs';
+export { resourceRoot, readModMetadata, classifyLicense, readMixinConfigs, scanContent, LIBRARY_PACKAGE_PREFIXES, isLibraryPackage, scanClasses, scanSource, inspectMod } from './core/inspect.mjs';
 export { listApiMappings, listHookCatalog, listHookMappings, hookMappingSource, matchHooksByCounterpart, mapJavaToHorizon, classifyInspection, classifyMod } from './core/mapping.mjs';
 export { portablePathProblem, buildSourceInventory, extractMod } from './core/extract.mjs';
 export { planDigest, validateParityPlan, createParityPlan, planToJson, parityPlanToText, EVIDENCE_AUTHORITIES, parseEvidenceText, compareParity, compareParityToText, buildReport, renderReport, reportMod } from './core/parity.mjs';
@@ -14,3 +14,4 @@ export { resolveDataHome, ENV_PROBE_SCHEMA_VERSION, probeHorizonEnv, probeHorizo
 export { BUILD_EVIDENCE_SCHEMA_VERSION, BUILD_EVIDENCE_KIND, BUILD_ACTIONS, BUILD_STATUSES, BUILD_OUTPUT_LIMITS, runHorizonModCommand, buildEvidenceToText } from './core/build.mjs';
 export { HMOD_LAYOUT_SCHEMA_VERSION, HMOD_LAYOUT_KIND, HMOD_ID_PATTERN, HMOD_ICON_LIMITS, HMOD_LAYOUT_LIMITS, hmodInstallTarget, validateHmodLayout, hmodLayoutToText } from './core/hmod.mjs';
 export { WASM_SECTION_NAMES, readWasmSections, wasmInventoryToText } from './core/wasm.mjs';
+export { MODPACK_TRIAGE_SCHEMA_VERSION, MODPACK_TRIAGE_KIND, triageModpack, modpackTriageToMarkdown } from './core/modpack.mjs';

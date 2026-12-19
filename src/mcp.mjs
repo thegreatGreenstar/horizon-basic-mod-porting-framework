@@ -22,6 +22,7 @@ import {
   runHorizonModCommand,
   validateHmodLayout,
   readWasmSections,
+  triageModpack,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -187,6 +188,18 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'triage-modpack',
+    description: 'Triage a mod directory, Modrinth .mrpack archive or CurseForge manifest offline. Deduplicates shared library IDs, marks remote-only entries as uninspected and returns deterministic JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path to a mod directory, .mrpack archive or modpack manifest JSON.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -300,6 +313,8 @@ async function callTool(name, args = {}) {
       return asText(validateHmodLayout(requireString(args, 'path')));
     case 'inspect-wasm':
       return asText(readWasmSections(requireString(args, 'path')));
+    case 'triage-modpack':
+      return asText(triageModpack(requireString(args, 'path')));
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

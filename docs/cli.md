@@ -65,6 +65,7 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `env --json` | `horizon-port-env-probe` (see `docs/env-probe.md`) |
 | `validate-layout --json` | `horizon-port-hmod-layout` |
 | `inspect-wasm --json` | `horizon-port-wasm-inventory` |
+| `triage-modpack --json` | `horizon-port-modpack-triage` |
 
 ## inspect
 
@@ -309,3 +310,24 @@ and no document. A missing path is also `1`.
 The name states the mode. `readWasmSections()` is a shallow static inventory,
 never instantiated, that does not fully decode the module or check its semantic
 validity, so a bare `wasm` would overclaim. `inspect-wasm` says it inspects.
+
+## triage-modpack
+
+```sh
+horizon-port triage-modpack <path> [--json]
+```
+
+`<path>` is a directory of mod archives, a Modrinth `.mrpack` archive, or a
+CurseForge `manifest.json` (or `modrinth.index.json`). The command runs
+`triageModpack()`, the same function the MCP `triage-modpack` tool calls. It
+runs offline only: local archives are inspected and classified, shared library
+IDs are deduplicated, and remote-only entries are reported as `uninspected`
+without making network requests.
+
+Text output renders deterministic Markdown starting with `# Modpack triage`.
+JSON output is the `horizon-port-modpack-triage` document with `schemaVersion:
+1`, `format`, `source`, `summary`, `entries`, `deduplicated` and
+`nestedLibraryIds`.
+
+A missing path, invalid manifest JSON or malformed archive exits `1` with an
+error message and no document.

@@ -230,12 +230,12 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'validate-layout', 'inspect-wasm']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'validate-layout', 'inspect-wasm', 'triage-modpack']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
   }
-  for (const name of ['validate-layout', 'inspect-wasm']) {
+  for (const name of ['validate-layout', 'inspect-wasm', 'triage-modpack']) {
     const tool = listed.result.tools.find((entry) => entry.name === name);
     assert.deepEqual(tool.inputSchema.required, ['path']);
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -599,7 +599,7 @@ test('tool argument validation fails cleanly and unknown tools return -32602', a
     assert.match(response.result.content[0].text, /Missing required string argument: input/);
   }
 
-  for (const name of ['validate-layout', 'inspect-wasm']) {
+  for (const name of ['validate-layout', 'inspect-wasm', 'triage-modpack']) {
     const response = await call(name, {});
     assert.equal(response.result.isError, true, `${name} should reject missing path`);
     assert.match(response.result.content[0].text, /Missing required string argument: path/);
@@ -721,6 +721,21 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
   const wasmPath = path.join(temp, 'sample.wasm');
   fs.writeFileSync(wasmPath, Buffer.from(WASM_FIXTURE_HEX, 'hex'));
   assert.deepEqual(await mcpJson('inspect-wasm', { path: wasmPath }), runCliJson(['inspect-wasm', wasmPath, '--json']));
+
+  const packManifest = path.join(temp, 'modrinth.index.json');
+  fs.writeFileSync(packManifest, JSON.stringify({
+    formatVersion: 1,
+    game: 'minecraft',
+    versionId: '1.0.0',
+    name: 'Parity Pack',
+    files: [
+      { path: 'mods/remote.jar', downloads: ['https://example.invalid/remote.jar'] },
+    ],
+  }), 'utf8');
+  assert.deepEqual(
+    await mcpJson('triage-modpack', { path: packManifest }),
+    runCliJson(['triage-modpack', packManifest, '--json']),
+  );
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);

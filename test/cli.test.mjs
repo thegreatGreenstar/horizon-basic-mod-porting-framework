@@ -357,6 +357,34 @@ test('CLI inspect-wasm inventories a module and rejects corrupt input', (t) => {
   assert.match(corruptRun.stderr, /^horizon-port: Not a wasm module/);
 });
 
+test('CLI triage-modpack reports deterministic JSON and Markdown offline', (t) => {
+  const dir = tempDir(t);
+  const manifestPath = path.join(dir, 'modrinth.index.json');
+  fs.writeFileSync(manifestPath, JSON.stringify({
+    formatVersion: 1,
+    game: 'minecraft',
+    versionId: '1.0.0',
+    name: 'CLI Pack',
+    files: [
+      { path: 'mods/remote.jar', downloads: ['https://example.invalid/remote.jar'] },
+    ],
+  }), 'utf8');
+
+  const json = runJson(['triage-modpack', manifestPath]);
+  assert.equal(json.kind, 'horizon-port-modpack-triage');
+  assert.equal(json.schemaVersion, 1);
+  assert.equal(json.format, 'mrpack');
+  assert.equal(json.summary.uninspected, 1);
+  assert.equal(json.entries[0].classification, 'uninspected');
+
+  const text = runCli(['triage-modpack', manifestPath]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /^# Modpack triage/);
+  assert.match(text.stdout, /uninspected/);
+  assert.ok(!text.stdout.includes(dir), 'markdown output must not contain the temp path');
+  assert.equal(runCli(['triage-modpack', manifestPath]).stdout, text.stdout, 'markdown output must be deterministic');
+});
+
 test('CLI help forms exit 0 and print usage', () => {
   for (const args of [[], ['help'], ['--help'], ['-h']]) {
     const result = runCli(args);
@@ -389,6 +417,8 @@ test('CLI usage errors exit 2 with a message and no stdout', () => {
     [['validate-layout', FIXTURE, 'extra'], /validate-layout: expected one input path/],
     [['inspect-wasm'], /inspect-wasm: missing <path>/],
     [['inspect-wasm', 'a.wasm', 'b.wasm'], /inspect-wasm: expected one input path/],
+    [['triage-modpack'], /triage-modpack: missing <path>/],
+    [['triage-modpack', 'a', 'b'], /triage-modpack: expected one input path/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);
@@ -431,6 +461,7 @@ test('CLI runtime errors exit 1 with an actionable message and no stdout', (t) =
     [['parity', 'plan', FIXTURE, '--mechanics', badMechanicsPath], /Invalid mechanics JSON/],
     [['validate-layout', missing], /Not found:/],
     [['inspect-wasm', path.join(dir, 'missing.wasm')], /Not found:/],
+    [['triage-modpack', path.join(dir, 'missing-pack')], /Not found:/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);
