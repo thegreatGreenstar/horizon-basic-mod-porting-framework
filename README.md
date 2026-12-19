@@ -17,10 +17,11 @@ source references.
   plan and fail-closed comparison, offline registry search, a local Horizon
   environment probe, `.hmod` layout validation and static wasm inventory.
 - `src/cli.mjs`: `inspect`, `classify`, `report`, `extract`, `parity`, `search`,
-  `env`, `build`, `validate-layout`, `inspect-wasm`, `triage-modpack` and
-  `scaffold` commands. JSON results carry a stable `kind` and `schemaVersion`;
-  `docs/cli.md` documents every command contract and exit code.
-- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same twelve
+  `env`, `build`, `validate-layout`, `inspect-wasm`, `triage-modpack`,
+  `scaffold` and `migrate-data` commands. JSON results carry a stable `kind`
+  and `schemaVersion`; `docs/cli.md` documents every command contract and exit
+  code.
+- `src/mcp.mjs`: a zero-dependency stdio MCP server exposing the same thirteen
   tools through `initialize`, `tools/list` and `tools/call`.
 - `skills/`: `triage`, `convert`, `build-verify` and `parity` skills.
 - `docs/`: porting playbook, research notes with source keys, policy, Horizon
@@ -92,6 +93,7 @@ framing of its request. Diagnostics go to stderr.
 | `inspect-wasm` | Inventory a wasm module's sections, imports, exports and memory limits without running it. |
 | `triage-modpack` | Triage a mod directory, Modrinth `.mrpack` archive or CurseForge manifest offline, reporting remote-only entries as `uninspected`. |
 | `scaffold` | Generate a deterministic, validated `.hmod` skeleton (`horizon-mod.toml`, carried `assets/` and `data/`, and `Cargo.toml`/`src/lib.rs` with `PAR-xxx` anchors for code mods). |
+| `migrate-data` | Migrate documented Minecraft 1.21 data-pack layouts and NeoForge data files into Horizon 26.3 paths and report unmapped schemas explicitly. |
 
 ## Classification meanings
 

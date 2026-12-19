@@ -69,6 +69,7 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `inspect-wasm --json` | `horizon-port-wasm-inventory` |
 | `triage-modpack --json` | `horizon-port-modpack-triage` |
 | `scaffold --json` | `horizon-port-scaffold` |
+| `migrate-data --json` | `horizon-port-data-migration` |
 
 ## inspect
 
@@ -394,3 +395,45 @@ warnings without printing the output directory path. JSON output is the
 `horizon-port-scaffold` document with `schemaVersion: 1`, `target`, `outDir`,
 `mod`, `namespaces`, `nativePinsEmitted`, `planDigest`, `todoAnchors`, `files`,
 `digests` and `layout`.
+
+## migrate-data
+
+```sh
+horizon-port migrate-data <path> --out <dir> [--force] [--json]
+```
+
+`<path>` is a mod directory, `.jar`, `.zip` or `.hmod` archive. The command runs
+`migrateData()`, the same function the MCP `migrate-data` tool calls. It reads
+`data/` files using the rules verified against pinned Horizon commit `54699dc`
+in `[HORIZON-CONTENT]` and `[HORIZON-NEOFORGE-DATA]`:
+
+- Horizon registry declarations (`block`, `item`, `creative_tab`, `mob_effect`,
+  `entity_type`, `menu`, `fluid`, `vanilla_block_shapes`) stay under
+  `data/<ns>/horizon/<category>/`.
+- Standard 26.3 data-pack files live under `data/<ns>/<category>/`, not under
+  `data/<ns>/horizon/`. Pre-1.21 plural folders (`recipes`, `loot_tables`,
+  `advancements`, `item_modifiers`, `predicates` and plural `tags/*` folders)
+  are renamed to singular, and `worldgen/configured_feature` and
+  `worldgen/configured_carver` are renamed to `worldgen/feature` and
+  `worldgen/carver`.
+- Documented NeoForge biome modifiers and the six built-in `entity_type` data
+  maps are carried with validated `neoforge:conditions` and holder sets.
+- Unmapped or unsupported files (custom recipe serializers, custom biome
+  modifier types, global loot modifiers, structure modifiers, unsupported
+  `neoforge:conditions` or holder sets, unverified categories, namespace-fence
+  violations and non-JSON files) are not rewritten or copied into the output
+  data tree. They are recorded explicitly in `unmapped` with relative path,
+  SHA-256, rule code, reason and citation.
+
+Output is staged into a sibling temporary directory and writes
+`migration-report.json` and `migration-report.txt` (relative paths and SHA-256
+digests only, no timestamps or absolute paths). The input directory is never
+modified. Existing output without `--force`, overlapping input/output paths,
+malformed JSON, non-portable paths and case or target-path collisions fail
+closed and leave no partial output or staging directory. Migrated files are not
+verified to load unchanged until checked with `cargo horizon-mod check` or a
+Horizon run.
+
+JSON output is the `horizon-port-data-migration` document with
+`schemaVersion: 1`, `note`, `summary`, `migrated`, `carried`, `unmapped`,
+`outDir`, `reportPath`, `reportJsonPath` and `report`.

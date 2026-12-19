@@ -433,6 +433,34 @@ test('CLI scaffold generates validated content and native scaffolds deterministi
   assert.ok(!fs.existsSync(path.join(outA, 'Cargo.toml')));
 });
 
+test('CLI migrate-data migrates deterministically, hides temp paths in text output and guards overwrites', (t) => {
+  const dir = tempDir(t);
+  const outA = path.join(dir, 'mig-a');
+  const outB = path.join(dir, 'mig-b');
+  const json = runJson(['migrate-data', FIXTURE, '--out', outA]);
+  assert.equal(json.schemaVersion, 1);
+  assert.equal(json.kind, 'horizon-port-data-migration');
+  assert.ok(json.summary.migrated >= 1);
+  assert.ok(fs.existsSync(path.join(outA, 'migration-report.json')));
+  assert.ok(fs.existsSync(path.join(outA, 'migration-report.txt')));
+
+  const text = runCli(['migrate-data', FIXTURE, '--out', outB]);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /^# Horizon port kit data migration report/);
+  assert.ok(!text.stdout.includes(dir), 'migrate-data text output must not contain temp paths');
+  assert.equal(
+    fs.readFileSync(path.join(outA, 'migration-report.json'), 'utf8'),
+    fs.readFileSync(path.join(outB, 'migration-report.json'), 'utf8'),
+  );
+
+  const refused = runCli(['migrate-data', FIXTURE, '--out', outA]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /already exists/);
+
+  const forced = runJson(['migrate-data', FIXTURE, '--out', outA, '--force']);
+  assert.equal(forced.kind, 'horizon-port-data-migration');
+});
+
 test('CLI help forms exit 0 and print usage', () => {
   for (const args of [[], ['help'], ['--help'], ['-h']]) {
     const result = runCli(args);
@@ -472,6 +500,10 @@ test('CLI usage errors exit 2 with a message and no stdout', () => {
     [['scaffold', FIXTURE, '--out'], /missing value for --out/],
     [['scaffold', FIXTURE, '--out', '/tmp/x', '--kind', 'bogus'], /scaffold: --kind must be content, native or wasm/],
     [['scaffold', FIXTURE, 'extra', '--out', '/tmp/x'], /scaffold: expected one input path/],
+    [['migrate-data'], /migrate-data: missing <path>/],
+    [['migrate-data', FIXTURE], /migrate-data: missing --out <dir>/],
+    [['migrate-data', FIXTURE, '--out'], /missing value for --out/],
+    [['migrate-data', FIXTURE, 'extra', '--out', '/tmp/x'], /migrate-data: expected one input path/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);
@@ -517,6 +549,7 @@ test('CLI runtime errors exit 1 with an actionable message and no stdout', (t) =
     [['triage-modpack', path.join(dir, 'missing-pack')], /Not found:/],
     [['scaffold', missing, '--out', path.join(dir, 'scaffold-missing')], /Not found:/],
     [['scaffold', FIXTURE, '--out', path.join(dir, 'scaffold-one-pin'), '--kind', 'native', '--horizon-commit', 'a'.repeat(40)], /Both horizonCommit and mixinsCommit/],
+    [['migrate-data', missing, '--out', path.join(dir, 'migrate-missing')], /Not found:/],
   ];
   for (const [args, pattern] of cases) {
     const result = runCli(args);

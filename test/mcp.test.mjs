@@ -230,7 +230,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -775,6 +775,11 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
   const mcpScaffold = await mcpJson('scaffold', { input: FIXTURE, out: scaffoldMcpOut, kind: 'native' });
   const cliScaffold = runCliJson(['scaffold', FIXTURE, '--out', scaffoldCliOut, '--kind', 'native', '--force', '--json']);
   assert.deepEqual(mcpScaffold, cliScaffold);
+
+  const migrateOut = path.join(temp, 'migrate-out');
+  const mcpMigrate = await mcpJson('migrate-data', { input: FIXTURE, out: migrateOut });
+  const cliMigrate = runCliJson(['migrate-data', FIXTURE, '--out', migrateOut, '--force', '--json']);
+  assert.deepEqual(mcpMigrate, cliMigrate);
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);
