@@ -381,3 +381,29 @@ test('runtime sources have zero third-party imports and package metadata is clea
     }
   }
 });
+
+test('core modules under src/core have zero third-party imports and the barrel is the only public entry', () => {
+  const coreDir = path.join(ROOT, 'src', 'core');
+  const files = fs.readdirSync(coreDir).filter((name) => name.endsWith('.mjs')).sort();
+  assert.ok(files.length >= 10, `expected the split core modules under src/core, found ${files.length}`);
+  for (const name of files) {
+    const text = fs.readFileSync(path.join(coreDir, name), 'utf8');
+    const specifiers = [...text.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)]
+      .map((m) => m[1]);
+    for (const specifier of specifiers) {
+      assert.ok(specifier.startsWith('node:') || specifier.startsWith('.') || specifier.startsWith('/'),
+        `src/core/${name} imports third-party module ${specifier}`);
+    }
+  }
+  const barrel = read('src/core.mjs');
+  const barrelSpecifiers = [...barrel.matchAll(/(?:^|\n)\s*export\s+[^'"]*?\s+from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  assert.ok(barrelSpecifiers.length >= 10, 'src/core.mjs must re-export the src/core modules');
+  for (const specifier of barrelSpecifiers) {
+    assert.ok(specifier.startsWith('./core/'), `src/core.mjs must re-export only from ./core/*, found ${specifier}`);
+  }
+  for (const entry of ['src/cli.mjs', 'src/mcp.mjs']) {
+    const specifiers = [...read(entry).matchAll(/(?:^|\n)\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    const relative = specifiers.filter((specifier) => specifier.startsWith('.'));
+    assert.deepEqual(relative, ['./core.mjs'], `${entry} must import implementation symbols only from ./core.mjs`);
+  }
+});

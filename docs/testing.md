@@ -26,7 +26,8 @@ action allowlist.
   `PARITY ACHIEVED`.
 - Keep CLI and MCP results on the same core functions. Add a parity test when a
   command or tool result shape changes.
-- Keep `src/core.mjs`, `src/cli.mjs`, `src/mcp.mjs` and tests free of bare
+- Keep `src/core.mjs` (the barrel over `src/core/*.mjs`), `src/cli.mjs`,
+  `src/mcp.mjs` and tests free of bare
   third-party imports. The docs test enforces the import boundary and the
   empty dependency sections in `package.json`.
 - Report checks that did not run as "not run", never as "passed". A passing
