@@ -795,4 +795,51 @@ test('CLI transpile runs by default on open source, blocks restrictive licences 
   assert.equal(runCli(['transpile', FIXTURE]).status, 2);
   assert.equal(runCli(['transpile', FIXTURE, '--out', out, '--target', 'bogus']).status, 2);
   assert.equal(runCli(['transpile', FIXTURE, '--out', out, '--usage', 'bogus']).status, 2);
+  assert.equal(runCli(['transpile', FIXTURE, '--out', out, '--backend', 'bogus']).status, 2);
+});
+
+test('CLI decompile enforces fail-closed gate, runs cleanly on MIT fixtures, and guards usage errors', (t) => {
+  const dir = tempDir(t);
+  const arrMod = path.join(dir, 'arr-decomp');
+  fs.mkdirSync(arrMod, { recursive: true });
+  fs.writeFileSync(path.join(arrMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'arrdecomp',
+    version: '1.0.0',
+    license: 'All Rights Reserved',
+  }));
+  const arrOut = path.join(dir, 'arr-decomp-out');
+  const blocked = runCli(['decompile', arrMod, '--out', arrOut, '--json']);
+  assert.equal(blocked.status, 1);
+  const blockedDoc = JSON.parse(blocked.stdout);
+  assert.equal(blockedDoc.kind, 'horizon-port-decompile');
+  assert.equal(blockedDoc.status, 'blocked');
+  assert.equal(blockedDoc.gate.requiresUsagePrompt, true);
+  assert.equal(fs.existsSync(arrOut), false);
+
+  const mitMod = path.join(dir, 'mit-decomp');
+  fs.mkdirSync(mitMod, { recursive: true });
+  fs.writeFileSync(path.join(mitMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'mitdecomp',
+    version: '1.0.0',
+    license: 'MIT',
+  }));
+  const mitOut = path.join(dir, 'mit-decomp-out');
+  const mitJson = runJson(['decompile', mitMod, '--out', mitOut, '--json']);
+  assert.equal(mitJson.kind, 'horizon-port-decompile');
+  assert.equal(mitJson.status, 'decompiled');
+  assert.equal(mitJson.classes.total, 0);
+
+  const mitText = runCli(['decompile', mitMod, '--out', mitOut, '--force']);
+  assert.equal(mitText.status, 0, mitText.stderr);
+  assert.match(mitText.stdout, /# Horizon bytecode decompilation: mitdecomp \[decompiled\]/);
+
+  const transpileDecompOut = path.join(dir, 'transpile-decomp-out');
+  const transpileDecomp = runJson(['transpile', mitMod, '--out', transpileDecompOut, '--decompile', '--json']);
+  assert.equal(transpileDecomp.status, 'converted');
+
+  assert.equal(runCli(['decompile', mitMod]).status, 2);
+  assert.equal(runCli(['decompile', mitMod, '--out', mitOut, '--backend', 'bogus']).status, 2);
+  assert.equal(runCli(['decompile', mitMod, '--out', mitOut, '--usage', 'bogus']).status, 2);
 });

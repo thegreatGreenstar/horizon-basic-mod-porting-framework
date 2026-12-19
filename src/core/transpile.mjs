@@ -5,10 +5,12 @@
 // Internal module of src/core.mjs. Import public symbols from '../core.mjs'.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { HOOK_CATALOG } from '../horizon-hooks.mjs';
 import { materialize } from './archive.mjs';
 import { migrateData } from './data-migration.mjs';
+import { decompileMod } from './decompile.mjs';
 import { portablePathProblem } from './extract.mjs';
 import { HMOD_ID_PATTERN, validateHmodLayout } from './hmod.mjs';
 import { classifyLicense, inspectMod, normalizePortedFrom, resourceRoot } from './inspect.mjs';
@@ -463,7 +465,7 @@ function createPathClaims() {
   };
 }
 
-function collectSourceAst(root, parserOptions = {}) {
+function collectSourceAst(root, { origin = 'source', ...parserOptions } = {}) {
   const files = [];
   walkFiles(root, (file) => {
     if (/\.(java|kt)$/i.test(file)) files.push(file);
@@ -489,6 +491,8 @@ function collectSourceAst(root, parserOptions = {}) {
     parsedFiles.push(parsed);
   }
 
+  const tagOrigin = (items) => items.map((item) => ({ ...item, origin }));
+
   const constants = [];
   const enums = [];
   const records = [];
@@ -502,17 +506,17 @@ function collectSourceAst(root, parserOptions = {}) {
   const mixins = [];
 
   for (const parsed of parsedFiles) {
-    constants.push(...parsed.constants);
-    enums.push(...parsed.enums);
-    records.push(...parsed.records);
-    methods.push(...parsed.methods);
-    registries.push(...parsed.registries);
-    events.push(...parsed.events);
-    commands.push(...parsed.commands);
-    configs.push(...parsed.configs);
-    payloads.push(...parsed.payloads);
-    keybinds.push(...parsed.keybinds);
-    mixins.push(...parsed.mixins);
+    constants.push(...tagOrigin(parsed.constants));
+    enums.push(...tagOrigin(parsed.enums));
+    records.push(...tagOrigin(parsed.records));
+    methods.push(...tagOrigin(parsed.methods));
+    registries.push(...tagOrigin(parsed.registries));
+    events.push(...tagOrigin(parsed.events));
+    commands.push(...tagOrigin(parsed.commands));
+    configs.push(...tagOrigin(parsed.configs));
+    payloads.push(...tagOrigin(parsed.payloads));
+    keybinds.push(...tagOrigin(parsed.keybinds));
+    mixins.push(...tagOrigin(parsed.mixins));
   }
 
   // Deduplicate and sort deterministically
@@ -814,7 +818,7 @@ function renderLibRs({ id, originalId, version, loader, license, target, plan, a
   return `${lines.join('\n')}`;
 }
 
-function renderPortingMd({ mod, target, conversionStatus, gate, metrics, astSummary, dataMigration, unresolvedItems, files }) {
+function renderPortingMd({ mod, target, conversionStatus, gate, metrics, astSummary, dataMigration, decompilation, unresolvedItems, files }) {
   const lines = [
     `# Horizon Porting Report: ${mod.name} (${mod.id})`,
     '',
@@ -825,6 +829,22 @@ function renderPortingMd({ mod, target, conversionStatus, gate, metrics, astSumm
   ];
   if (gate.privateOnlyMarker) {
     lines.push(`- **${gate.privateOnlyMarker}**`);
+  }
+  if (decompilation) {
+    lines.push(
+      '',
+      '## Decompilation',
+      '',
+      `- Status: \`${decompilation.status}\``,
+      `- Provenance: \`${decompilation.provenanceTag}\``,
+      `- Backend: \`${decompilation.backend ?? 'none'}\`${decompilation.backendVersion ? ` (${decompilation.backendVersion})` : ''}`,
+      `- Decompiled source files: ${decompilation.decompiledFileCount}`,
+      `- Skipped library classes: ${decompilation.skippedLibraries}`,
+      `- Remapping status: \`${decompilation.remapping?.status ?? 'skipped'}\`${decompilation.remapping?.reason ? ` (${decompilation.remapping.reason})` : ''}`,
+    );
+    if (decompilation.privateUseOnly) {
+      lines.push(`- **${PRIVATE_ONLY_DISCLAIMER}**`);
+    }
   }
   lines.push(
     '',
@@ -950,15 +970,77 @@ export function transpileMod(input, outDir, options = {}) {
   fs.mkdirSync(path.dirname(outAbs), { recursive: true });
   const staging = fs.mkdtempSync(path.join(path.dirname(outAbs), `.${path.basename(outAbs)}.tmp-`));
   let staged = true;
+  let decompTmp = null;
+  let decompilation = null;
 
   try {
-    const astSummary = collectSourceAst(mat.root, {
+    const parserOptions = {
       parserBackend: options.parserBackend,
       treeSitterBin: options.treeSitterBin,
       treeSitterGrammarDir: options.treeSitterGrammarDir,
       treeSitterRunner: options.treeSitterRunner,
       timeoutMs: options.timeoutMs,
-    });
+    };
+    let astSummary = collectSourceAst(mat.root, { origin: 'source', ...parserOptions });
+    const decompileMode = options.decompile === true || options.decompile === 'auto' ? options.decompile : false;
+    if (decompileMode && astSummary.sourceFileCount === 0 && (inspection.classes?.modOwned ?? 0) > 0) {
+      decompTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-transpile-decomp-'));
+      const decompOutDir = path.join(decompTmp, 'decompiled');
+      const decompRes = decompileMod(inputAbs, decompOutDir, {
+        backend: options.decompiler ?? options.backend ?? 'auto',
+        decompilerJar: options.decompilerJar,
+        vineflowerJar: options.vineflowerJar,
+        cfrJar: options.cfrJar,
+        remapperJar: options.remapperJar,
+        remapperBackend: options.remapperBackend,
+        mappings: options.mappings,
+        classpath: options.classpath,
+        includeLibraries: Boolean(options.includeLibraries),
+        javaPath: options.javaBin ?? options.javaPath,
+        javapPath: options.javapPath,
+        timeoutMs: options.timeoutMs,
+        maxHeapMb: options.maxHeapMb,
+        usage: options.usage,
+        acceptResponsibility: options.acceptResponsibility,
+        writtenPermission: options.writtenPermission,
+        optOut: options.optOut,
+        env: options.env,
+        force: true,
+      });
+      if (decompRes.status === 'decompiled') {
+        const decompAst = collectSourceAst(decompOutDir, { origin: 'decompiled-source', ...parserOptions });
+        if (decompAst.sourceFileCount > 0) {
+          astSummary = decompAst;
+        }
+        decompilation = {
+          status: decompRes.status,
+          provenanceTag: decompRes.provenanceTag,
+          backend: decompRes.backend,
+          backendVersion: decompRes.backendVersion,
+          decompiledFileCount: decompAst.sourceFileCount,
+          skippedLibraries: decompRes.classes?.skippedLibraries ?? 0,
+          failedClasses: decompRes.classes?.failed ?? 0,
+          privateUseOnly: Boolean(decompRes.privateUseOnly),
+          remapping: decompRes.remapping ?? null,
+          errors: decompRes.errors ?? [],
+          hints: decompRes.hints ?? [],
+        };
+      } else {
+        decompilation = {
+          status: decompRes.status,
+          provenanceTag: decompRes.provenanceTag ?? DECOMPILE_PROVENANCE_TAG,
+          backend: decompRes.backend ?? null,
+          backendVersion: decompRes.backendVersion ?? null,
+          decompiledFileCount: 0,
+          skippedLibraries: decompRes.classes?.skippedLibraries ?? 0,
+          failedClasses: decompRes.classes?.failed ?? 0,
+          privateUseOnly: Boolean(decompRes.privateUseOnly),
+          remapping: decompRes.remapping ?? null,
+          errors: decompRes.errors ?? [],
+          hints: decompRes.hints ?? [],
+        };
+      }
+    }
     const nativePinsPreview = options.horizonCommit || options.mixinsCommit
       ? { horizon: options.horizonCommit, mixins: options.mixinsCommit }
       : null;
@@ -1092,7 +1174,7 @@ export function transpileMod(input, outDir, options = {}) {
       unresolvedItems.push({
         kind: 'bytecode',
         source: `${inspection.classes.modOwned} mod-owned .class file(s)`,
-        reason: 'bytecode-only JAR has no source files; reimplement behaviour from hooks/observation or supply source',
+        reason: 'bytecode-only JAR has no source files; pass --decompile with HORIZON_VINEFLOWER_JAR (or supply source / reimplement from hooks)',
       });
     }
     if (dataMigration && dataMigration.summary.unmapped > 0) {
@@ -1285,6 +1367,7 @@ export function transpileMod(input, outDir, options = {}) {
       mod: modInfo,
       gate,
       metrics,
+      decompilation,
       converted: {
         constants: astSummary.constants.length,
         enums: astSummary.enums.length,
@@ -1312,6 +1395,7 @@ export function transpileMod(input, outDir, options = {}) {
       metrics,
       astSummary,
       dataMigration,
+      decompilation,
       unresolvedItems,
       files: [...records.map((r) => r.path), 'PORTING.md'],
     });
@@ -1342,6 +1426,7 @@ export function transpileMod(input, outDir, options = {}) {
       planDigest: plan.planDigest,
       gate: { ...gate, mode: conversionStatus },
       metrics,
+      decompilation,
       converted: {
         constants: astSummary.constants.length,
         enums: astSummary.enums.length,
@@ -1366,6 +1451,7 @@ export function transpileMod(input, outDir, options = {}) {
     };
   } finally {
     if (staged) fs.rmSync(staging, { recursive: true, force: true });
+    if (decompTmp) fs.rmSync(decompTmp, { recursive: true, force: true });
     mat.cleanup();
   }
 }
