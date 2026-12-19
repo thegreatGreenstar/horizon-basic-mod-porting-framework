@@ -230,7 +230,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'transpile']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -785,6 +785,39 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
   const mcpTranspile = await mcpJson('transpile', { input: FIXTURE, out: transpileOut });
   const cliTranspile = runCliJson(['transpile', FIXTURE, '--out', transpileOut, '--force', '--json']);
   assert.deepEqual(mcpTranspile, cliTranspile);
+
+  // decompile parity: gate-refused restrictive mod and allowed MIT mod
+  const arrMod = path.join(temp, 'arr-decomp');
+  fs.mkdirSync(arrMod, { recursive: true });
+  fs.writeFileSync(path.join(arrMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'arrdecomp',
+    version: '1.0.0',
+    license: 'All Rights Reserved',
+  }));
+  const arrOut = path.join(temp, 'arr-decomp-out');
+  const mcpDecompBlocked = await mcpJson('decompile', { input: arrMod, out: arrOut });
+  const cliDecompBlocked = runCliJsonWithStatus(['decompile', arrMod, '--out', arrOut, '--json'], 1);
+  assert.deepEqual(mcpDecompBlocked, cliDecompBlocked);
+  assert.equal(mcpDecompBlocked.gate.requiresUsagePrompt, true);
+
+  const mitMod = path.join(temp, 'mit-decomp');
+  fs.mkdirSync(mitMod, { recursive: true });
+  fs.writeFileSync(path.join(mitMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'mitdecomp',
+    version: '1.0.0',
+    license: 'MIT',
+  }));
+  const mitOut = path.join(temp, 'mit-decomp-out');
+  const mcpDecompOk = await mcpJson('decompile', { input: mitMod, out: mitOut });
+  const cliDecompOk = runCliJson(['decompile', mitMod, '--out', mitOut, '--force', '--json']);
+  assert.deepEqual(mcpDecompOk, cliDecompOk);
+
+  const transpileDecompOut = path.join(temp, 'transpile-decomp-out');
+  const mcpTranspileDecomp = await mcpJson('transpile', { input: mitMod, out: transpileDecompOut, decompile: true });
+  const cliTranspileDecomp = runCliJson(['transpile', mitMod, '--out', transpileDecompOut, '--decompile', '--force', '--json']);
+  assert.deepEqual(mcpTranspileDecomp, cliTranspileDecomp);
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);
