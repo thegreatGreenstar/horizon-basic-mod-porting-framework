@@ -51,11 +51,12 @@ action allowlist.
 | `test/fixtures/registry/` | Synthetic registry index schema 1 with multiple versions, revoked entries and malformed entries for search validation |
 
 Archive tests in `test/core.test.mjs` build synthetic zips in temp directories.
-They cover valid extraction, `..` and absolute-path entries, symlink entries,
-entry-count and size limits, a missing `unzip` binary and temp-directory
-cleanup after each failure. Malformed archives (too small, no end of central
-directory, corrupt local entry header) must fail with a clear error and leave
-no temp directory behind.
+They cover valid stored and deflated extraction, `..` and absolute-path
+entries, symlink entries, entry-count and size limits, extraction with an
+empty `PATH` and temp-directory cleanup after each failure. Malformed or
+unsupported archives (too small, no end of central directory, corrupt local
+entry header, duplicate names, encryption, ZIP64 and unknown compression
+methods) must fail with a clear error and leave no temp directory behind.
 
 The synthetic `test/fixtures/samplecraft-1.2.3.jar` is rebuilt from
 `test/fixtures/sample-mod/src/main/resources` plus a synthetic class stub:

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
   materialize,
@@ -107,8 +108,6 @@ function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-// Minimal stored-entry zip writer, so malicious entries can be built without
-// checking real archives into the repository.
 function patchZipDeclaredSize(buffer, uncompressedSize) {
   const copy = Buffer.from(buffer);
   for (let i = 0; i <= copy.length - 4; i += 1) {
@@ -119,38 +118,61 @@ function patchZipDeclaredSize(buffer, uncompressedSize) {
   throw new Error('zip central directory not found');
 }
 
-function makeZip(file, entries) {
+// Minimal zip writer, so malicious or unusual entries can be built without
+// checking real archives into the repository. Entries are stored by default,
+// and `method`, `flags`, `crc`, `compressed`, `centralUncompressedSize`,
+// `centralCompressedSize` and `zip64Extra` let a test write an entry that a
+// well-formed archive would not contain.
+function makeZip(file, entries, options = {}) {
   const locals = [];
   const centrals = [];
   let offset = 0;
   for (const entry of entries) {
     const name = Buffer.from(entry.name, 'utf8');
     const data = Buffer.from(entry.data ?? '');
-    const crc = crc32(data);
+    const method = entry.method ?? 0;
+    const flags = entry.flags ?? 0;
+    const compressed = entry.compressed ?? (method === 8 ? zlib.deflateRawSync(data) : data);
+    const crc = entry.crc ?? crc32(data);
+    const extra = entry.zip64Extra ? Buffer.from([0x01, 0x00, 0x00, 0x00]) : Buffer.alloc(0);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(flags & 0x8 ? 0 : crc, 14);
+    local.writeUInt32LE(flags & 0x8 ? 0 : compressed.length, 18);
+    local.writeUInt32LE(flags & 0x8 ? 0 : data.length, 22);
     local.writeUInt16LE(name.length, 26);
+    const descriptor = Buffer.alloc(flags & 0x8 ? 16 : 0);
+    if (flags & 0x8) {
+      descriptor.writeUInt32LE(0x08074b50, 0);
+      descriptor.writeUInt32LE(crc, 4);
+      descriptor.writeUInt32LE(compressed.length, 8);
+      descriptor.writeUInt32LE(data.length, 12);
+    }
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE((3 << 8) | 20, 4); // made by Unix
     central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(flags, 8);
+    central.writeUInt16LE(method, 10);
     central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(data.length, 24);
+    central.writeUInt32LE(entry.centralCompressedSize ?? compressed.length, 20);
+    central.writeUInt32LE(entry.centralUncompressedSize ?? data.length, 24);
     central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(extra.length, 30);
     central.writeUInt32LE(((entry.mode ?? 0o100644) << 16) >>> 0, 38);
     central.writeUInt32LE(offset, 42);
-    locals.push(local, name, data);
-    centrals.push(central, name);
-    offset += local.length + name.length + data.length;
+    locals.push(local, name, compressed, descriptor);
+    centrals.push(central, name, extra);
+    offset += local.length + name.length + compressed.length + descriptor.length;
   }
   const directory = Buffer.concat(centrals);
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(options.diskNumber ?? 0, 4);
+  eocd.writeUInt16LE(options.directoryDisk ?? 0, 6);
   eocd.writeUInt16LE(entries.length, 8);
   eocd.writeUInt16LE(entries.length, 10);
   eocd.writeUInt32LE(directory.length, 12);
@@ -357,13 +379,120 @@ test('materialize enforces entry, per-entry and total size limits', (t) => {
   assert.deepEqual(fs.readdirSync(scratch), []);
 });
 
-test('materialize reports a missing unzip binary and cleans up', (t) => {
+test('materialize extracts archives with an empty PATH and cleans up', (t) => {
+  const scratch = useScratchTmp(t);
+  withPath(t, '');
+  const mat = materialize(JAR);
+  assert.equal(mat.sourceType, 'archive');
+  assert.ok(fs.existsSync(path.join(mat.root, 'fabric.mod.json')));
+  const root = mat.root;
+  mat.cleanup();
+  assert.equal(fs.existsSync(root), false);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize inflates deflated entries, data descriptors and directory entries', (t) => {
+  const dir = tempDir(t);
+  const payload = 'deflated payload '.repeat(64);
+  const jar = makeZip(path.join(dir, 'deflate.jar'), [
+    { name: 'nested/deflated.txt', data: payload, method: 8 },
+    { name: 'described.txt', data: 'descriptor', method: 8, flags: 0x8 },
+    { name: 'empty.txt', data: '' },
+    { name: 'folder/', data: '' },
+  ]);
+  const mat = materialize(jar);
+  assert.equal(fs.readFileSync(path.join(mat.root, 'nested', 'deflated.txt'), 'utf8'), payload);
+  assert.equal(fs.readFileSync(path.join(mat.root, 'described.txt'), 'utf8'), 'descriptor');
+  assert.equal(fs.readFileSync(path.join(mat.root, 'empty.txt'), 'utf8'), '');
+  assert.equal(fs.statSync(path.join(mat.root, 'folder')).isDirectory(), true);
+  mat.cleanup();
+
+  // A zero-byte entry that lands exactly on the total budget still extracts.
+  const budget = makeZip(path.join(dir, 'budget.jar'), [
+    { name: 'full.txt', data: 'abcd', method: 8 },
+    { name: 'none.txt', data: '', method: 8 },
+  ]);
+  const limited = materialize(budget, { maxEntryBytes: 4, maxTotalBytes: 4 });
+  assert.equal(fs.readFileSync(path.join(limited.root, 'full.txt'), 'utf8'), 'abcd');
+  assert.equal(fs.readFileSync(path.join(limited.root, 'none.txt'), 'utf8'), '');
+  limited.cleanup();
+});
+
+test('materialize rejects encrypted entries and cleans up', (t) => {
   const dir = tempDir(t);
   const scratch = useScratchTmp(t);
-  const emptyBin = path.join(dir, 'empty-bin');
-  fs.mkdirSync(emptyBin);
-  withPath(t, emptyBin);
-  assert.throws(() => materialize(JAR), /unzip is required/);
+  for (const [label, flags] of [['encrypted.jar', 0x1], ['strong-encrypted.jar', 0x40]]) {
+    const jar = makeZip(path.join(dir, label), [{ name: 'secret.txt', data: 'x', flags }]);
+    assert.throws(() => materialize(jar), /Encrypted archive entries are not supported/);
+    assert.deepEqual(fs.readdirSync(scratch), []);
+  }
+});
+
+test('materialize rejects unsupported compression methods and cleans up', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const jar = makeZip(path.join(dir, 'method.jar'), [{ name: 'weird.txt', data: 'x', method: 12 }]);
+  assert.throws(() => materialize(jar), /Unsupported zip compression method 12/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize rejects duplicate entry names and cleans up', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+  const jar = makeZip(path.join(dir, 'duplicate.jar'), [
+    { name: 'same.txt', data: 'first' },
+    { name: 'same.txt', data: 'second' },
+  ]);
+  assert.throws(() => materialize(jar), /duplicate entry name/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize rejects bad CRCs, truncated deflate data and lying sizes', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+
+  const badCrc = makeZip(path.join(dir, 'crc.jar'), [{ name: 'bad.txt', data: 'payload', crc: 0 }]);
+  assert.throws(() => materialize(badCrc), /failed its CRC-32 check/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+
+  const compressed = zlib.deflateRawSync(Buffer.from('hello hello hello'));
+  const truncated = makeZip(path.join(dir, 'truncated.jar'), [
+    { name: 'cut.txt', data: 'hello hello hello', method: 8, compressed: compressed.subarray(0, compressed.length - 3) },
+  ]);
+  assert.throws(() => materialize(truncated), /Failed to inflate "cut\.txt"/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+
+  const lying = makeZip(path.join(dir, 'lying.jar'), [
+    { name: 'lie.txt', data: 'x'.repeat(100), method: 8, centralUncompressedSize: 10 },
+  ]);
+  assert.throws(() => materialize(lying), /has 100 bytes but the central directory declares 10/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+
+  // The output cap comes from the archive limits, so an entry that declares
+  // little but inflates past the limit is stopped by maxOutputLength.
+  const bomb = makeZip(path.join(dir, 'bomb.jar'), [
+    { name: 'bomb.txt', data: 'x'.repeat(800), method: 8, centralUncompressedSize: 100 },
+  ]);
+  assert.throws(() => materialize(bomb, { maxEntryBytes: 200, maxTotalBytes: 200 }), /Failed to inflate "bomb\.txt"/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('materialize rejects ZIP64 and multi-disk archives and cleans up', (t) => {
+  const dir = tempDir(t);
+  const scratch = useScratchTmp(t);
+
+  const sentinel = makeZip(path.join(dir, 'zip64-sentinel.jar'), [
+    { name: 'a.txt', data: 'a', centralUncompressedSize: 0xffffffff },
+  ]);
+  assert.throws(() => materialize(sentinel), /ZIP64/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+
+  const extra = makeZip(path.join(dir, 'zip64-extra.jar'), [{ name: 'a.txt', data: 'a', zip64Extra: true }]);
+  assert.throws(() => materialize(extra), /ZIP64/);
+  assert.deepEqual(fs.readdirSync(scratch), []);
+
+  const multiDisk = makeZip(path.join(dir, 'multi-disk.jar'), [{ name: 'a.txt', data: 'a' }], { diskNumber: 1 });
+  assert.throws(() => materialize(multiDisk), /Multi-disk zip archives are not supported/);
   assert.deepEqual(fs.readdirSync(scratch), []);
 });
 
@@ -380,18 +509,25 @@ test('inspectMod rejects malformed archives with a clear error and no temp lefto
   fs.writeFileSync(noEocd, Buffer.alloc(64, 0x41));
   assert.throws(() => inspectMod(noEocd), /Not a zip archive \(no end of central directory\)/);
 
-  // A valid central directory whose local entry header is corrupted reaches
-  // unzip and must surface its failure instead of a partial inspection.
+  // A valid central directory whose local entry header is corrupted or carries
+  // a different name must fail instead of producing a partial inspection.
   const valid = makeZip(path.join(dir, 'valid.jar'), [{ name: 'a.txt', data: 'a' }]);
-  const corrupt = path.join(dir, 'corrupt.jar');
   const bytes = fs.readFileSync(valid);
   assert.equal(bytes.readUInt32LE(0), 0x04034b50);
-  bytes.writeUInt32LE(0, 0);
-  fs.writeFileSync(corrupt, bytes);
-  assert.throws(() => inspectMod(corrupt), /unzip failed for .*corrupt\.jar/);
+  const corrupt = path.join(dir, 'corrupt.jar');
+  const corruptBytes = Buffer.from(bytes);
+  corruptBytes.writeUInt32LE(0, 0);
+  fs.writeFileSync(corrupt, corruptBytes);
+  assert.throws(() => inspectMod(corrupt), /Corrupt zip local header for "a\.txt"/);
+
+  const mismatched = path.join(dir, 'mismatched.jar');
+  const mismatchedBytes = Buffer.from(bytes);
+  mismatchedBytes[30] = 'b'.charCodeAt(0); // first byte of the local entry name
+  fs.writeFileSync(mismatched, mismatchedBytes);
+  assert.throws(() => inspectMod(mismatched), /local header name does not match the central directory/);
 
   assert.deepEqual(fs.readdirSync(scratch), scratchBefore, 'failed extraction left temp files behind');
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['corrupt.jar', 'no-eocd.jar', 'too-small.jar', 'valid.jar']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['corrupt.jar', 'mismatched.jar', 'no-eocd.jar', 'too-small.jar', 'valid.jar']);
 });
 
 test('inspectMod opens nested jars, records metadata and scans classes by origin', (t) => {
@@ -1366,11 +1502,11 @@ test('probeHorizonEnv reports missing directories as not ready', (t) => {
   }
   assert.equal(probe.paths.gameDir.hasOptionsTxt, false);
   assert.equal(probe.paths.enabledModsFile.exists, false);
-  assert.deepEqual(probe.readiness.inspect, { ready: false, missing: ['unzip'] });
+  assert.deepEqual(probe.readiness.inspect, { ready: true, missing: [] });
   assert.deepEqual(probe.readiness.build, { ready: false, missing: ['cargo', 'rustc', 'cargo-horizon-mod'] });
   assert.deepEqual(probe.readiness.launch, { ready: false, missing: ['horizon-launcher', 'Horizon game directory'] });
   assert.deepEqual(probe.summary, {
-    inspectReady: false,
+    inspectReady: true,
     buildReady: false,
     launchReady: false,
     installedContentMods: 0,
@@ -2077,7 +2213,8 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   assert.equal(empty.cargoHorizonMod.available, false);
   assert.equal(empty.horizon.launcher.queried, false);
   assert.equal(empty.horizon.rust.queried, false);
-  assert.equal(empty.readiness.inspect.ready, false);
+  assert.equal(empty.readiness.inspect.ready, true);
+  assert.deepEqual(empty.readiness.inspect.missing, []);
   assert.equal(empty.readiness.build.ready, false);
   assert.equal(empty.readiness.launch.ready, false);
   const emptyText = probeHorizonEnvToText(empty);
@@ -2096,7 +2233,6 @@ test('probeHorizonEnv reports missing tools cleanly and probes fake toolchains',
   script('rustc', 'echo "rustc 1.99.0"');
   script('horizon-launcher', 'case "$1" in\n  --version) echo "horizon-launcher 0.9.0" ;;\n  versions) echo \'{"installed":["nightly-test-2","nightly-test-1"],"selected":"nightly-test-2"}\' ;;\n  rust) echo \'{"pinned":"1.99.1","host":"x86_64-unknown-linux-gnu","installed":"/fake/rust","version":"rustc 1.99.1"}\' ;;\n  *) exit 1 ;;\nesac');
   script('java', 'echo "openjdk 21" >&2');
-  script('unzip', 'echo "UnZip 6.00"');
   const home = path.join(tempDir(t), 'home');
   const game = path.join(resolveDataHome({ HOME: home }, home), 'horizon');
   fs.mkdirSync(path.join(game, 'horizon-mods'), { recursive: true });

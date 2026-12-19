@@ -51,7 +51,7 @@ function ciWorkflowProblems(text) {
     problems.push('missing os matrix');
   } else {
     const runners = osMatrix[1].split(',').map((value) => value.trim()).filter(Boolean);
-    for (const runner of ['ubuntu-latest', 'macos-latest']) {
+    for (const runner of ['ubuntu-latest', 'macos-latest', 'windows-latest']) {
       if (!runners.includes(runner)) problems.push(`matrix missing ${runner} runner`);
     }
     if (new Set(runners).size !== runners.length) problems.push('matrix repeats an OS runner');
@@ -179,7 +179,8 @@ test('test workflow runs the suite on the Node matrix with read-only permissions
 test('test workflow guard rejects every weakened variant', () => {
   const cases = [
     ['node-version: [20, 22, 24]', 'node-version: [20, 22]', /matrix missing Node 24/],
-    ['os: [ubuntu-latest, macos-latest]', 'os: [ubuntu-latest]', /matrix missing macos-latest runner/],
+    ['os: [ubuntu-latest, macos-latest, windows-latest]', 'os: [ubuntu-latest, macos-latest]', /matrix missing windows-latest runner/],
+    ['os: [ubuntu-latest, macos-latest, windows-latest]', 'os: [ubuntu-latest, windows-latest]', /matrix missing macos-latest runner/],
     ['runs-on: ${{ matrix.os }}', 'runs-on: ubuntu-latest', /test job must run on matrix\.os/],
     ['run: node test/run-tests.mjs', 'run: npm ci && node test/run-tests.mjs', /installs dependencies/],
     ['contents: read', 'contents: write', /write permission/],

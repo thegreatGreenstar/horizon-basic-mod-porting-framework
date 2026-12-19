@@ -257,7 +257,7 @@ Horizon-Translator has no licence file and is all rights reserved
 - Native mixins are described as pinned to an exact commit and unsandboxed,
   not as drop-in Java Mixin replacements.
 - The environment probe checks `horizon-launcher`, `cargo`, `rustc`, `java`,
-  `unzip`, `cargo horizon-mod`, `HORIZON_HOME`, `HORIZON_SDK_BASE` and the
+  `cargo horizon-mod`, `HORIZON_HOME`, `HORIZON_SDK_BASE` and the
   `horizon-mods` / `horizon-native-mods` directories instead of assuming a
   generic `horizon` binary.
 - Manifest generation guidance includes `api = "0.2"`, `ported_from` and strict

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import { formatBytes, relative } from './shared.mjs';
 
 export const ARCHIVE_EXT = new Set(['.jar', '.zip', '.hmod', '.hpack']);
@@ -28,9 +28,36 @@ export const NESTED_ARCHIVE_MAX_DEPTH = 2;
 // or retyping a field bumps it.
 const ZIP_EOCD_SIGNATURE = 0x06054b50;
 const ZIP_CENTRAL_SIGNATURE = 0x02014b50;
+const ZIP_LOCAL_SIGNATURE = 0x04034b50;
+const ZIP64_EXTRA_ID = 0x0001;
+const ZIP_METHOD_STORED = 0;
+const ZIP_METHOD_DEFLATE = 8;
+const ZIP_FLAG_ENCRYPTED = 0x0001;
+const ZIP_FLAG_STRONG_ENCRYPTION = 0x0040;
+const ZIP_UNKNOWN_SIZE = 0xffffffff;
+const ZIP_UNKNOWN_COUNT = 0xffff;
 const ZIP_UNIX_HOSTS = new Set([3, 19]); // Unix and OS X
 const S_IFMT = 0o170000;
 const S_IFLNK = 0o120000;
+
+// CRC-32 (IEEE 802.3), the checksum ZIP entries carry (APPNOTE section 4.4.7
+// [ZIP-APPNOTE]). The table is built once here rather than using zlib.crc32,
+// which older supported Node.js releases do not provide.
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 function readFully(fd, buffer, position) {
   let read = 0;
@@ -40,6 +67,10 @@ function readFully(fd, buffer, position) {
     read += n;
   }
   return read;
+}
+
+function zip64Error(file) {
+  return new Error(`Archive uses ZIP64 or exceeds the supported size limits: ${file}`);
 }
 
 function readArchiveEntries(file) {
@@ -60,11 +91,19 @@ function readArchiveEntries(file) {
       }
     }
     if (eocd < 0) throw new Error(`Not a zip archive (no end of central directory): ${file}`);
+    const diskNumber = tail.readUInt16LE(eocd + 4);
+    const directoryDisk = tail.readUInt16LE(eocd + 6);
+    const diskEntryCount = tail.readUInt16LE(eocd + 8);
     const entryCount = tail.readUInt16LE(eocd + 10);
     const directorySize = tail.readUInt32LE(eocd + 12);
     const directoryOffset = tail.readUInt32LE(eocd + 16);
-    if (entryCount === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
-      throw new Error(`Archive uses ZIP64 or exceeds the supported size limits: ${file}`);
+    // A single-disk archive has disk 0 for both the entries and the central
+    // directory, and the same entry count on the disk and in the archive.
+    if (diskNumber !== 0 || directoryDisk !== 0 || diskEntryCount !== entryCount) {
+      throw new Error(`Multi-disk zip archives are not supported: ${file}`);
+    }
+    if (entryCount === ZIP_UNKNOWN_COUNT || directorySize === ZIP_UNKNOWN_SIZE || directoryOffset === ZIP_UNKNOWN_SIZE) {
+      throw zip64Error(file);
     }
     if (directoryOffset + directorySize > size) {
       throw new Error(`Corrupt zip central directory: ${file}`);
@@ -74,23 +113,81 @@ function readArchiveEntries(file) {
       throw new Error(`Truncated zip central directory: ${file}`);
     }
     const entries = [];
+    const seenNames = new Set();
     let offset = 0;
     for (let i = 0; i < entryCount; i += 1) {
       if (offset + 46 > directory.length || directory.readUInt32LE(offset) !== ZIP_CENTRAL_SIGNATURE) {
         throw new Error(`Corrupt zip central directory: ${file}`);
       }
       const madeBy = directory.readUInt16LE(offset + 4);
+      const flags = directory.readUInt16LE(offset + 8);
+      const method = directory.readUInt16LE(offset + 10);
+      const crc = directory.readUInt32LE(offset + 16);
+      const compressedSize = directory.readUInt32LE(offset + 20);
       const uncompressedSize = directory.readUInt32LE(offset + 24);
       const nameLength = directory.readUInt16LE(offset + 28);
       const extraLength = directory.readUInt16LE(offset + 30);
       const commentLength = directory.readUInt16LE(offset + 32);
+      const diskStart = directory.readUInt16LE(offset + 34);
       const externalAttrs = directory.readUInt32LE(offset + 38);
+      const localOffset = directory.readUInt32LE(offset + 42);
       const nameStart = offset + 46;
-      const name = directory.toString('utf8', nameStart, nameStart + nameLength);
+      const nameEnd = nameStart + nameLength;
+      if (nameEnd + extraLength + commentLength > directory.length) {
+        throw new Error(`Corrupt zip central directory: ${file}`);
+      }
+      const nameBytes = directory.subarray(nameStart, nameEnd);
+      const name = nameBytes.toString('utf8');
+      if (seenNames.has(name)) {
+        throw new Error(`Archive contains a duplicate entry name: ${JSON.stringify(name)} in ${file}`);
+      }
+      seenNames.add(name);
+      // General purpose bit 0 marks traditional encryption and bit 6 marks
+      // strong encryption (APPNOTE section 4.4.4 [ZIP-APPNOTE]).
+      if (flags & (ZIP_FLAG_ENCRYPTED | ZIP_FLAG_STRONG_ENCRYPTION)) {
+        throw new Error(`Encrypted archive entries are not supported: ${JSON.stringify(name)} in ${file}`);
+      }
+      if (method !== ZIP_METHOD_STORED && method !== ZIP_METHOD_DEFLATE) {
+        throw new Error(`Unsupported zip compression method ${method} for ${JSON.stringify(name)} in ${file}`);
+      }
+      if (diskStart === ZIP_UNKNOWN_COUNT || localOffset === ZIP_UNKNOWN_SIZE
+        || compressedSize === ZIP_UNKNOWN_SIZE || uncompressedSize === ZIP_UNKNOWN_SIZE) {
+        throw zip64Error(file);
+      }
+      let extra = nameEnd;
+      const extraEnd = extra + extraLength;
+      while (extra + 4 <= extraEnd) {
+        const id = directory.readUInt16LE(extra);
+        const fieldSize = directory.readUInt16LE(extra + 2);
+        if (id === ZIP64_EXTRA_ID) throw zip64Error(file);
+        extra += 4 + fieldSize;
+      }
+      // The local header repeats the name and adds its own extra field before
+      // the entry data. Its size and CRC fields may be zero when general
+      // purpose bit 3 is set, because a data descriptor follows the data in
+      // that case (APPNOTE sections 4.3.9 and 4.4.4 [ZIP-APPNOTE]), so the
+      // sizes used below always come from the central directory.
+      if (localOffset + 30 > size) {
+        throw new Error(`Corrupt zip local header for ${JSON.stringify(name)}: ${file}`);
+      }
+      const localHeader = Buffer.alloc(30);
+      if (readFully(fd, localHeader, localOffset) !== 30 || localHeader.readUInt32LE(0) !== ZIP_LOCAL_SIGNATURE) {
+        throw new Error(`Corrupt zip local header for ${JSON.stringify(name)}: ${file}`);
+      }
+      const localNameLength = localHeader.readUInt16LE(26);
+      const localExtraLength = localHeader.readUInt16LE(28);
+      const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+      if (dataStart + compressedSize > size) {
+        throw new Error(`Truncated zip entry data for ${JSON.stringify(name)}: ${file}`);
+      }
+      const localName = Buffer.alloc(localNameLength);
+      if (readFully(fd, localName, localOffset + 30) !== localNameLength || !localName.equals(nameBytes)) {
+        throw new Error(`Zip local header name does not match the central directory for ${JSON.stringify(name)}: ${file}`);
+      }
       const hostSystem = madeBy >>> 8;
       const unixMode = ZIP_UNIX_HOSTS.has(hostSystem) ? (externalAttrs >>> 16) : 0;
-      entries.push({ name, uncompressedSize, unixMode });
-      offset = nameStart + nameLength + extraLength + commentLength;
+      entries.push({ name, method, crc32: crc, compressedSize, uncompressedSize, dataStart, unixMode });
+      offset = nameEnd + extraLength + commentLength;
     }
     return entries;
   } finally {
@@ -169,21 +266,58 @@ function validateExtractedTree(root, file) {
 }
 
 export function extractArchiveToTemp(abs, limits) {
-  const ext = path.extname(abs).toLowerCase();
-  validateArchiveEntries(readArchiveEntries(abs), abs, limits);
+  const entries = readArchiveEntries(abs);
+  validateArchiveEntries(entries, abs, limits);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-'));
+  const root = path.resolve(tmp);
+  let fd;
   try {
-    const res = spawnSync('unzip', ['-q', '-o', abs, '-d', tmp], { encoding: 'utf8' });
-    if (res.error?.code === 'ENOENT') {
-      throw new Error(`unzip is required to read ${ext} archives but was not found on PATH. Install unzip, or extract ${abs} and pass the directory instead.`);
-    }
-    if (res.status !== 0) {
-      throw new Error(`unzip failed for ${abs}: ${res.stderr || res.stdout || res.error?.message || `exit code ${res.status}`}`);
+    fd = fs.openSync(abs, 'r');
+    let remaining = limits.maxTotalBytes;
+    for (const entry of entries) {
+      // The cap keeps an entry that lies about its size from inflating past
+      // the archive limits. validateArchiveEntries already proved that the
+      // declared size fits both the per-entry limit and the remaining total.
+      // maxOutputLength must be at least 1, and a zero-byte entry at the exact
+      // total limit still has to inflate, so the cap never drops below 1.
+      const cap = Math.max(1, Math.min(limits.maxEntryBytes, remaining));
+      const compressed = Buffer.alloc(entry.compressedSize);
+      if (readFully(fd, compressed, entry.dataStart) !== entry.compressedSize) {
+        throw new Error(`Truncated zip entry data for ${JSON.stringify(entry.name)}: ${abs}`);
+      }
+      const target = path.resolve(tmp, entry.name);
+      if (target !== root && !target.startsWith(root + path.sep)) {
+        throw new Error(`Archive entry escapes the extraction directory: ${JSON.stringify(entry.name)} in ${abs}`);
+      }
+      if (entry.name.endsWith('/')) {
+        fs.mkdirSync(target, { recursive: true });
+        remaining -= entry.uncompressedSize;
+        continue;
+      }
+      let output = compressed;
+      if (entry.method === ZIP_METHOD_DEFLATE) {
+        try {
+          output = zlib.inflateRawSync(compressed, { maxOutputLength: cap });
+        } catch (error) {
+          throw new Error(`Failed to inflate ${JSON.stringify(entry.name)} in ${abs}: ${error.message}`);
+        }
+      }
+      if (output.length !== entry.uncompressedSize) {
+        throw new Error(`Archive entry ${JSON.stringify(entry.name)} has ${output.length} bytes but the central directory declares ${entry.uncompressedSize}: ${abs}`);
+      }
+      if (crc32(output) !== entry.crc32) {
+        throw new Error(`Archive entry ${JSON.stringify(entry.name)} failed its CRC-32 check: ${abs}`);
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, output);
+      remaining -= entry.uncompressedSize;
     }
     validateExtractedTree(tmp, abs);
   } catch (error) {
     fs.rmSync(tmp, { recursive: true, force: true });
     throw error;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
   return tmp;
 }
@@ -212,4 +346,3 @@ export function materialize(input, limitOverrides = {}) {
     },
   };
 }
-
