@@ -64,6 +64,11 @@ import {
   MODPACK_TRIAGE_SCHEMA_VERSION,
   triageModpack,
   modpackTriageToMarkdown,
+  SCAFFOLD_KIND,
+  SCAFFOLD_SCHEMA_VERSION,
+  SCAFFOLD_KINDS,
+  scaffoldPort,
+  scaffoldToText,
   WASM_SECTION_NAMES,
 } from '../src/core.mjs';
 
@@ -3416,4 +3421,167 @@ test('triageModpack handles .mrpack and CurseForge manifests offline with remote
   assert.equal(cfResult.entries[0].classification, 'uninspected');
   assert.equal(cfResult.entries[0].status, 'remote-only');
   assert.ok(!JSON.stringify(cfResult).includes(os.tmpdir()));
+});
+
+test('scaffoldPort generates validated content, native and wasm scaffolds deterministically', (t) => {
+  const dir = tempDir(t, 'hzk-scaffold-');
+  const expectedKeys = ['id', 'name', 'version', 'license', 'api', 'side', 'namespaces', 'ported_from'];
+  assert.deepEqual(SCAFFOLD_KINDS, ['content', 'native', 'wasm']);
+
+  // 1. content scaffold from synthetic sample-mod
+  const contentOut = path.join(dir, 'content-port');
+  const content = scaffoldPort(FIXTURE, contentOut, { kind: 'content' });
+  assert.equal(content.schemaVersion, SCAFFOLD_SCHEMA_VERSION);
+  assert.equal(content.kind, SCAFFOLD_KIND);
+  assert.equal(content.target, 'content');
+  assert.equal(content.outDir, contentOut);
+  assert.equal(content.layout.valid, true);
+  assert.equal(validateHmodLayout(contentOut).valid, true);
+  assert.deepEqual(content.layout.markers, { content: true, native: false, wasm: false });
+  assert.ok(!fs.existsSync(path.join(contentOut, 'Cargo.toml')));
+  assert.ok(!fs.existsSync(path.join(contentOut, 'src', 'lib.rs')));
+  assert.ok(fs.existsSync(path.join(contentOut, 'assets', 'samplecraft', 'lang', 'en_us.json')));
+  assert.ok(fs.existsSync(path.join(contentOut, 'data', 'samplecraft', 'recipes', 'ruby_block.json')));
+
+  const contentToml = parseTomlLite(fs.readFileSync(path.join(contentOut, 'horizon-mod.toml'), 'utf8'));
+  assert.deepEqual(Object.keys(contentToml.top).sort(), [...expectedKeys].sort());
+  assert.deepEqual(Object.keys(contentToml.tables), []);
+  assert.equal(contentToml.top.id, 'samplecraft');
+  assert.equal(contentToml.top.name, 'SampleCraft');
+  assert.equal(contentToml.top.version, '1.2.3');
+  assert.equal(contentToml.top.license, 'MIT');
+  assert.equal(contentToml.top.api, '0.2');
+  assert.equal(contentToml.top.side, 'both');
+  assert.deepEqual(contentToml.top.namespaces, ['samplecraft']);
+  assert.equal(contentToml.top.ported_from.id, 'samplecraft');
+  assert.equal(contentToml.top.ported_from.version, '1.2.3');
+  assert.equal(contentToml.top.ported_from.license, 'MIT');
+
+  // 2. native scaffold without pins stays valid (no fabricated commits)
+  const nativeOut = path.join(dir, 'native-port');
+  const native = scaffoldPort(FIXTURE, nativeOut, { kind: 'native' });
+  assert.equal(native.target, 'native');
+  assert.equal(native.nativePinsEmitted, false);
+  assert.equal(validateHmodLayout(nativeOut).valid, true);
+  assert.ok(fs.existsSync(path.join(nativeOut, 'Cargo.toml')));
+  assert.ok(fs.existsSync(path.join(nativeOut, 'src', 'lib.rs')));
+  const nativeCargo = fs.readFileSync(path.join(nativeOut, 'Cargo.toml'), 'utf8');
+  assert.ok(nativeCargo.includes('.horizon/sdk/api/crates/horizon-mod-api'));
+  const nativeLib = fs.readFileSync(path.join(nativeOut, 'src', 'lib.rs'), 'utf8');
+  assert.ok(nativeLib.includes('#[mod_api::horizon_mod]'));
+  const plan = createParityPlan(inspectMod(FIXTURE), mapJavaToHorizon(inspectMod(FIXTURE)));
+  assert.equal(native.planDigest, plan.planDigest);
+  for (const row of plan.rows) {
+    assert.ok(nativeLib.includes(`TODO(${row.id})`), `src/lib.rs must reference ${row.id}`);
+  }
+  assert.ok(!nativeLib.includes(dir), 'generated src/lib.rs must not leak temp paths');
+
+  // 3. native scaffold with explicit 40-hex commit pins emits [native]
+  const horizonPin = 'a'.repeat(40);
+  const mixinsPin = 'b'.repeat(40);
+  const pinnedOut = path.join(dir, 'native-pinned');
+  const pinned = scaffoldPort(FIXTURE, pinnedOut, {
+    kind: 'native',
+    horizonCommit: horizonPin.toUpperCase(),
+    mixinsCommit: mixinsPin,
+  });
+  assert.equal(pinned.nativePinsEmitted, true);
+  assert.equal(pinned.layout.valid, true);
+  assert.deepEqual(pinned.layout.errors, []);
+  assert.deepEqual(pinned.layout.warnings, []);
+  assert.deepEqual(pinned.layout.markers, { content: false, native: true, wasm: false });
+  const pinnedToml = parseTomlLite(fs.readFileSync(path.join(pinnedOut, 'horizon-mod.toml'), 'utf8'));
+  assert.equal(pinnedToml.tables.native.game, '26.3');
+  assert.equal(pinnedToml.tables.native.horizon, horizonPin);
+  assert.equal(pinnedToml.tables.native.mixins, mixinsPin);
+
+  // 4. wasm scaffold emits Cargo.toml with cdylib + src/lib.rs and no [wasm] table without mod.wasm
+  const wasmOut = path.join(dir, 'wasm-port');
+  const wasm = scaffoldPort(FIXTURE, wasmOut, { kind: 'wasm' });
+  assert.equal(wasm.target, 'wasm');
+  assert.equal(validateHmodLayout(wasmOut).valid, true);
+  const wasmCargo = fs.readFileSync(path.join(wasmOut, 'Cargo.toml'), 'utf8');
+  assert.ok(wasmCargo.includes('.horizon/sdk/api/crates/horizon-mod-api'));
+  assert.ok(wasmCargo.includes('crate-type = ["cdylib"]'));
+  assert.ok(fs.readFileSync(path.join(wasmOut, 'src', 'lib.rs'), 'utf8').includes('#[mod_api::horizon_mod]'));
+  const wasmToml = parseTomlLite(fs.readFileSync(path.join(wasmOut, 'horizon-mod.toml'), 'utf8'));
+  assert.equal(wasmToml.tables.wasm, undefined);
+
+  // 5. determinism: two consecutive runs to different dirs produce identical relative files and digests
+  const runA = scaffoldPort(FIXTURE, path.join(dir, 'det-a'), { kind: 'native' });
+  const runB = scaffoldPort(FIXTURE, path.join(dir, 'det-b'), { kind: 'native' });
+  assert.deepEqual(runA.files, runB.files);
+  assert.deepEqual(runA.digests, runB.digests);
+  assert.equal(runA.planDigest, runB.planDigest);
+  assert.deepEqual(runA.todoAnchors, runB.todoAnchors);
+  assert.equal(scaffoldToText(runA), scaffoldToText(runB));
+  assert.ok(!scaffoldToText(runA).includes(dir), 'text summary must not leak temp paths');
+
+  // 6. jar archive input works identically to directory input for manifest/assets/data
+  const jarOut = path.join(dir, 'from-jar');
+  const jarResult = scaffoldPort(JAR, jarOut, { kind: 'content' });
+  assert.equal(jarResult.layout.valid, true);
+  assert.equal(jarResult.mod.id, 'samplecraft');
+  assert.deepEqual(jarResult.files, content.files);
+  assert.deepEqual(jarResult.digests, content.digests);
+
+  // 7. NeoForge event mod embeds matched Horizon hook candidates in src/lib.rs
+  const hookMod = path.join(dir, 'hook-mod');
+  writeFile(hookMod, 'META-INF/neoforge.mods.toml', 'modLoader = "javafml"\nloaderVersion = "[4,)"\nlicense = "MIT"\n[[mods]]\nmodId = "hook-sample"\nversion = "0.1.0"\ndisplayName = "Hook Sample"\n');
+  writeFile(hookMod, 'src/main/java/dev/example/HookMod.java', 'import net.neoforged.neoforge.event.entity.living.AnimalTameEvent;\npublic class HookMod { void on(AnimalTameEvent e) {} }\n');
+  const hookOut = path.join(dir, 'hook-port');
+  const hookScaffold = scaffoldPort(hookMod, hookOut, { kind: 'native' });
+  assert.equal(hookScaffold.mod.id, 'hook_sample');
+  assert.equal(hookScaffold.mod.originalId, 'hook-sample');
+  const hookLib = fs.readFileSync(path.join(hookOut, 'src', 'lib.rs'), 'utf8');
+  assert.ok(hookLib.includes('animal_tame'), 'matched Horizon hook name should appear in src/lib.rs');
+  assert.ok(hookScaffold.todoAnchors.some((entry) => entry.hooks.includes('animal_tame')));
+  const hookToml = parseTomlLite(fs.readFileSync(path.join(hookOut, 'horizon-mod.toml'), 'utf8'));
+  assert.equal(hookToml.top.id, 'hook_sample');
+  assert.equal(hookToml.top.ported_from.id, 'hook-sample');
+});
+
+test('scaffoldPort fails closed on invalid options, existing output, overlaps and missing manifests', (t) => {
+  const dir = tempDir(t, 'hzk-scaffold-fail-');
+  const existing = path.join(dir, 'existing');
+  fs.mkdirSync(existing, { recursive: true });
+  writeFile(existing, 'keep.txt', 'original');
+
+  // Existing output without force leaves it untouched
+  assert.throws(() => scaffoldPort(FIXTURE, existing, { kind: 'content' }), /already exists/);
+  assert.equal(fs.readFileSync(path.join(existing, 'keep.txt'), 'utf8'), 'original');
+
+  // Force replaces existing output cleanly
+  const replaced = scaffoldPort(FIXTURE, existing, { kind: 'content', force: true });
+  assert.equal(replaced.layout.valid, true);
+  assert.ok(!fs.existsSync(path.join(existing, 'keep.txt')));
+
+  // Overlapping input/outDir paths are rejected
+  const inputCopy = path.join(dir, 'input-copy');
+  writeFile(inputCopy, 'fabric.mod.json', JSON.stringify({ id: 'overlap', version: '1.0.0', license: 'MIT' }));
+  assert.throws(() => scaffoldPort(inputCopy, inputCopy, { kind: 'content' }), /contains the input|inside the input/);
+  assert.throws(() => scaffoldPort(inputCopy, path.join(inputCopy, 'sub'), { kind: 'content' }), /inside the input/);
+  assert.throws(() => scaffoldPort(inputCopy, dir, { kind: 'content', force: true }), /contains the input/);
+
+  // Invalid kind and invalid/partial commit pins fail closed with no output or staging dir
+  const stagingParent = path.join(dir, 'clean-parent');
+  fs.mkdirSync(stagingParent, { recursive: true });
+  assert.throws(() => scaffoldPort(FIXTURE, path.join(stagingParent, 'bad-kind'), { kind: 'jvm' }), /kind/i);
+  assert.throws(() => scaffoldPort(FIXTURE, path.join(stagingParent, 'one-pin'), { kind: 'native', horizonCommit: 'a'.repeat(40) }), /both/i);
+  assert.throws(() => scaffoldPort(FIXTURE, path.join(stagingParent, 'bad-pin'), { kind: 'native', horizonCommit: 'not-hex', mixinsCommit: 'b'.repeat(40) }), /40/);
+  assert.throws(() => scaffoldPort(FIXTURE, path.join(stagingParent, 'content-pin'), { kind: 'content', horizonCommit: 'a'.repeat(40), mixinsCommit: 'b'.repeat(40) }), /native/i);
+  assert.deepEqual(fs.readdirSync(stagingParent), [], 'failed scaffold must leave no output or staging dir');
+
+  // Missing manifest fails closed with no output or staging dir
+  const noManifest = path.join(dir, 'no-manifest');
+  writeFile(noManifest, 'assets/demo/lang/en_us.json', '{}');
+  assert.throws(() => scaffoldPort(noManifest, path.join(stagingParent, 'missing-manifest'), { kind: 'content' }), /manifest|mod id/i);
+  assert.deepEqual(fs.readdirSync(stagingParent), [], 'missing-manifest failure must leave no output or staging dir');
+
+  // Non-portable asset path fails closed with no output or staging dir
+  const badAsset = path.join(dir, 'bad-asset');
+  writeFile(badAsset, 'fabric.mod.json', JSON.stringify({ id: 'badasset', version: '1.0.0', license: 'MIT' }));
+  writeFile(badAsset, 'assets/badasset/lang/nul.json', '{}');
+  assert.throws(() => scaffoldPort(badAsset, path.join(stagingParent, 'bad-asset-out'), { kind: 'content' }), /not portable/);
+  assert.deepEqual(fs.readdirSync(stagingParent), [], 'non-portable asset failure must leave no output or staging dir');
 });

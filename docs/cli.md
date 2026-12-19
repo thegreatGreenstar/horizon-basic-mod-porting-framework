@@ -66,6 +66,7 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `validate-layout --json` | `horizon-port-hmod-layout` |
 | `inspect-wasm --json` | `horizon-port-wasm-inventory` |
 | `triage-modpack --json` | `horizon-port-modpack-triage` |
+| `scaffold --json` | `horizon-port-scaffold` |
 
 ## inspect
 
@@ -331,3 +332,37 @@ JSON output is the `horizon-port-modpack-triage` document with `schemaVersion:
 
 A missing path, invalid manifest JSON or malformed archive exits `1` with an
 error message and no document.
+
+## scaffold
+
+```sh
+horizon-port scaffold <path> --out <dir> [--kind content|native|wasm]
+  [--horizon-commit <40-hex>] [--mixins-commit <40-hex>] [--force] [--json]
+```
+
+`<path>` is a mod directory, `.jar`, `.zip` or `.hmod` archive. The command
+runs `scaffoldPort()`, the same function the MCP `scaffold` tool calls. It
+writes a deterministic, clean-room Horizon `.hmod` skeleton into `--out` (a
+caller-supplied directory outside this repository) with `horizon-mod.toml`,
+carried `assets/` and `data/` files, and (for `native` or `wasm`) `Cargo.toml`
+pointing at `.horizon/sdk/api/crates/horizon-mod-api` plus `src/lib.rs` with
+`#[mod_api::horizon_mod]` and `TODO(PAR-xxx)` anchors from the parity plan.
+
+No third-party Java or Kotlin code is copied or transpiled. When `--kind` is
+omitted, the generator chooses `native` if code or behaviour signals are
+detected and `content` otherwise. For `native` scaffolds, `[native]` commit
+pins are emitted only when both `--horizon-commit` and `--mixins-commit` are
+supplied as 40-character hex commits. For `wasm` scaffolds, no `[wasm]` table
+is emitted until `mod.wasm` exists.
+
+Output is written to a sibling staging directory and validated with
+`validateHmodLayout()` before replacing `--out`. Existing output without
+`--force`, overlapping input/output paths, missing manifests, non-portable
+resource paths and invalid commit pins fail closed and leave no partial output
+or staging directory.
+
+Text output renders deterministic metadata, SHA-256 digests and any layout
+warnings without printing the output directory path. JSON output is the
+`horizon-port-scaffold` document with `schemaVersion: 1`, `target`, `outDir`,
+`mod`, `namespaces`, `nativePinsEmitted`, `planDigest`, `todoAnchors`, `files`,
+`digests` and `layout`.

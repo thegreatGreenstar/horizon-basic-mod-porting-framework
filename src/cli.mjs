@@ -29,6 +29,9 @@ import {
   wasmInventoryToText,
   triageModpack,
   modpackTriageToMarkdown,
+  scaffoldPort,
+  scaffoldToText,
+  SCAFFOLD_KINDS,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -75,6 +78,11 @@ Commands:
   triage-modpack <path> [--json]
       Triage a mod directory, Modrinth .mrpack archive or CurseForge manifest
       offline. Remote-only entries are reported as uninspected.
+  scaffold <path> --out <dir> [--kind content|native|wasm] [--horizon-commit <hex>]
+           [--mixins-commit <hex>] [--force] [--json]
+      Generate a deterministic, validated Horizon .hmod skeleton in an external
+      directory with horizon-mod.toml, carried assets/data and (for native or
+      wasm) Cargo.toml and src/lib.rs with PAR-xxx anchors.
   help
       Show this help.
 
@@ -404,6 +412,28 @@ async function run(argv) {
     const result = triageModpack(input);
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(modpackTriageToMarkdown(result));
+    return;
+  }
+
+  if (command === 'scaffold') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'kind', 'horizon-commit', 'mixins-commit'],
+      boolean: ['force', 'json'],
+    });
+    const input = requireInput(positional, 'scaffold');
+    if (positional.length > 1) throw new UsageError('scaffold: expected one input path');
+    if (!values.out) throw new UsageError('scaffold: missing --out <dir>');
+    if (values.kind !== undefined && !SCAFFOLD_KINDS.includes(String(values.kind).trim().toLowerCase())) {
+      throw new UsageError('scaffold: --kind must be content, native or wasm');
+    }
+    const result = scaffoldPort(input, values.out, {
+      kind: values.kind,
+      force: flags.has('force'),
+      horizonCommit: values['horizon-commit'] ?? null,
+      mixinsCommit: values['mixins-commit'] ?? null,
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(scaffoldToText(result));
     return;
   }
 
