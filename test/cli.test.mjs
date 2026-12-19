@@ -281,9 +281,28 @@ test('CLI build command returns blocked evidence and usage errors', (t) => {
   const missingMod = runCli(['build', 'check']);
   assert.equal(missingMod.status, 2);
   assert.match(missingMod.stderr, /missing --mod/);
+  const missingQuery = runCli(['build', 'hooks']);
+  assert.equal(missingQuery.status, 2);
+  assert.match(missingQuery.stderr, /missing --query/);
+  const missingDiff = runCli(['build', 'sdk-diff', '--from', 'a']);
+  assert.equal(missingDiff.status, 2);
+  assert.match(missingDiff.stderr, /missing --from/);
+  const missingJar = runCli(['build', 'use-jar']);
+  assert.equal(missingJar.status, 2);
+  assert.match(missingJar.stderr, /missing --jar/);
   const badAction = runCli(['build', 'publish']);
   assert.equal(badAction.status, 2);
   assert.match(badAction.stderr, /unknown action/);
+
+  const missingLauncher = path.join(dir, 'missing-launcher');
+  const blockedLauncher = runCli(['launcher', 'mods-list', '--launcher', missingLauncher, '--json']);
+  assert.equal(blockedLauncher.status, 0, blockedLauncher.stderr);
+  const launcherJson = JSON.parse(blockedLauncher.stdout);
+  assert.equal(launcherJson.kind, 'horizon-port-launcher-evidence');
+  assert.equal(launcherJson.status, 'blocked');
+  const badLauncher = runCli(['launcher', 'native-build']);
+  assert.equal(badLauncher.status, 2);
+  assert.match(badLauncher.stderr, /unknown action/);
 });
 
 test('CLI validate-layout reports valid and invalid packages with exit codes', (t) => {

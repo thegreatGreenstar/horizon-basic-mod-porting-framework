@@ -49,10 +49,13 @@ import {
   probeHorizonEnvToText,
   resolveDataHome,
   runHorizonModCommand,
+  runHorizonLauncherCommand,
   buildEvidenceToText,
   BUILD_ACTIONS,
   BUILD_STATUSES,
   BUILD_OUTPUT_LIMITS,
+  LAUNCHER_ACTIONS,
+  LAUNCHER_EVIDENCE_KIND,
   validateHmodLayout,
   hmodInstallTarget,
   HMOD_LAYOUT_KIND,
@@ -2485,11 +2488,14 @@ function writeMockCargo(dir, body) {
 
 test('build evidence constants stay frozen and documented', () => {
   assert.ok(Object.isFrozen(BUILD_ACTIONS));
-  assert.deepEqual(BUILD_ACTIONS, ['build', 'check']);
+  assert.deepEqual(BUILD_ACTIONS, ['build', 'check', 'hooks', 'fits', 'sdk-diff', 'use-jar']);
   assert.ok(Object.isFrozen(BUILD_STATUSES));
   assert.deepEqual(BUILD_STATUSES, ['passed', 'failed', 'blocked', 'timeout']);
   assert.ok(Object.isFrozen(BUILD_OUTPUT_LIMITS));
   assert.deepEqual(BUILD_OUTPUT_LIMITS, { maxLines: 200, maxBytes: 64 * 1024, probeTimeout: 10000 });
+  assert.ok(Object.isFrozen(LAUNCHER_ACTIONS));
+  assert.deepEqual(LAUNCHER_ACTIONS, ['versions', 'instance-list', 'mods-list', 'mods-check']);
+  assert.equal(LAUNCHER_EVIDENCE_KIND, 'horizon-port-launcher-evidence');
 });
 
 test('runHorizonModCommand reports a missing cargo horizon-mod as blocked', (t) => {
@@ -2627,6 +2633,130 @@ test('runHorizonModCommand builds the check command and bounds output', (t) => {
   assert.equal(result.output.truncated, true);
   assert.match(result.output.text, /\.\.\. 292 line\(s\) omitted \.\.\./);
   assert.match(result.output.text, /line 299$/);
+});
+
+test('runHorizonModCommand supports hooks, fits, sdk-diff and use-jar deterministically', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock cargo scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeMockCargo(bin, [
+    "const fs = require('node:fs');",
+    "const args = process.argv.slice(2);",
+    "if (args.includes('--trust-native-code')) { console.error('unexpected native trust flag'); process.exit(9); }",
+    "if (args[0] === 'horizon-mod' && args[1] === '--help') process.exit(0);",
+    "if (args[0] !== 'horizon-mod') process.exit(1);",
+    "const cwdReal = fs.realpathSync(process.cwd());",
+    "console.log(args.slice(1).join(' '));",
+    "console.log(`cwd=${cwdReal}`);",
+    "process.exit(0);",
+  ].join('\n'));
+  const env = { PATH: bin, HOME: home };
+  const cwdA = path.join(dir, 'workspace-a');
+  const cwdB = path.join(dir, 'workspace-b');
+  fs.mkdirSync(cwdA, { recursive: true });
+  fs.mkdirSync(cwdB, { recursive: true });
+
+  assert.throws(() => runHorizonModCommand({ action: 'hooks', env, cwd: cwdA }), /hooks requires a query/);
+  assert.throws(() => runHorizonModCommand({ action: 'sdk-diff', fromBuild: 'a', env, cwd: cwdA }), /sdk-diff requires fromBuild and toBuild/);
+  assert.throws(() => runHorizonModCommand({ action: 'use-jar', env, cwd: cwdA }), /use-jar requires a jar path/);
+
+  const cases = [
+    {
+      options: { action: 'hooks', query: 'PlayerTick', all: true },
+      command: 'cargo horizon-mod hooks PlayerTick --all',
+      expectOutput: /hooks PlayerTick --all/,
+    },
+    {
+      options: { action: 'fits', modPath: 'sample.hmod', builds: ['nightly-1', 'nightly-2'] },
+      command: 'cargo horizon-mod fits sample.hmod --build nightly-1 --build nightly-2',
+      expectOutput: /fits <workspace>\/sample\.hmod --build nightly-1 --build nightly-2/,
+    },
+    {
+      options: { action: 'sdk-diff', fromBuild: 'build-a', toBuild: 'build-b' },
+      command: 'cargo horizon-mod sdk diff build-a build-b',
+      expectOutput: /sdk diff build-a build-b/,
+    },
+    {
+      options: { action: 'use-jar', jarPath: 'mods/sample.jar', take: ['assets/sample', 'data/sample'] },
+      command: 'cargo horizon-mod use-jar mods/sample.jar --take assets/sample --take data/sample',
+      expectOutput: /use-jar <workspace>\/mods\/sample\.jar --take assets\/sample --take data\/sample/,
+    },
+  ];
+
+  for (const testCase of cases) {
+    const first = runHorizonModCommand({ ...testCase.options, env, cwd: cwdA });
+    const second = runHorizonModCommand({ ...testCase.options, env, cwd: cwdB });
+    assert.equal(first.status, 'passed');
+    assert.equal(first.exitCode, 0);
+    assert.equal(first.command, testCase.command);
+    assert.match(first.output.text, testCase.expectOutput);
+    assert.ok(first.output.text.includes('cwd=<workspace>'), 'realpath cwd must be redacted');
+    assert.ok(!first.output.text.includes(dir), 'temp dir must not leak');
+    assert.ok(!first.output.text.includes('/private/var'), 'macOS realpath must not leak');
+    assert.ok(!first.command.includes('--trust-native-code'));
+    assert.equal(first.digest, second.digest, `${testCase.options.action} digest must be stable across cwds`);
+  }
+
+  const noCargo = runHorizonModCommand({ action: 'hooks', query: 'PlayerTick', env: { PATH: '', HOME: home }, cwd: cwdA });
+  assert.equal(noCargo.status, 'blocked');
+  assert.match(noCargo.blockedReason, /cargo not found/);
+});
+
+test('runHorizonLauncherCommand wraps read-only commands fail-closed', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock launcher scripts use a Node shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const bin = path.join(dir, 'bin');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  writeMockLauncher(bin, [
+    "const args = process.argv.slice(2);",
+    "if (args.includes('--trust-native-code')) { console.error('unexpected native trust flag'); process.exit(9); }",
+    "if (args[0] === 'fail' || (args[0] === 'mods' && args[1] === 'check' && process.env.MOCK_FAIL === '1')) { console.error('check failed'); process.exit(2); }",
+    "if (args[0] === 'mods' && args[1] === 'check' && process.env.MOCK_SLOW === '1') { setTimeout(() => {}, 5000); return; }",
+    "console.log(JSON.stringify({ args, cwd: process.cwd() }));",
+    "process.exit(0);",
+  ].join('\n'));
+  const env = { PATH: bin, HOME: home };
+  const cwdA = path.join(dir, 'a');
+  const cwdB = path.join(dir, 'b');
+  fs.mkdirSync(cwdA, { recursive: true });
+  fs.mkdirSync(cwdB, { recursive: true });
+
+  assert.throws(() => runHorizonLauncherCommand({ action: 'native-build', env, cwd: cwdA }), /unsupported launcher action/);
+
+  const first = runHorizonLauncherCommand({ action: 'versions', installed: true, env, cwd: cwdA });
+  const second = runHorizonLauncherCommand({ action: 'versions', installed: true, env, cwd: cwdB });
+  assert.equal(first.kind, LAUNCHER_EVIDENCE_KIND);
+  assert.equal(first.status, 'passed');
+  assert.equal(first.exitCode, 0);
+  assert.equal(first.command, 'horizon-launcher versions --installed --json');
+  assert.ok(!first.output.text.includes(dir));
+  assert.equal(first.digest, second.digest);
+  assert.match(buildEvidenceToText(first), /^# Horizon launcher evidence: versions/);
+
+  const failed = runHorizonLauncherCommand({ action: 'mods-check', env: { ...env, MOCK_FAIL: '1' }, cwd: cwdA });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.exitCode, 2);
+
+  const timedOut = runHorizonLauncherCommand({ action: 'mods-check', env: { ...env, MOCK_SLOW: '1' }, cwd: cwdA, timeout: 150 });
+  assert.equal(timedOut.status, 'timeout');
+  assert.equal(timedOut.timedOut, true);
+
+  const absent = runHorizonLauncherCommand({ action: 'mods-list', env: { PATH: '', HOME: home }, cwd: cwdA });
+  assert.equal(absent.status, 'blocked');
+  assert.match(absent.blockedReason, /not found/);
+
+  const missingPath = runHorizonLauncherCommand({ action: 'mods-list', launcherPath: path.join(dir, 'nope'), env, cwd: cwdA });
+  assert.equal(missingPath.status, 'blocked');
+  assert.match(missingPath.blockedReason, /not found/);
 });
 
 const NATIVE_HMOD_MANIFEST = [

@@ -11,7 +11,7 @@ export { portablePathProblem, buildSourceInventory, extractMod } from './core/ex
 export { planDigest, validateParityPlan, createParityPlan, planToJson, parityPlanToText, EVIDENCE_AUTHORITIES, parseEvidenceText, compareParity, compareParityToText, buildReport, renderReport, reportMod } from './core/parity.mjs';
 export { ONLINE_SOURCES, searchRegistryOnline, searchRegistry, searchRegistryToText } from './core/search.mjs';
 export { resolveDataHome, ENV_PROBE_SCHEMA_VERSION, probeHorizonEnv, probeHorizonEnvToText } from './core/env.mjs';
-export { BUILD_EVIDENCE_SCHEMA_VERSION, BUILD_EVIDENCE_KIND, BUILD_ACTIONS, BUILD_STATUSES, BUILD_OUTPUT_LIMITS, runHorizonModCommand, buildEvidenceToText } from './core/build.mjs';
+export { BUILD_EVIDENCE_SCHEMA_VERSION, BUILD_EVIDENCE_KIND, BUILD_ACTIONS, BUILD_STATUSES, BUILD_OUTPUT_LIMITS, LAUNCHER_EVIDENCE_KIND, LAUNCHER_ACTIONS, runHorizonModCommand, runHorizonLauncherCommand, buildEvidenceToText } from './core/build.mjs';
 export { HMOD_LAYOUT_SCHEMA_VERSION, HMOD_LAYOUT_KIND, HMOD_ID_PATTERN, HMOD_ICON_LIMITS, HMOD_LAYOUT_LIMITS, hmodInstallTarget, validateHmodLayout, hmodLayoutToText } from './core/hmod.mjs';
 export { WASM_SECTION_NAMES, readWasmSections, wasmInventoryToText } from './core/wasm.mjs';
 export { MODPACK_TRIAGE_SCHEMA_VERSION, MODPACK_TRIAGE_KIND, triageModpack, modpackTriageToMarkdown } from './core/modpack.mjs';

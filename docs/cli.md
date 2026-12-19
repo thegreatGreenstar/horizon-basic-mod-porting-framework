@@ -34,15 +34,15 @@ No arguments, `help`, `--help` and `-h` print the usage text to stdout and exit
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including help and no arguments. |
-| `1` | Runtime error: missing or unreadable input, invalid JSON, refused extraction, archive failure. `search` also exits `1` when an opt-in launcher or online source reports an error, after printing its result. `build` exits `1` for a failed or timed-out build after printing its evidence. `validate-layout` exits `1` for an invalid layout after printing its document. |
-| `2` | Usage error: unknown command or option, missing required argument or option value, invalid option value, unexpected positional argument, or an unknown `parity` subcommand. |
+| `1` | Runtime error: missing or unreadable input, invalid JSON, refused extraction, archive failure. `search` also exits `1` when an opt-in launcher or online source reports an error, after printing its result. `build` and `launcher` exit `1` for a failed or timed-out run after printing their evidence. `validate-layout` exits `1` for an invalid layout after printing its document. |
+| `2` | Usage error: unknown command or option, missing required argument or option value, invalid option value, unexpected positional argument, or an unknown `parity`, `build` or `launcher` subcommand. |
 
 Usage errors print `horizon-port: <message>` and the usage text to stderr.
 Runtime errors print `horizon-port: <message>` to stderr. No JSON document is
 written to stdout for a usage or runtime error, with three exceptions that print
-their result first: `search` exits `1` for a failed opt-in source, `build` exits
-`1` for a failed or timed-out build, and `validate-layout` exits `1` for an
-invalid layout.
+their result first: `search` exits `1` for a failed opt-in source, `build` and
+`launcher` exit `1` for a failed or timed-out run, and `validate-layout` exits
+`1` for an invalid layout.
 
 Reports are deterministic: no timestamps, sorted collections, and no temporary
 extraction paths.
@@ -63,6 +63,8 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `parity compare --json` | `horizon-port-parity-comparison` |
 | `search --json` | `horizon-port-search` |
 | `env --json` | `horizon-port-env-probe` (see `docs/env-probe.md`) |
+| `build --json` | `horizon-port-build-evidence` |
+| `launcher --json` | `horizon-port-launcher-evidence` |
 | `validate-layout --json` | `horizon-port-hmod-layout` |
 | `inspect-wasm --json` | `horizon-port-wasm-inventory` |
 | `triage-modpack --json` | `horizon-port-modpack-triage` |
@@ -231,16 +233,24 @@ error.
 ## build
 
 ```sh
-horizon-port build [build|check] [--mod <file>] [--wasm] [--kind <kind>]
+horizon-port build [build|check|hooks|fits|sdk-diff|use-jar]
+                   [--mod <file>] [--wasm] [--kind <kind>]
+                   [--query <text>] [--all] [--build <name>]
+                   [--from <build>] [--to <build>]
+                   [--jar <path>] [--take <prefix>]
                    [--cargo <path>] [--timeout <ms>] [--json]
 ```
 
-Runs `cargo horizon-mod build` or `cargo horizon-mod check <file> --json`
-through `runHorizonModCommand()` and prints deterministic build evidence
-(`schemaVersion: 1`, `kind: "horizon-port-build-evidence"`). `--mod` is
-required for `check` and rejected for `build`. `--wasm` adds `--wasm` to a
-build. `--cargo` overrides the cargo executable and `--timeout` is in
-milliseconds.
+Runs `cargo horizon-mod` subcommands (`build`, `check`, `hooks`, `fits`,
+`sdk diff` and `use-jar`) through `runHorizonModCommand()` and prints
+deterministic evidence (`schemaVersion: 1`,
+`kind: "horizon-port-build-evidence"`). `--mod` is required for `check`,
+optional for `fits` and rejected for `build`. `--wasm` adds `--wasm` to a
+build. `--query` is required for `hooks` (with optional `--all`). `--build` may
+be repeated for `fits`. `--from` and `--to` are required for `sdk-diff`.
+`--jar` is required for `use-jar` (with repeatable `--take` prefixes).
+`--cargo` overrides the cargo executable and `--timeout` is in milliseconds.
+`--trust-native-code` is never passed.
 
 `status` is one of `passed`, `failed`, `blocked` or `timeout`. A host without
 the `cargo horizon-mod` subcommand produces `blocked`, never a pass. When
@@ -250,6 +260,24 @@ and 64 KiB by default), machine roots become `<workspace>`, `<home>`, `<tmp>`,
 `<bin>` and `<sdk>` labels, timestamps and durations are masked, and `digest`
 is the SHA-256 of the canonical evidence. A `failed` or `timeout` result exits
 `1`; a `blocked` result exits `0` because the command itself ran correctly.
+
+## launcher
+
+```sh
+horizon-port launcher [versions|instance-list|mods-list|mods-check]
+                      [--installed] [--launcher <path>] [--timeout <ms>] [--json]
+```
+
+Runs a read-only `horizon-launcher` inspection command (`versions`,
+`instance list`, `mods list` or `mods check`, with `--json`) through
+`runHorizonLauncherCommand()` and prints deterministic evidence
+(`schemaVersion: 1`, `kind: "horizon-port-launcher-evidence"`). `--installed`
+applies to `versions`. `--launcher` overrides the launcher executable and
+`--timeout` is in milliseconds. `--trust-native-code` is never passed.
+
+Output normalization, bounding, digest calculation and exit codes match
+`build`: a missing launcher returns `status: "blocked"` and exits `0`, while
+`failed` and `timeout` exit `1`.
 
 ## validate-layout
 

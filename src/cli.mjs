@@ -21,8 +21,10 @@ import {
   probeHorizonEnv,
   probeHorizonEnvToText,
   runHorizonModCommand,
+  runHorizonLauncherCommand,
   buildEvidenceToText,
   BUILD_ACTIONS,
+  LAUNCHER_ACTIONS,
   validateHmodLayout,
   hmodLayoutToText,
   readWasmSections,
@@ -64,11 +66,16 @@ Commands:
       uses TLS 1.3 or later and one request per source.
   env [--game <dir>] [--no-versions] [--json]
       Probe the local Horizon environment and toolchain.
-  build [build|check] [--mod <file>] [--wasm] [--kind <kind>] [--cargo <path>]
-        [--timeout <ms>] [--json]
-      Run cargo horizon-mod build or check with a timeout and print
-      deterministic evidence. A missing cargo horizon-mod subcommand is
-      reported as blocked, never as a pass.
+  build [build|check|hooks|fits|sdk-diff|use-jar] [--mod <file>] [--wasm] [--kind <kind>]
+        [--query <text>] [--all] [--build <name>] [--from <build>] [--to <build>]
+        [--jar <path>] [--take <prefix>] [--cargo <path>] [--timeout <ms>] [--json]
+      Run cargo horizon-mod build, check, hooks, fits, sdk-diff or use-jar with a
+      timeout and print deterministic evidence. A missing cargo horizon-mod
+      subcommand is reported as blocked, never as a pass.
+  launcher [versions|instance-list|mods-list|mods-check] [--installed]
+           [--launcher <path>] [--timeout <ms>] [--json]
+      Run a read-only horizon-launcher inspection command with a timeout and
+      print deterministic evidence. Never passes --trust-native-code.
   validate-layout <path> [--json]
       Validate a .hmod package layout: manifest, paths, native/wasm markers,
       icon limits and install target. Does not read mod.wasm or run the mod.
@@ -123,9 +130,9 @@ function parseOptions(args, { value = [], boolean = [] } = {}) {
         val = args[i];
         if (val === undefined) throw new UsageError(`missing value for --${name}`);
       }
-      if (name === 'root') {
-        values.root = values.root ?? [];
-        values.root.push(val);
+      if (name === 'root' || name === 'build' || name === 'take') {
+        values[name] = values[name] ?? [];
+        values[name].push(val);
       } else {
         values[name] = val;
       }
@@ -354,14 +361,21 @@ async function run(argv) {
 
   if (command === 'build') {
     const { positional, values, flags } = parseOptions(rest, {
-      value: ['mod', 'kind', 'cargo', 'timeout'],
-      boolean: ['json', 'wasm'],
+      value: ['mod', 'kind', 'query', 'build', 'from', 'to', 'jar', 'take', 'cargo', 'timeout'],
+      boolean: ['json', 'wasm', 'all'],
     });
     const action = positional[0] ?? 'build';
-    if (!BUILD_ACTIONS.includes(action)) throw new UsageError(`build: unknown action "${action}" (expected build or check)`);
+    if (!BUILD_ACTIONS.includes(action)) {
+      throw new UsageError(`build: unknown action "${action}" (expected ${BUILD_ACTIONS.join(', ')})`);
+    }
     if (positional.length > 1) throw new UsageError('build: expected at most one action');
     if (action === 'check' && !values.mod) throw new UsageError('build check: missing --mod <file.hmod>');
-    if (action === 'build' && values.mod) throw new UsageError('build: --mod only applies to check');
+    if (action === 'build' && values.mod) throw new UsageError('build: --mod only applies to check or fits');
+    if (action === 'hooks' && !values.query) throw new UsageError('build hooks: missing --query <text>');
+    if (action === 'sdk-diff' && (!values.from || !values.to)) {
+      throw new UsageError('build sdk-diff: missing --from <build> and --to <build>');
+    }
+    if (action === 'use-jar' && !values.jar) throw new UsageError('build use-jar: missing --jar <path>');
     let timeout;
     if (values.timeout !== undefined) {
       timeout = Number(values.timeout);
@@ -372,7 +386,41 @@ async function run(argv) {
       modPath: values.mod ?? null,
       wasm: flags.has('wasm'),
       kind: values.kind ?? null,
+      query: values.query ?? null,
+      all: flags.has('all'),
+      builds: values.build ?? [],
+      fromBuild: values.from ?? null,
+      toBuild: values.to ?? null,
+      jarPath: values.jar ?? null,
+      take: values.take ?? [],
       cargoPath: values.cargo ?? null,
+      timeout,
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(buildEvidenceToText(result));
+    if (result.status === 'failed' || result.status === 'timeout') process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'launcher') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['launcher', 'timeout'],
+      boolean: ['json', 'installed'],
+    });
+    const action = positional[0] ?? 'mods-list';
+    if (!LAUNCHER_ACTIONS.includes(action)) {
+      throw new UsageError(`launcher: unknown action "${action}" (expected ${LAUNCHER_ACTIONS.join(', ')})`);
+    }
+    if (positional.length > 1) throw new UsageError('launcher: expected at most one action');
+    let timeout;
+    if (values.timeout !== undefined) {
+      timeout = Number(values.timeout);
+      if (!Number.isInteger(timeout) || timeout < 1) throw new UsageError('launcher: --timeout must be a positive integer');
+    }
+    const result = runHorizonLauncherCommand({
+      action,
+      installed: flags.has('installed'),
+      launcherPath: values.launcher ?? null,
       timeout,
     });
     if (flags.has('json')) emitJson(result);

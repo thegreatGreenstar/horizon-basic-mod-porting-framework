@@ -46,13 +46,18 @@ real mods into the framework repository.
    `--json` when a readable report is useful. Save the JSON result outside
    generated reports or reference its path and hash. A check that did not run is
    recorded as not run. `horizon-port build check --mod <file> --json` wraps the
-   same command with a timeout.
+   same command with a timeout. When `cargo horizon-mod` is installed, you can
+   also reuse its deterministic inspection commands via `horizon-port build`:
+   `hooks --query <text> [--all]`, `fits [--mod <file>] [--build <name>]`,
+   `sdk-diff --from <build> --to <build>`, and `use-jar --jar <path>
+   [--take <prefix>]`.
 
 6. Install and run only in a controlled workspace or game folder. Content and
    wasm `.hmod` files go in the game folder's `horizon-mods/` directory, native
    mod sources go in `horizon-native-mods/`, and enable lines use
    `mod.<id>:true` in `horizon-mods.txt` [HORIZON-INSTALL]. Use
-   `horizon-launcher mods list --json` or the documented launcher commands for
+   `horizon-launcher mods list --json` (or `horizon-port launcher mods-list
+   --json`, `mods-check`, `versions`, `instance-list`) for read-only
    observation when available [HORIZON-LAUNCHER].
 
 7. Native mods run unsandboxed. Use `--trust-native-code` only when the host
