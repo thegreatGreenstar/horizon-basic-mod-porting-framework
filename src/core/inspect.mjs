@@ -1,0 +1,793 @@
+// Mod metadata, licence classification, content scanning and source inspection.
+// Internal module of src/core.mjs. Import public symbols from '../core.mjs'.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { NESTED_ARCHIVE_MAX_DEPTH, extractArchiveToTemp, materialize, resolveArchiveLimits } from './archive.mjs';
+import { INSPECTION_KIND, RESULT_SCHEMA_VERSION, comparePaths, exists, readJson, readText, relative, sortedObjectEntries, walkFiles } from './shared.mjs';
+import { parseTomlLite } from './toml.mjs';
+
+export function resourceRoot(root) {
+  for (const candidate of ['src/main/resources', 'src/client/resources', 'src/main/resource', 'resources']) {
+    const full = path.join(root, candidate);
+    if (exists(full)) return full;
+  }
+  return root;
+}
+
+function firstExisting(root, candidates) {
+  for (const candidate of candidates) {
+    const full = path.join(root, candidate);
+    if (exists(full)) return full;
+  }
+  return null;
+}
+
+export function asText(value) {
+  if (value == null) return null;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
+function asLicense(value) {
+  if (value == null) return null;
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    const parts = value.map(asLicense).filter(Boolean);
+    return parts.length ? parts.join(', ') : null;
+  }
+  if (typeof value === 'object') return asText(value.name ?? value.id ?? value.url);
+  return String(value);
+}
+
+function asVersionSpec(value) {
+  if (value == null) return '*';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(asVersionSpec).join(', ');
+  if (typeof value === 'object') {
+    if (Array.isArray(value.any)) return value.any.map(asVersionSpec).join(' || ');
+    if (Array.isArray(value.all)) return value.all.map(asVersionSpec).join(' && ');
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+function addLoaderDependencies(meta, entries, { target = 'depends', optionalToRecommends = false } = {}) {
+  for (const raw of Array.isArray(entries) ? entries : entries == null ? [] : [entries]) {
+    const entry = typeof raw === 'string' ? { id: raw } : raw;
+    if (!entry || typeof entry !== 'object') continue;
+    const id = asText(entry.id ?? entry.modId);
+    if (!id) continue;
+    const spec = asVersionSpec(entry.versions ?? entry.versionRange ?? entry.version) || '*';
+    if (optionalToRecommends && String(entry.optional).toLowerCase() === 'true') meta.recommends[id] = spec;
+    else meta[target][id] = spec;
+  }
+}
+
+function addForgeDependencies(meta, entries) {
+  for (const entry of entries ?? []) {
+    const id = asText(entry.modId ?? entry.id);
+    if (!id) continue;
+    const spec = asVersionSpec(entry.versionRange ?? entry.version) || '*';
+    const type = String(entry.type ?? '').toLowerCase()
+      || (String(entry.mandatory ?? '').toLowerCase() === 'false' ? 'optional' : 'required');
+    if (type === 'optional') meta.recommends[id] = spec;
+    else if (type === 'incompatible') meta.breaks[id] = spec;
+    else if (type === 'discouraged') meta.discouraged[id] = spec;
+    else meta.depends[id] = spec;
+  }
+}
+
+function addTableDependencies(meta, table, target = 'depends') {
+  for (const [id, raw] of Object.entries(table ?? {})) {
+    if (!id) continue;
+    const entry = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : { version: raw };
+    const spec = asVersionSpec(entry.version) || '*';
+    if (target === 'depends' && String(entry.optional).toLowerCase() === 'true') meta.recommends[id] = spec;
+    else meta[target][id] = spec;
+  }
+}
+
+function mixinConfigs(value) {
+  const out = [];
+  for (const entry of Array.isArray(value) ? value : value == null ? [] : [value]) {
+    if (typeof entry === 'string') out.push(entry);
+    else if (entry && typeof entry === 'object' && entry.config) out.push(entry.config);
+  }
+  return out.filter(Boolean);
+}
+
+function accessWidenerText(value) {
+  if (value == null) return null;
+  if (Array.isArray(value)) return value.map(asText).filter(Boolean).join(', ') || null;
+  return asText(value);
+}
+
+const FORGE_COREMOD_SERVICE = 'META-INF/services/cpw.mods.modlauncher.api.ITransformationService';
+
+function readForgeCoreModSignals(resRoot) {
+  const signals = [];
+  const manifest = firstExisting(resRoot, ['META-INF/MANIFEST.MF']);
+  if (manifest) {
+    for (const line of (readText(manifest) || '').split(/\r?\n/)) {
+      const match = line.match(/^(FMLCorePlugin|FMLCorePluginContainsFMLMod)\s*:\s*(.+)$/i);
+      if (match) signals.push(`META-INF/MANIFEST.MF ${match[1]}=${match[2].trim()}`);
+    }
+  }
+  if (exists(path.join(resRoot, 'META-INF/coremods.json'))) signals.push('META-INF/coremods.json');
+  if (exists(path.join(resRoot, FORGE_COREMOD_SERVICE))) signals.push(FORGE_COREMOD_SERVICE);
+  if (exists(path.join(resRoot, 'coremods'))) signals.push('coremods/');
+  return signals.sort();
+}
+
+// Manifest files the toolkit recognizes. Loaders are ordered by how specific
+// their metadata is: a Horizon package first, then Fabric, Quilt, NeoForge and
+// Forge. Legacy Forge (mcmod.info) and LiteLoader (litemod.json) are not read:
+// both stop at Minecraft 1.12.2, below the 1.21 floor of Horizon's port
+// pipeline. See docs/upstream.md.
+export const MANIFEST_FILES = [
+  { loader: 'horizon', path: 'horizon-mod.toml' },
+  { loader: 'fabric', path: 'fabric.mod.json' },
+  { loader: 'quilt', path: 'quilt.mod.json' },
+  { loader: 'neoforge', path: 'META-INF/neoforge.mods.toml' },
+  { loader: 'forge', path: 'META-INF/mods.toml' },
+];
+
+function emptyModMetadata() {
+  return {
+    loader: null,
+    id: null,
+    name: null,
+    version: null,
+    license: null,
+    environment: null,
+    entrypoints: {},
+    depends: {},
+    recommends: {},
+    breaks: {},
+    discouraged: {},
+    mixinConfigs: [],
+    manifestPath: null,
+    manifests: [],
+    conflicts: [],
+    api: null,
+    side: null,
+    portedFrom: null,
+    accessWidener: null,
+    accessTransformer: null,
+    coreMods: [],
+    capabilities: [],
+  };
+}
+
+function readOneManifest(resRoot, candidate) {
+  const meta = emptyModMetadata();
+  meta.loader = candidate.loader;
+  meta.manifestPath = path.join(resRoot, candidate.path);
+
+  if (candidate.loader === 'horizon') {
+    const toml = parseTomlLite(readText(meta.manifestPath) || '');
+    const first = toml.mods[0] ?? {};
+    meta.id = asText(toml.top.id ?? first.modId);
+    meta.name = asText(toml.top.name ?? first.displayName);
+    meta.version = asText(toml.top.version ?? first.version);
+    meta.license = asLicense(toml.top.license);
+    meta.environment = asText(toml.top.side);
+    meta.api = asText(toml.top.api);
+    meta.side = asText(toml.top.side);
+    meta.portedFrom = toml.top.ported_from ?? toml.tables.ported_from ?? null;
+    meta.loaderVersion = asText(toml.top.api);
+    meta.capabilities = Array.isArray(toml.top.capabilities) ? toml.top.capabilities.map(asText).filter(Boolean) : [];
+    addTableDependencies(meta, toml.tables.dependencies);
+    addTableDependencies(meta, toml.tables.incompatible, 'breaks');
+    addTableDependencies(meta, toml.tables.discouraged, 'discouraged');
+  } else if (candidate.loader === 'fabric') {
+    const json = readJson(meta.manifestPath) || {};
+    meta.id = asText(json.id);
+    meta.name = asText(json.name);
+    meta.version = asText(json.version);
+    meta.license = asLicense(json.license);
+    meta.environment = asText(json.environment);
+    meta.entrypoints = json.entrypoints ?? {};
+    meta.depends = json.depends ?? {};
+    meta.recommends = json.recommends ?? {};
+    meta.breaks = json.breaks ?? {};
+    meta.accessWidener = accessWidenerText(json.accessWidener);
+    meta.mixinConfigs = mixinConfigs(json.mixins);
+    meta.loaderVersion = json.depends?.fabricloader ?? null;
+  } else if (candidate.loader === 'quilt') {
+    const json = readJson(meta.manifestPath) || {};
+    const loader = json.quilt_loader ?? {};
+    meta.id = asText(loader.id);
+    meta.name = asText(loader.metadata?.name);
+    meta.version = asText(loader.version);
+    meta.license = asLicense(loader.metadata?.license);
+    meta.environment = asText(json.minecraft?.environment);
+    meta.entrypoints = loader.entrypoints ?? {};
+    meta.accessWidener = accessWidenerText(json.access_widener);
+    meta.mixinConfigs = mixinConfigs(json.mixin);
+    addLoaderDependencies(meta, loader.depends, { optionalToRecommends: true });
+    addLoaderDependencies(meta, loader.breaks, { target: 'breaks' });
+    meta.loaderVersion = meta.depends.quilt_loader ?? null;
+  } else {
+    const toml = parseTomlLite(readText(meta.manifestPath) || '');
+    const first = toml.mods[0] ?? {};
+    meta.id = asText(first.modId);
+    meta.name = asText(first.displayName);
+    meta.version = asText(first.version);
+    meta.license = asLicense(toml.top.license);
+    meta.loaderVersion = asText(toml.top.loaderVersion);
+    addForgeDependencies(meta, toml.dependencies);
+    meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
+    const declaredTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
+    meta.accessTransformer = declaredTransformer
+      ?? (exists(path.join(resRoot, 'META-INF/accesstransformer.cfg')) ? 'META-INF/accesstransformer.cfg' : null);
+    meta.coreMods = readForgeCoreModSignals(resRoot);
+  }
+  return meta;
+}
+
+function relativeManifestPath(resRoot, meta) {
+  return meta.manifestPath ? relative(resRoot, meta.manifestPath) : null;
+}
+
+function mergeDependencyField(parsed, resRoot, field, conflicts) {
+  const byId = new Map();
+  for (const meta of parsed) {
+    for (const [id, value] of Object.entries(meta[field] ?? {})) {
+      if (!id) continue;
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push({ loader: meta.loader, path: relativeManifestPath(resRoot, meta), value });
+    }
+  }
+  const merged = {};
+  for (const id of [...byId.keys()].sort()) {
+    const entries = byId.get(id);
+    merged[id] = entries[0].value;
+    if (new Set(entries.map((entry) => JSON.stringify(entry.value))).size > 1) {
+      conflicts.push({ field, id, values: entries });
+    }
+  }
+  return merged;
+}
+
+function mergeIdentityField(parsed, resRoot, field, conflicts) {
+  const entries = parsed
+    .filter((meta) => meta[field] != null)
+    .map((meta) => ({ loader: meta.loader, path: relativeManifestPath(resRoot, meta), value: meta[field] }));
+  if (entries.length > 1 && new Set(entries.map((entry) => JSON.stringify(entry.value))).size > 1) {
+    conflicts.push({ field, values: entries });
+  }
+}
+
+export function readModMetadata(resRoot) {
+  const parsed = MANIFEST_FILES
+    .filter((candidate) => exists(path.join(resRoot, candidate.path)))
+    .map((candidate) => readOneManifest(resRoot, candidate));
+  const primary = parsed[0] ?? null;
+  const meta = primary ? { ...emptyModMetadata(), ...primary } : emptyModMetadata();
+  const conflicts = [];
+
+  for (const field of ['depends', 'recommends', 'breaks', 'discouraged']) {
+    meta[field] = mergeDependencyField(parsed, resRoot, field, conflicts);
+  }
+  mergeIdentityField(parsed, resRoot, 'id', conflicts);
+  mergeIdentityField(parsed, resRoot, 'version', conflicts);
+  meta.mixinConfigs = [...new Set(parsed.flatMap((entry) => entry.mixinConfigs ?? []))].sort();
+  meta.coreMods = [...new Set(parsed.flatMap((entry) => entry.coreMods ?? []))].sort();
+  meta.accessTransformer = parsed.map((entry) => entry.accessTransformer).find(Boolean) ?? null;
+  meta.manifests = parsed.map((entry) => ({
+    loader: entry.loader,
+    path: relativeManifestPath(resRoot, entry),
+    id: entry.id,
+    version: entry.version,
+  }));
+  const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  conflicts.sort((a, b) => (a.field === b.field
+    ? compareText(String(a.id ?? ''), String(b.id ?? ''))
+    : compareText(a.field, b.field)));
+  meta.conflicts = conflicts;
+
+  // A few mods ship a META-INF/MANIFEST.MF with a license even without a loader file.
+  if (!meta.license) {
+    const manifest = firstExisting(resRoot, ['META-INF/MANIFEST.MF']);
+    if (manifest) {
+      const line = (readText(manifest) || '').split(/\r?\n/).find((l) => /^License/i.test(l));
+      if (line) meta.license = line.split(':').slice(1).join(':').trim();
+    }
+  }
+  return meta;
+}
+
+// Licence classification is a workflow hint, not legal advice. It maps a
+// manifest licence string to one row of the matrix in docs/policy.md so reports,
+// plans and skills can show the evidence sources and publication gate that
+// apply. Unknown and ambiguous values fall back to restrictive handling.
+const LICENSE_EVIDENCE_ORDER = [
+  'source',
+  'jar-metadata',
+  'resource-files',
+  'runtime-oracle',
+  'runtime-observation',
+  'public-docs',
+  'logs',
+  'scenario-outputs',
+];
+
+const LICENSE_POLICIES = {
+  permissive: {
+    label: 'Permissive open source',
+    automation: 'strongest automation and source mapping',
+    evidenceSources: ['source', 'jar-metadata', 'resource-files', 'runtime-oracle', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publish with attribution, the original licence terms and ported_from',
+    publishable: true,
+    cleanRoom: false,
+    note: 'Source may be read for requirements. Reimplement cleanly and keep the notice.',
+  },
+  copyleft: {
+    label: 'Copyleft open source',
+    automation: 'strong automation and source mapping',
+    evidenceSources: ['source', 'jar-metadata', 'resource-files', 'runtime-oracle', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publish only with the required source, notices and licence terms, or with permission',
+    publishable: true,
+    cleanRoom: false,
+    note: 'Check licence obligations before distributing the port.',
+  },
+  'all-rights-reserved': {
+    label: 'All rights reserved',
+    automation: 'black-box support',
+    evidenceSources: ['jar-metadata', 'resource-files', 'runtime-observation', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publication checkpoint: publish only an independently written port after a legal check and permission review',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Do not copy code. Recover behaviour from observation and public docs.',
+  },
+  'no-derivatives': {
+    label: 'No derivatives',
+    automation: 'triage and private research only',
+    evidenceSources: ['jar-metadata', 'resource-files', 'runtime-observation', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publication checkpoint: never publish without written permission from the rightsholder',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Observe and record requirements only. Do not create a derivative without permission.',
+  },
+  'non-commercial': {
+    label: 'Non-commercial',
+    automation: 'triage and private research only',
+    evidenceSources: ['jar-metadata', 'resource-files', 'runtime-observation', 'public-docs', 'logs', 'scenario-outputs'],
+    publication: 'publication checkpoint: never publish for a commercial purpose without written permission; confirm the non-commercial terms',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Observe and record requirements only. Do not publish under non-commercial terms without permission.',
+  },
+  unknown: {
+    label: 'Unknown or unclear licence',
+    automation: 'metadata and observed behaviour only',
+    evidenceSources: ['jar-metadata', 'public-docs', 'runtime-observation'],
+    publication: 'publication checkpoint: verify the licence and record the maintainer decision before publishing',
+    publishable: false,
+    cleanRoom: true,
+    note: 'Treat as all rights reserved until the licence is verified.',
+  },
+};
+
+// Most restrictive first. A compound licence expression is read
+// conservatively: the most restrictive recognizable term decides the tier.
+const LICENSE_TIER_ORDER = ['no-derivatives', 'non-commercial', 'all-rights-reserved', 'unknown', 'copyleft', 'permissive'];
+
+function licenseTerms(text) {
+  const terms = new Set();
+  if (!text) return terms;
+  if (/(?:^|[^a-z0-9])(?:nd|no-?deriv(?:ative)?s?|non-?deriv)/.test(text)) terms.add('no-derivatives');
+  if (/(?:^|[^a-z0-9])(?:nc|non-?commercial)/.test(text)) terms.add('non-commercial');
+  if (/all rights reserved|any rights reserved|proprietary|closed[- ]source|unlicen[cs]ed|\barr\b|no licen[cs]e/.test(text)) terms.add('all-rights-reserved');
+  if (/(?:^|[^a-z0-9])(?:unknown|unclear|custom|other)\b|see licen[cs]e|licen[cs]e (?:file|text)\b|licen[cs]eref|\bbusl\b|business source|elastic-2/.test(text)) terms.add('unknown');
+  if (/gpl|agpl|mpl|epl|cddl|eupl|\bosl\b|cc[- ]by[- ]sa|share[- ]alike|copyleft|cecill|artistic|\bofl\b/.test(text)) terms.add('copyleft');
+  if (/mit|apache|bsd|isc|unlicen[cs]e|cc0|cc[- ]by\b|zlib|bsl-1\.0|0bsd|x11|wtfpl|ms-pl|public domain|postgresql|python-2/.test(text)) terms.add('permissive');
+  return terms;
+}
+
+function licenseTier(terms) {
+  for (const tier of LICENSE_TIER_ORDER) {
+    if (terms.has(tier)) return tier;
+  }
+  return 'unknown';
+}
+
+export function classifyLicense(value) {
+  const raw = asLicense(value);
+  const text = String(raw ?? '').trim().toLowerCase();
+  const terms = licenseTerms(text);
+  const tier = licenseTier(terms);
+  const policy = LICENSE_POLICIES[tier];
+  const notes = [policy.note];
+  if (!text) notes.push('No licence metadata was found.');
+  if (terms.size > 1) notes.push(`Compound licence text matched ${[...terms].sort().join(', ')}; the most restrictive term decides the tier.`);
+  if (tier === 'unknown' && text) notes.push('The licence text was not recognized. Ask the maintainer before publishing.');
+  return {
+    license: raw ?? null,
+    tier,
+    label: policy.label,
+    matched: [...terms].sort(),
+    automation: policy.automation,
+    evidenceSources: [...policy.evidenceSources].sort((a, b) => LICENSE_EVIDENCE_ORDER.indexOf(a) - LICENSE_EVIDENCE_ORDER.indexOf(b)),
+    publication: policy.publication,
+    publishable: policy.publishable,
+    cleanRoom: policy.cleanRoom,
+    hints: notes,
+  };
+}
+
+export function normalizePortedFrom(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const fields = {};
+  for (const key of ['id', 'version', 'license', 'url']) {
+    const text = asText(value[key]);
+    if (text) fields[key] = text;
+  }
+  return Object.keys(fields).length ? fields : null;
+}
+
+export function missingPortedFromFields(portedFrom) {
+  return ['id', 'version', 'license', 'url'].filter((key) => !portedFrom?.[key]);
+}
+
+export function readMixinConfigs(resRoot, metadata) {
+  const configs = [];
+  const seen = new Set();
+
+  const add = (configPath, source) => {
+    if (!configPath) return;
+    const clean = String(configPath).replace(/^\/+/, '');
+    const full = path.join(resRoot, clean);
+    if (!exists(full) || seen.has(full)) return;
+    seen.add(full);
+    const json = readJson(full) || {};
+    const classes = [];
+    for (const key of ['mixins', 'client', 'server']) {
+      for (const entry of json[key] ?? []) classes.push({ name: entry, env: key });
+    }
+    configs.push({
+      path: relative(resRoot, full),
+      source,
+      package: json.package ?? null,
+      required: json.required ?? null,
+      plugin: json.plugin ?? null,
+      compatibilityLevel: json.compatibilityLevel ?? null,
+      mixins: classes,
+    });
+  };
+
+  for (const config of metadata.mixinConfigs ?? []) add(config, 'manifest');
+
+  // Also catch configs the manifest forgot to list.
+  walkFiles(resRoot, (file) => {
+    const base = path.basename(file);
+    if (/\.mixins\.json$/i.test(base) || /^mixins\..*\.json$/i.test(base)) add(relative(resRoot, file), 'discovered');
+  }, { skipDirs: ['.git', 'build', 'target', '.gradle'] });
+
+  return configs;
+}
+
+const ASSET_CATEGORIES = ['models', 'textures', 'lang', 'blockstates', 'sounds', 'shaders', 'particles', 'font', 'atlases'];
+const DATA_CATEGORIES = ['recipes', 'recipe', 'loot_tables', 'loot_table', 'tags', 'worldgen', 'advancements', 'advancement', 'functions', 'structures', 'dimension', 'damage_type', 'enchantment'];
+
+function categorize(relPath) {
+  const parts = relPath.split('/');
+  // assets/<ns>/<category>/... or data/<ns>/<category>/...
+  const category = parts[2] ?? 'other';
+  return category;
+}
+
+export function scanContent(resRoot) {
+  const assets = { total: 0, byCategory: {}, namespaces: new Set() };
+  const data = { total: 0, byCategory: {}, namespaces: new Set() };
+  const files = [];
+
+  for (const kind of ['assets', 'data']) {
+    const dir = path.join(resRoot, kind);
+    if (!exists(dir)) continue;
+    const bucket = kind === 'assets' ? assets : data;
+    walkFiles(dir, (file) => {
+      const rel = relative(resRoot, file);
+      const parts = rel.split('/');
+      if (parts[1]) bucket.namespaces.add(parts[1]);
+      const category = categorize(rel);
+      bucket.byCategory[category] = (bucket.byCategory[category] ?? 0) + 1;
+      bucket.total += 1;
+      if (files.length < 500) files.push(rel);
+    });
+  }
+
+  assets.namespaces = [...assets.namespaces].sort();
+  data.namespaces = [...data.namespaces].sort();
+  return { assets, data, files };
+}
+
+export function scanClasses(root, sourceType, nestedRoots = []) {
+  const byPackage = {};
+  const origins = [];
+  let total = 0;
+  const scan = (base, origin, want) => {
+    const originByPackage = {};
+    let originTotal = 0;
+    walkFiles(base, (file) => {
+      if (!want.test(file)) return;
+      originTotal += 1;
+      total += 1;
+      const rel = relative(base, file);
+      const parts = rel.split('/');
+      const pkg = parts.slice(0, Math.max(0, parts.length - 1)).join('.') || '(root)';
+      byPackage[pkg] = (byPackage[pkg] ?? 0) + 1;
+      if (origin) originByPackage[pkg] = (originByPackage[pkg] ?? 0) + 1;
+    });
+    if (origin) origins.push({ origin, total: originTotal, byPackage: Object.fromEntries(sortedObjectEntries(originByPackage)) });
+  };
+  scan(root, null, sourceType === 'archive' ? /\.class$/ : /\.(java|kt)$/);
+  for (const nested of nestedRoots) scan(nested.root, nested.origin, /\.class$/);
+  origins.sort((a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0));
+  return { total, byPackage: Object.fromEntries(sortedObjectEntries(byPackage)), origins };
+}
+
+const EVENT_PATTERNS = [
+  { kind: 'fabric-event', re: /\b(ClientTickEvents|ServerTickEvents|HudRenderCallback|WorldRenderEvents|ScreenEvents|KeyBindingHelper|PayloadTypeRegistry|ServerPlayConnectionEvents|PlayerBlockBreakEvents)\b/ },
+  { kind: 'neoforge-event', re: /\b(SubscribeEvent|@EventBusSubscriber|EventBusSubscriber|ClientTickEvent|ServerTickEvent|TickEvent|RenderLevelStageEvent|RegisterKeyMappingsEvent|RegisterGuiLayersEvent|RegisterEvent|FMLCommonSetupEvent|FMLClientSetupEvent|BuildCreativeModeTabContentsEvent|RegisterCapabilitiesEvent|ModLifecycleEvent|PlayerEvent|LevelEvent)\b/ },
+  { kind: 'entrypoint', re: /\b(ClientModInitializer|ModInitializer|DedicatedServerModInitializer|PreLaunchEntrypoint|QuiltModInitializer)\b/ },
+  { kind: 'entrypoint', re: /(@Mod\b|ModLoadingContext|FMLModContainer|net\.minecraftforge\.fml|net\.neoforged\.fml)/ },
+  { kind: 'registry', re: /\b(Registry\.register|Registries\.|DeferredRegister|BlockEntityType|EntityType|Item\.Properties)\b/ },
+  { kind: 'config', re: /\b(YACL|YetAnotherConfigLib|ConfigScreen|ClothConfig|ConfigBuilder|ConfigManager)\b/ },
+  { kind: 'keybind', re: /\b(KeyMapping|KeyBinding)\b/ },
+  { kind: 'render', re: /\b(GuiGraphics|PoseStack|MultiBufferSource|RenderType|ShaderInstance|RenderSystem)\b/ },
+  { kind: 'sodium', re: /\b(Sodium|Embeddium|Iris|OptiFine)\b/ },
+  { kind: 'command', re: /\b(CommandRegistrationCallback|CommandDispatcher|LiteralArgumentBuilder|registerCommands|@command|SimpleCommand)\b/ },
+  { kind: 'network', re: /\b(PayloadTypeRegistry|ServerPlayNetworking|ClientPlayNetworking|CustomPacketPayload|SimpleChannel|NetworkRegistry|PayloadCodec)\b/ },
+  { kind: 'accesswidener', re: /\b(AccessWidener|accessWidener|ClassTweaker)\b/ },
+];
+
+const RISK_PATTERNS = [
+  { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher|IFMLLoadingPlugin|ITransformationService|FMLCorePlugin)\b/ },
+  { kind: 'jni-native', re: /\b(System\.loadLibrary|System\.load\(|JNIEnv|com\.sun\.jna|Native\.load)\b/ },
+  { kind: 'jvm-internals', re: /\b(sun\.misc\.Unsafe|java\.lang\.instrument|URLClassLoader|defineClass)\b/ },
+  { kind: 'reflection', re: /\b(java\.lang\.reflect|Class\.forName|getDeclaredField|setAccessible)\b/ },
+];
+
+const MIXIN_INJECTOR_KINDS = [
+  'Inject', 'Redirect', 'ModifyArg', 'ModifyArgs', 'ModifyVariable',
+  'ModifyConstant', 'Overwrite', 'WrapOperation', 'WrapWithCondition',
+];
+
+// Slice a parenthesised call from openIndex, ignoring parentheses inside
+// string literals so descriptors such as "Lnet/minecraft/Gui;render()V" work.
+function readBalancedCall(text, openIndex) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (!depth) return text.slice(openIndex + 1, i);
+    }
+  }
+  return text.slice(openIndex + 1);
+}
+
+function lineNumberAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) if (text[i] === '\n') line += 1;
+  return line;
+}
+
+function quotedStrings(text) {
+  return [...String(text ?? '').matchAll(/"([^"]*)"/g)].map((match) => match[1]);
+}
+
+function compareInjectors(a, b) {
+  return comparePaths(a.file, b.file)
+    || a.line - b.line
+    || comparePaths(a.kind, b.kind)
+    || comparePaths(a.at ?? '', b.at ?? '')
+    || comparePaths(a.atTarget ?? '', b.atTarget ?? '')
+    || comparePaths(a.methods.join(','), b.methods.join(','));
+}
+
+// Read Mixin annotations from the whole file text so annotations split over
+// several lines keep their method and @At values. Only annotation arguments
+// are recorded; no third-party code is copied.
+function scanMixinAnnotations(text, rel) {
+  const mixins = [];
+  const injectors = [];
+  const pattern = new RegExp(`@(Mixin|${MIXIN_INJECTOR_KINDS.join('|')})\\b`, 'g');
+  let match;
+  while ((match = pattern.exec(text))) {
+    const kind = match[1];
+    const line = lineNumberAt(text, match.index);
+    let cursor = match.index + match[0].length;
+    let args = '';
+    const open = text.slice(cursor).match(/^\s*\(/);
+    if (open) {
+      const openIndex = cursor + open[0].length - 1;
+      args = readBalancedCall(text, openIndex);
+      cursor = openIndex + args.length + 2;
+    }
+    if (kind === 'Mixin') {
+      const target = args.match(/([A-Za-z0-9_$.]+)\.class/);
+      if (target) mixins.push({ target: target[1], file: rel, line });
+    } else {
+      const method = args.match(/\bmethod\s*=\s*(\{[^}]*\}|"[^"]*")/);
+      const atMatch = args.match(/(?:@\s*)?(?:[A-Za-z0-9_$.]+\.)?At\s*\(/);
+      let at = null;
+      let atTarget = null;
+      if (atMatch) {
+        const atArgs = readBalancedCall(args, atMatch.index + atMatch[0].length - 1);
+        at = atArgs.match(/\bvalue\s*=\s*"([A-Z_]+)"/)?.[1]
+          ?? atArgs.match(/"([A-Z_]+)"/)?.[1]
+          ?? null;
+        atTarget = atArgs.match(/\btarget\s*=\s*"([^"]*)"/)?.[1] ?? null;
+      }
+      injectors.push({ kind, methods: quotedStrings(method?.[1]), at, atTarget, file: rel, line });
+    }
+    pattern.lastIndex = cursor;
+  }
+  return { mixins, injectors };
+}
+
+function summarizeInjectors(injectors) {
+  const byKind = {};
+  for (const injector of injectors) byKind[injector.kind] = (byKind[injector.kind] ?? 0) + 1;
+  return {
+    total: injectors.length,
+    byKind: Object.fromEntries(Object.entries(byKind).sort(([a], [b]) => comparePaths(a, b))),
+    targets: [...new Set(injectors.flatMap((injector) => injector.methods))].sort(comparePaths),
+    at: [...new Set(injectors.map((injector) => injector.at).filter(Boolean))].sort(comparePaths),
+  };
+}
+
+export function scanSource(root) {
+  const imports = new Set();
+  const events = [];
+  const signals = [];
+  const mixinTargets = [];
+  const injectors = [];
+  let javaFiles = 0;
+  let kotlinFiles = 0;
+
+  walkFiles(root, (file) => {
+    if (!/\.(java|kt)$/.test(file)) return;
+    if (/\.java$/.test(file)) javaFiles += 1;
+    else kotlinFiles += 1;
+    const rel = relative(root, file);
+    const lines = (readText(file) || '').split(/\r?\n/);
+    lines.forEach((line, i) => {
+      const imp = line.match(/^\s*import\s+([A-Za-z0-9_.*]+)\s*;?/);
+      if (imp) imports.add(imp[1]);
+      for (const pattern of EVENT_PATTERNS) {
+        const m = line.match(pattern.re);
+        if (m) events.push({ kind: pattern.kind, match: m[0], file: rel, line: i + 1 });
+      }
+      for (const risk of RISK_PATTERNS) {
+        const m = line.match(risk.re);
+        if (m) signals.push({ kind: risk.kind, match: m[0], file: rel, line: i + 1 });
+      }
+    });
+    const scanned = scanMixinAnnotations(lines.join('\n'), rel);
+    mixinTargets.push(...scanned.mixins);
+    injectors.push(...scanned.injectors);
+    for (const injector of scanned.injectors) {
+      events.push({
+        kind: 'inject',
+        match: injector.kind,
+        method: injector.methods.join('|'),
+        at: injector.at,
+        file: rel,
+        line: injector.line,
+      });
+    }
+  });
+
+  const annotations = {};
+  if (mixinTargets.length) annotations.mixin = mixinTargets.sort((a, b) => comparePaths(a.file, b.file) || a.line - b.line);
+  if (injectors.length) {
+    injectors.sort(compareInjectors);
+    annotations.inject = injectors.length;
+    annotations.injectors = injectors;
+    annotations.injectorSummary = summarizeInjectors(injectors);
+  }
+
+  return {
+    javaFiles,
+    kotlinFiles,
+    imports: [...imports].sort(),
+    annotations,
+    events: events.slice(0, 1000),
+    signals: signals.slice(0, 1000),
+  };
+}
+
+function listNestedJarFiles(root) {
+  const found = [];
+  walkFiles(root, (file) => {
+    if (path.extname(file).toLowerCase() !== '.jar') return;
+    found.push(relative(root, file));
+  });
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function collectNestedJars(root, limits, cleanups) {
+  const records = [];
+  const origins = [];
+  const visit = (baseRoot, prefix, depth) => {
+    for (const rel of listNestedJarFiles(baseRoot)) {
+      const label = prefix ? `${prefix}!/${rel}` : rel;
+      const jarDepth = depth + 1;
+      if (jarDepth > NESTED_ARCHIVE_MAX_DEPTH) {
+        records.push({
+          path: label,
+          depth: jarDepth,
+          skipped: true,
+          reason: `Nested jar depth ${jarDepth} exceeds the maximum depth of ${NESTED_ARCHIVE_MAX_DEPTH}`,
+          metadata: null,
+          classes: null,
+        });
+        continue;
+      }
+      const tmp = extractArchiveToTemp(path.join(baseRoot, rel), limits);
+      cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+      const nestedResRoot = resourceRoot(tmp);
+      const metadata = readModMetadata(nestedResRoot);
+      if (metadata.manifestPath) metadata.manifestPath = relative(nestedResRoot, metadata.manifestPath);
+      records.push({ path: label, depth: jarDepth, skipped: false, metadata, classes: null });
+      origins.push({ origin: label, root: tmp });
+      visit(tmp, label, jarDepth);
+    }
+  };
+  visit(root, null, 0);
+  records.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { records, origins };
+}
+
+export function inspectMod(input, limitOverrides = {}) {
+  const mat = materialize(input, limitOverrides);
+  const nestedCleanups = [];
+  try {
+    const resRoot = resourceRoot(mat.root);
+    const metadata = readModMetadata(resRoot);
+    if (metadata.manifestPath) metadata.manifestPath = relative(resRoot, metadata.manifestPath);
+    const mixins = readMixinConfigs(resRoot, metadata);
+    const content = scanContent(resRoot);
+    const nested = collectNestedJars(mat.root, resolveArchiveLimits(limitOverrides), nestedCleanups);
+    const classes = scanClasses(mat.root, mat.sourceType, nested.origins);
+    const classOrigins = new Map((classes.origins ?? []).map((entry) => [entry.origin, {
+      total: entry.total,
+      byPackage: entry.byPackage,
+    }]));
+    const nestedJars = nested.records.map((record) => (record.skipped
+      ? record
+      : { ...record, classes: classOrigins.get(record.path) ?? { total: 0, byPackage: {} } }));
+    const source = scanSource(mat.root);
+    return {
+      schemaVersion: RESULT_SCHEMA_VERSION,
+      kind: INSPECTION_KIND,
+      input: path.resolve(String(input)),
+      sourceType: mat.sourceType,
+      resourceRoot: relative(mat.root, resRoot),
+      metadata,
+      mixins,
+      content,
+      classes,
+      nestedJars,
+      source,
+    };
+  } finally {
+    for (const cleanup of nestedCleanups.reverse()) cleanup();
+    mat.cleanup();
+  }
+}
+
