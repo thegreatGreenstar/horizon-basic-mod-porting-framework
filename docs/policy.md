@@ -180,6 +180,11 @@ server is a thin stdio wrapper over the same functions as the CLI. Network
 access is never implicit. Any future network feature must be explicit, opt-in
 and documented.
 
+The project aims to need no external dependencies to run, while benefiting from
+optional dependencies when present. See `docs/phase-5-dependencies.md` for the
+Phase 5 direction on fallbacks, in-project replacements and using external
+dependencies as optional alternatives and correctness oracles.
+
 ## Agent conduct
 
 - Issues are complete briefs following `docs/todo.md`. A leaf issue is one

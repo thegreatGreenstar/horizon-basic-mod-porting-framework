@@ -134,6 +134,7 @@ mod JARs. Read `docs/policy.md` for the full policy.
 | `docs/research-notes.md` | Research findings, URLs and open questions |
 | `docs/refs.md` | Stable reference keys for outside facts |
 | `docs/policy.md` | Licence, clean-room, evidence and dependency policy |
+| `docs/phase-5-dependencies.md` | Phase 5 direction for optional dependencies, fallbacks and in-project versions |
 | `docs/parity-plan-schema.md` | Parity plan and comparison schema, digest and stale-plan rules |
 | `docs/cli.md` | CLI commands, JSON contracts, path rules and exit codes |
 | `docs/todo.md` | Issue roadmap contract and hierarchy |

@@ -115,6 +115,9 @@ Each sector has subsector issues with leaf tasks. A leaf names its files,
 references, probe data where needed, ordered plan, proof commands and the
 source checks that changed the plan.
 
+Future epics and Phase 5 work that add fallbacks or replace external
+dependencies with in-project versions follow `docs/phase-5-dependencies.md`.
+
 ## Keeping the issue tree in sync
 
 `scripts/sync-issues.mjs` is the only thing that creates or updates the roadmap
