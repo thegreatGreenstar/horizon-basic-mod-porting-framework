@@ -2,7 +2,7 @@
 // CLI, MCP, tests and scripts import public symbols from here only, so the
 // public API of src/core.mjs is unchanged by the split.
 
-export { RESULT_SCHEMA_VERSION, INSPECTION_KIND, CLASSIFICATION_KIND, EXTRACTION_KIND, PARITY_COMPARISON_KIND, SEARCH_KIND, readText, readJson, exists, comparePaths, walkFiles, toPosix, relative, copyTree } from './core/shared.mjs';
+export { RESULT_SCHEMA_VERSION, INSPECTION_KIND, CLASSIFICATION_KIND, EXTRACTION_KIND, PARITY_COMPARISON_KIND, SEARCH_KIND, readText, readJson, exists, comparePaths, walkFiles, toPosix, relative, copyTree, resolveJdkExecutable, discoverDecompilerJar } from './core/shared.mjs';
 export { ARCHIVE_LIMITS, NESTED_ARCHIVE_MAX_DEPTH, materialize } from './core/archive.mjs';
 export { parseTomlLite } from './core/toml.mjs';
 export { parseYamlLite } from './core/yaml-lite.mjs';

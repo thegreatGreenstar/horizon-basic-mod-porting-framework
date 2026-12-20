@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { comparePaths, executableOnPath, exists, launcherEntries, launcherList, probeVersion, textField } from './shared.mjs';
+import { comparePaths, discoverDecompilerJar, executableOnPath, exists, launcherEntries, launcherList, probeVersion, resolveJdkExecutable, textField } from './shared.mjs';
 
 function probeJsonCommand(binary, args, env, timeout) {
   try {
@@ -275,8 +275,11 @@ export function probeHorizonEnv(options = {}) {
     { name: 'spirv-cross', args: ['--version'], purpose: 'optional SPIR-V cross-compiler and reflection tool' },
     { name: 'horizon-port-pack-cli', args: ['--version'], purpose: 'optional Horizon data pack 26.2 to 26.3 upgrader CLI' },
   ];
+  const jdkTools = new Set(['java', 'javap', 'javac']);
   const tools = toolDefs.map((def) => {
-    const foundPath = executableOnPath(def.name, env);
+    const foundPath = jdkTools.has(def.name)
+      ? resolveJdkExecutable(def.name, env, { probeTimeoutMs: timeout, verify: runVersions })
+      : executableOnPath(def.name, env);
     let version = null;
     let versionStatus = null;
     if (foundPath && runVersions) {
@@ -450,8 +453,8 @@ export function probeHorizonEnv(options = {}) {
   const javapAvailable = Boolean(byName.javap?.found);
   const jars = {
     decompiler: probeJarTool(options.decompilerJar ?? env.HORIZON_DECOMPILER_JAR, null, launcherRoots, inferDecompilerBackend),
-    vineflower: probeJarTool(options.vineflowerJar ?? env.HORIZON_VINEFLOWER_JAR, 'vineflower', launcherRoots),
-    cfr: probeJarTool(options.cfrJar ?? env.HORIZON_CFR_JAR, 'cfr', launcherRoots),
+    vineflower: probeJarTool(options.vineflowerJar ?? env.HORIZON_VINEFLOWER_JAR ?? discoverDecompilerJar('vineflower', env), 'vineflower', launcherRoots),
+    cfr: probeJarTool(options.cfrJar ?? env.HORIZON_CFR_JAR ?? discoverDecompilerJar('cfr', env), 'cfr', launcherRoots),
     remapper: probeJarTool(options.remapperJar ?? env.HORIZON_REMAPPER_JAR, null, launcherRoots, inferRemapperBackend),
     specialSource: probeJarTool(options.specialSourceJar ?? env.HORIZON_SPECIALSOURCE_JAR, 'specialsource', launcherRoots),
   };

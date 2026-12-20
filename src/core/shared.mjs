@@ -193,3 +193,137 @@ export function probeVersion(binary, args, env, timeout) {
   }
 }
 
+function isExecutableFile(candidate) {
+  try {
+    const stat = fs.statSync(candidate);
+    if (!stat.isFile()) return false;
+    if (process.platform !== 'win32') fs.accessSync(candidate, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function listSubdirBinaries(parentDir, suffixParts, binaryName) {
+  try {
+    const entries = fs.readdirSync(parentDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
+      .map((e) => e.name)
+      .sort(comparePaths);
+    const out = [];
+    for (const entry of entries) {
+      out.push(path.join(parentDir, entry, ...suffixParts, binaryName));
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+const SYSTEM_PATH_MARKERS = new Set(['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin']);
+
+function pathAllowsSystemDiscovery(env) {
+  const pathValue = String(env.PATH ?? env.Path ?? '');
+  if (!pathValue) return false;
+  const dirs = pathValue.split(path.delimiter).filter(Boolean);
+  return dirs.some((dir) => SYSTEM_PATH_MARKERS.has(dir));
+}
+
+// Discover working JDK executables across PATH, JAVA_HOME, Homebrew keg-only
+// OpenJDK formulas, macOS JavaVirtualMachines, Linux /usr/lib/jvm, and SDKMAN.
+// Respects hermetic/custom PATH values (e.g. empty PATH or mock test dirs) so
+// isolated runs never leak host JDKs.
+export function resolveJdkExecutable(name, env = process.env, { probeTimeoutMs = 2500, verify = true } = {}) {
+  const pathValue = String(env.PATH ?? env.Path ?? '');
+  if (!pathValue) return null;
+
+  const candidates = [];
+  const seen = new Set();
+  const add = (p) => {
+    if (!p || seen.has(p)) return;
+    seen.add(p);
+    candidates.push(p);
+  };
+
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const binName = `${name}${ext}`;
+
+  add(executableOnPath(name, env));
+
+  if (pathAllowsSystemDiscovery(env)) {
+    const javaHome = textField(env.JAVA_HOME);
+    if (javaHome) add(path.join(javaHome, 'bin', binName));
+
+    // Homebrew keg-only OpenJDK (Apple Silicon & Intel macOS, plus Linuxbrew).
+    for (const optRoot of ['/opt/homebrew/opt', '/usr/local/opt']) {
+      add(path.join(optRoot, 'openjdk', 'bin', binName));
+      try {
+        const jdkDirs = fs.readdirSync(optRoot)
+          .filter((d) => /^openjdk@\d+$/.test(d))
+          .sort((a, b) => Number(b.slice(8)) - Number(a.slice(8)));
+        for (const d of jdkDirs) add(path.join(optRoot, d, 'bin', binName));
+      } catch {
+        // Directory absent on non-Homebrew hosts.
+      }
+    }
+
+    // macOS system and user JavaVirtualMachines bundles.
+    const home = env.HOME || env.USERPROFILE || '';
+    for (const jvmRoot of ['/Library/Java/JavaVirtualMachines', home ? path.join(home, 'Library', 'Java', 'JavaVirtualMachines') : null].filter(Boolean)) {
+      for (const c of listSubdirBinaries(jvmRoot, ['Contents', 'Home', 'bin'], binName)) add(c);
+    }
+
+    // SDKMAN current JDK.
+    if (home) add(path.join(home, '.sdkman', 'candidates', 'java', 'current', 'bin', binName));
+
+    // Common Linux JVM roots.
+    for (const c of listSubdirBinaries('/usr/lib/jvm', ['bin'], binName)) add(c);
+  }
+
+  for (const candidate of candidates) {
+    if (!isExecutableFile(candidate)) continue;
+    if (!verify) return candidate;
+    const probe = probeVersion(candidate, ['-version'], env, probeTimeoutMs);
+    if (probe.status === 0) return candidate;
+  }
+  return null;
+}
+
+// Discover system-installed decompiler JARs (Homebrew Vineflower/CFR, /usr/share/java)
+// when explicit HORIZON_*_JAR env vars are unset. Respects hermetic/custom PATH values.
+export function discoverDecompilerJar(kind, env = process.env) {
+  if (!pathAllowsSystemDiscovery(env)) return null;
+
+  const jarName = kind === 'cfr' ? 'cfr.jar' : 'vineflower.jar';
+  const formula = kind === 'cfr' ? 'cfr' : 'vineflower';
+  const candidates = [
+    path.join('/opt/homebrew/opt', formula, 'libexec', jarName),
+    path.join('/usr/local/opt', formula, 'libexec', jarName),
+  ];
+
+  for (const cellarRoot of ['/opt/homebrew/Cellar', '/usr/local/Cellar']) {
+    const formulaDir = path.join(cellarRoot, formula);
+    try {
+      const versions = fs.readdirSync(formulaDir).sort(comparePaths).reverse();
+      for (const ver of versions) {
+        candidates.push(path.join(formulaDir, ver, 'libexec', jarName));
+      }
+    } catch {
+      // Formula not installed via Homebrew.
+    }
+  }
+
+  candidates.push(path.join('/usr/share/java', jarName));
+
+  for (const candidate of candidates) {
+    if (exists(candidate)) {
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        // Keep looking.
+      }
+    }
+  }
+  return null;
+}
+
