@@ -11,6 +11,7 @@ import {
   inspectMod,
   scanSource,
   readModMetadata,
+  lowerLegacyLoaderMod,
   classifyLicense,
   parseTomlLite,
   classifyMod,
@@ -744,6 +745,77 @@ test('readModMetadata detects BaseMod, base-edit jars, Legacy Fabric/Ornithe/Bab
   assert.deepEqual(paper.depends, { LuckPerms: '*', minecraft: '1.21' });
   assert.deepEqual(paper.recommends, { Vault: '*' });
   assert.ok(paper.manifestWarnings.some((w) => w.includes('anchor/alias')));
+});
+
+test('legacy loaders map, classify and lower with replace-eol policy and target version resolution (#248)', (t) => {
+  // Legacy Forge 1.12.2 with OreDictionary, GameRegistry, SimpleNetworkWrapper, CommandBase
+  const lfDir = tempDir(t);
+  writeFile(lfDir, 'mcmod.info', JSON.stringify([
+    { modid: 'lfmod', name: 'Legacy Forge Mod', version: '1.0.0', mcversion: '1.12.2' },
+  ]));
+  writeFile(lfDir, 'src/main/java/com/example/LfMod.java', [
+    'import cpw.mods.fml.common.Mod;',
+    'import cpw.mods.fml.common.registry.GameRegistry;',
+    'import net.minecraftforge.oredict.OreDictionary;',
+    'public class LfMod {',
+    '  public void init() {',
+    '    OreDictionary.registerOre("ingotCopper", null);',
+    '    GameRegistry.registerBlock(200, "copper_block");',
+    '    GameRegistry.addRecipe(null);',
+    '  }',
+    '}',
+  ].join('\n'));
+  const lfIns = inspectMod(lfDir);
+  const lfMap = mapJavaToHorizon(lfIns);
+  assert.ok(lfMap.mappings.some((m) => m.id === 'forge-legacy-api'));
+  const lfCls = classifyInspection(lfIns, lfMap);
+  assert.equal(lfCls.classification, 'Partly');
+  const lfLower = lowerLegacyLoaderMod(lfIns, [fs.readFileSync(path.join(lfDir, 'src/main/java/com/example/LfMod.java'), 'utf8')]);
+  assert.equal(lfLower.eolPolicy, 'replace-eol');
+  assert.ok(lfLower.droppedShims.includes('cpw.mods.fml.common.Mod'));
+  assert.ok(lfLower.emittedTargets.includes('data/<id>/horizon/'));
+  assert.ok(lfLower.emittedTargets.includes('Parts'));
+  assert.ok(lfLower.generatedIds.some((g) => g.numericId === 200 && g.generatedId === 'lfmod:copper_block'));
+  assert.ok(lfLower.files['horizon-mod.toml'].includes('horizon = "'));
+
+  // LiteLoader with classTransformerClasses triggers coremod-asm blocker
+  const llDir = tempDir(t);
+  writeFile(llDir, 'litemod.json', JSON.stringify({
+    name: 'llmod', mcversion: '1.12.2', revision: '2', classTransformerClasses: ['com.example.Tx'],
+  }));
+  const llIns = inspectMod(llDir);
+  const llMap = mapJavaToHorizon(llIns);
+  assert.ok(llMap.mappings.some((m) => m.id === 'liteloader-api'));
+  assert.ok(llMap.mappings.some((m) => m.id === 'coremod-asm'));
+  assert.equal(classifyInspection(llIns, llMap).classification, "Doesn't-run");
+
+  // Rift maps to rift-api and lowers cleanly
+  const riftDir = tempDir(t);
+  writeFile(riftDir, 'riftmod.json', JSON.stringify({ id: 'riftmod', name: 'Rift Mod', version: '0.1.0' }));
+  const riftIns = inspectMod(riftDir);
+  assert.ok(mapJavaToHorizon(riftIns).mappings.some((m) => m.id === 'rift-api'));
+  assert.equal(classifyInspection(riftIns).classification, 'Partly');
+
+  // Risugami ModLoader maps to risugami-modloader-api
+  const mlDir = tempDir(t);
+  fs.writeFileSync(path.join(mlDir, 'mod_Test.class'), buildSyntheticAnnotatedClass({
+    major: 50, thisClass: 'mod_Test', superClass: 'BaseMod',
+  }));
+  const mlIns = inspectMod(mlDir);
+  assert.ok(mapJavaToHorizon(mlIns).mappings.some((m) => m.id === 'risugami-modloader-api'));
+  assert.equal(classifyInspection(mlIns).classification, 'Partly');
+
+  // Base-edit jar is blocking Doesn't-run
+  const beDir = tempDir(t);
+  fs.writeFileSync(path.join(beDir, 'a.class'), buildSyntheticAnnotatedClass({
+    major: 49, thisClass: 'a', superClass: 'java/lang/Object',
+  }));
+  const beIns = inspectMod(beDir);
+  assert.ok(mapJavaToHorizon(beIns).mappings.some((m) => m.id === 'base-edit-jar' && m.blocking));
+  assert.equal(classifyInspection(beIns).classification, "Doesn't-run");
+  const beLower = lowerLegacyLoaderMod(beIns, []);
+  assert.deepEqual(beLower.files, {});
+  assert.ok(beLower.portingNotes.some((n) => n.includes('clean-room')));
 });
 
 test('readModMetadata merges every manifest in a hybrid jar', () => {
