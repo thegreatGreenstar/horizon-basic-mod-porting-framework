@@ -756,3 +756,27 @@ modernization for native and Wasm Horizon `.hmod` packages):
   docs/skills updates; #263 (#352) `buildHmodModernizeHandoff()`,
   `evaluateHmodModernizeProgress()`, `--emit-handoff`, and
   `modernize-handoff-status`.
+
+## Legacy Loader Manifest Readers & Archive Format Detection (#244)
+
+Subsector 3A of Epic #243 extends archive handling and `readModMetadata()` with
+zero third-party runtime dependencies:
+
+- #245 (#356): added `.litemod` support in `src/core/archive.mjs`,
+  `parseClassMetadata()` in `src/core/classfile.mjs`, `forge-legacy`
+  (`mcmod.info` array and `modListVersion: 2`, `@Mod` bytecode fallback,
+  `META-INF/*_at.cfg`), `rift` (`riftmod.json`), `liteloader` (`litemod.json`),
+  and Epic 3 reference keys in `docs/refs.md`. Modern loaders stay primary in
+  priority order.
+- #246 (#357): added `parseYamlLite()` in `src/core/yaml-lite.mjs` (emitting
+  warnings for multi-document markers, merge keys, anchors/aliases and custom
+  tags), `risugami-modloader` (`BaseMod`/`BaseModMp`), `base-edit-jar`,
+  `subFlavor` tagging (`legacy-fabric`, `ornithe`, `babric`), and `sponge`,
+  `paper` and `bukkit` readers targeting `side = "server"`.
+
+Open gaps preserved:
+
+- Pre-1.13 `mcmod.info` placeholders such as `${version}` remain verbatim and
+  are flagged in `manifestWarnings` rather than guessed.
+- Raw `base-edit-jar` archives cannot be mechanically diffed against vanilla
+  bytecode without a user-supplied local vanilla JAR.
