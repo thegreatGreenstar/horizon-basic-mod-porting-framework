@@ -223,6 +223,7 @@ function inferDecompilerBackend(filePath) {
 function inferRemapperBackend(filePath) {
   const name = path.basename(filePath).toLowerCase();
   if (name.includes('tiny-remapper') || name.includes('tinyremapper')) return 'tiny-remapper';
+  if (name.includes('specialsource') || name.includes('special-source')) return 'specialsource';
   if (name.includes('autorenaming') || name.includes('auto-renaming') || /(?:^|[^a-z])art(?:[^a-z]|$)/.test(name)) {
     return 'auto-renaming-tool';
   }
@@ -452,7 +453,12 @@ export function probeHorizonEnv(options = {}) {
     vineflower: probeJarTool(options.vineflowerJar ?? env.HORIZON_VINEFLOWER_JAR, 'vineflower', launcherRoots),
     cfr: probeJarTool(options.cfrJar ?? env.HORIZON_CFR_JAR, 'cfr', launcherRoots),
     remapper: probeJarTool(options.remapperJar ?? env.HORIZON_REMAPPER_JAR, null, launcherRoots, inferRemapperBackend),
+    specialSource: probeJarTool(options.specialSourceJar ?? env.HORIZON_SPECIALSOURCE_JAR, 'specialsource', launcherRoots),
   };
+  const mappingsPathRaw = textField(options.mappingsPath ?? env.HORIZON_MAPPINGS_PATH);
+  const mappingsPath = mappingsPathRaw
+    ? { configured: true, exists: exists(mappingsPathRaw), label: redactedLauncherPath(mappingsPathRaw, launcherRoots) ?? redactMachineText(mappingsPathRaw, launcherRoots) }
+    : { configured: false, exists: false, label: null };
   const availableBackends = [];
   if (vineflowerJavaOk
     && (jars.vineflower.exists || (jars.decompiler.exists && jars.decompiler.backend === 'vineflower'))) {
@@ -471,8 +477,9 @@ export function probeHorizonEnv(options = {}) {
     vineflowerJavaOk,
     javapAvailable,
     jars,
+    mappingsPath,
     availableBackends,
-    remapperReady: Boolean(byName.java?.found && jars.remapper.exists),
+    remapperReady: Boolean(byName.java?.found && (jars.remapper.exists || jars.specialSource.exists)),
   };
 
   const treeSitterBin = textField(options.treeSitterBin ?? env.HORIZON_TREE_SITTER_BIN);

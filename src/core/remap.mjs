@@ -16,7 +16,7 @@ import {
 
 export const REMAP_SCHEMA_VERSION = 1;
 export const REMAP_KIND = 'horizon-port-remap';
-export const REMAP_BACKENDS = Object.freeze(['auto', 'tiny-remapper', 'art']);
+export const REMAP_BACKENDS = Object.freeze(['auto', 'tiny-remapper', 'art', 'specialsource']);
 export const REMAP_LIMITS = Object.freeze({
   timeoutMs: 300000,
   maxHeapMb: 2048,
@@ -59,6 +59,7 @@ function targetsUnobfuscatedMinecraft(spec) {
 function inferRemapperBackend(filePath) {
   const name = path.basename(String(filePath ?? '')).toLowerCase();
   if (name.includes('tiny')) return 'tiny-remapper';
+  if (name.includes('specialsource') || name.includes('special-source')) return 'specialsource';
   if (name.includes('autorenaming') || name.includes('renaming') || /\bart\b/.test(name) || name.startsWith('art-') || name.startsWith('art.')) {
     return 'art';
   }
@@ -235,7 +236,11 @@ export function remapModJar(inputJar, outJar, options = {}) {
   const namespace = detection.namespace;
   const env = options.env ?? process.env;
   const mappingsRaw = textField(options.mappings);
-  const remapperRaw = textField(options.remapperJar ?? env.HORIZON_REMAPPER_JAR);
+  const remapperRaw = textField(
+    requestedBackend === 'specialsource'
+      ? (options.specialSourceJar ?? env.HORIZON_SPECIALSOURCE_JAR ?? options.remapperJar ?? env.HORIZON_REMAPPER_JAR)
+      : (options.remapperJar ?? env.HORIZON_REMAPPER_JAR ?? options.specialSourceJar ?? env.HORIZON_SPECIALSOURCE_JAR),
+  );
   const classpathJars = Array.isArray(options.classpath)
     ? options.classpath.map((p) => path.resolve(String(p))).filter((p) => p && exists(p))
     : [];
@@ -344,6 +349,12 @@ export function remapModJar(inputJar, outJar, options = {}) {
     if (classpathJars.length === 0) {
       warnings.push('No classpath JARs provided to tiny-remapper; inherited method remapping may be incomplete.');
     }
+  } else if (selectedBackend === 'specialsource') {
+    args.push(
+      '--in-jar', inputAbs,
+      '--out-jar', stagedOut,
+      '--srg-in', mappingsAbs,
+    );
   } else {
     args.push(
       '--input', inputAbs,
