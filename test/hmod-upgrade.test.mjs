@@ -11,15 +11,20 @@ import {
   LOCAL_SDK_API_PATH,
   MODERNIZE_RULES_KIND,
   MODERNIZE_RULE_CATALOG,
+  MODPROFILE_COMPARE_KIND,
   SURFACE_DIFF_KIND,
+  VERIFY_UPGRADED_HMOD_KIND,
   analyzeHmodModernization,
   auditHmodUpgrade,
+  compareModProfiles,
   diffHorizonSurfaces,
+  modProfileCompareToText,
   parseModProfile,
   rewriteHorizonRustSource,
   runHorizonSurfaceCommand,
   upgradeHmodCrate,
   upgradeHmodManifestLayout,
+  verifyUpgradedHmod,
 } from '../src/core.mjs';
 
 function makeTempDir(prefix = 'hmod-upgrade-') {
@@ -531,5 +536,72 @@ test('upgradeHmodCrate enforces licence gate and emits deterministic HANDOFF.jso
     fs.rmSync(arrOut, { recursive: true, force: true });
     fs.rmSync(mitDir, { recursive: true, force: true });
     fs.rmSync(mitOut, { recursive: true, force: true });
+  }
+});
+
+test('compareModProfiles computes deterministic speedup, regression, added/removed deltas, and threshold checks', () => {
+  const before = {
+    threads: [{
+      stringArray: ['tick', 'old_mixin'],
+      markers: {
+        startTime: [0, 10],
+        endTime: [10, 14],
+        name: [0, 1],
+        data: [{ mod: 'm', durationNs: 10000, calls: 10 }, { mod: 'm', durationNs: 4000, calls: 4 }],
+      },
+    }],
+  };
+  const after = {
+    threads: [{
+      stringArray: ['tick', 'new_hook'],
+      markers: {
+        startTime: [0, 5],
+        endTime: [5, 7],
+        name: [0, 1],
+        data: [{ mod: 'm', durationNs: 5000, calls: 10 }, { mod: 'm', durationNs: 1000, calls: 2 }],
+      },
+    }],
+  };
+
+  const cmp = compareModProfiles(before, after, { regressionThresholdPct: 10 });
+  assert.equal(cmp.kind, MODPROFILE_COMPARE_KIND);
+  assert.equal(cmp.summary.improved, 1);
+  assert.equal(cmp.summary.removed, 1);
+  assert.equal(cmp.summary.added, 1);
+  assert.equal(cmp.summary.withinThreshold, true);
+  const text = modProfileCompareToText(cmp);
+  assert.ok(text.includes('14000ns -> 6000ns'));
+  assert.ok(text.includes('PASS'));
+
+  const regressed = compareModProfiles(after, before, { regressionThresholdPct: 10 });
+  assert.equal(regressed.summary.withinThreshold, false);
+  assert.ok(regressed.summary.regressedOverThreshold.includes('m::tick'));
+});
+
+test('verifyUpgradedHmod reports blocked tools honestly and passes valid layout with mock fits', () => {
+  const dir = makeTempDir('hmod-verify-');
+  try {
+    writeFile(dir, 'horizon-mod.toml', 'id = "vmod"\nname = "VMod"\nversion = "1.0.0"\napi = "0.2"\n');
+    const blocked = verifyUpgradedHmod(dir, {
+      runFits: true,
+      commandOptions: {
+        spawnSyncImpl: () => ({ error: Object.assign(new Error('missing'), { code: 'ENOENT' }) }),
+      },
+    });
+    assert.equal(blocked.kind, VERIFY_UPGRADED_HMOD_KIND);
+    assert.equal(blocked.overallStatus, 'blocked');
+    assert.equal(blocked.checks.fits.status, 'blocked');
+
+    const ok = verifyUpgradedHmod(dir, {
+      runFits: true,
+      commandOptions: {
+        spawnSyncImpl: () => ({ status: 0, stdout: 'fits\n', stderr: '' }),
+      },
+    });
+    assert.equal(ok.overallStatus, 'passed');
+    assert.equal(ok.checks.layout.status, 'passed');
+    assert.equal(ok.checks.fits.status, 'passed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
