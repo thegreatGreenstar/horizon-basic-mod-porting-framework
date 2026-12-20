@@ -157,6 +157,11 @@ import {
   extractShaderOptions,
   parseBlockProperties,
   convertShaderPropertiesToManifest,
+  IRIS_UNIFORM_TO_HORIZON,
+  mapIrisProgramToStage,
+  translateGlslToHorizonWgsl,
+  runOptionalNagaBackend,
+  convertShaderPack,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -6507,6 +6512,88 @@ test('evaluatePreprocessorConditionals, options, lang merging, and convertShader
   const overflow = convertShaderPropertiesToManifest({ id: 'overflow', blockProperties: manyBlocks });
   assert.ok(overflow.warnings.some((w) => w.includes('material count')));
   assert.equal(overflow.materials.length, HSHADER_LIMITS.maxMaterials);
+});
+
+test('translateGlslToHorizonWgsl maps verified API 0.2 uniforms and emits valid WGSL stages', () => {
+  assert.equal(IRIS_UNIFORM_TO_HORIZON.worldTime, 'frame.day_time');
+  assert.equal(IRIS_UNIFORM_TO_HORIZON.sunPosition, 'frame.sun_direction');
+  assert.equal(mapIrisProgramToStage('gbuffers_skybasic'), 'sky');
+  assert.equal(mapIrisProgramToStage('gbuffers_terrain'), 'material');
+  assert.equal(mapIrisProgramToStage('composite1'), 'post');
+  assert.equal(mapIrisProgramToStage('final'), 'tonemap');
+
+  const res = translateGlslToHorizonWgsl([
+    '#version 330 compatibility',
+    'uniform float worldTime;',
+    'uniform vec3 sunPosition;',
+    'uniform sampler2D colortex1;',
+    'uniform float customFoo;',
+    'void main() {',
+    '  float x = mod(worldTime, 1.0);',
+    '  vec3 c = pow(sunPosition, vec3(2.2));',
+    '}',
+  ].join('\n'), { stage: 'sky' }, {
+    options: [{ id: 'fog_scale', type: 'float', default: 1.5 }],
+    privateOnlyBanner: true,
+  });
+
+  assert.match(res.wgsl, /PRIVATE-USE-ONLY/);
+  assert.match(res.wgsl, /override fog_scale: f32 = 1\.5;/);
+  assert.match(res.wgsl, /fn hz_mod\(/);
+  assert.match(res.wgsl, /fn sky\(input: SkyInput\) -> vec3<f32>/);
+  assert.ok(!/@group|@binding|@vertex|@fragment|@compute/.test(res.wgsl));
+  assert.deepEqual(res.mappedUniforms, ['sunPosition', 'worldTime']);
+  assert.deepEqual(res.unmappedUniforms, ['colortex1', 'customFoo']);
+  assert.deepEqual(res.unmappedBuffers, ['colortex1']);
+  assert.ok(res.notes.some((n) => /linear/i.test(n)));
+});
+
+test('convertShaderPack converts synthetic Iris pack to valid .hshader and enforces licence gate', (t) => {
+  const dir = tempDir(t);
+  const irisDir = path.join(dir, 'iris-mit');
+  fs.mkdirSync(path.join(irisDir, 'shaders'), { recursive: true });
+  fs.writeFileSync(path.join(irisDir, 'README.md'), 'License: MIT\n');
+  fs.writeFileSync(path.join(irisDir, 'shaders', 'gbuffers_skybasic.fsh'), 'uniform float worldTime;\nvoid main() { float t = worldTime; }\n');
+  fs.writeFileSync(path.join(irisDir, 'shaders', 'gbuffers_terrain.fsh'), 'uniform sampler2D colortex1;\nvoid main() {}\n');
+  fs.writeFileSync(path.join(irisDir, 'shaders', 'composite.fsh'), 'void main() {}\n');
+  fs.writeFileSync(path.join(irisDir, 'shaders', 'final.fsh'), 'void main() {}\n');
+  fs.writeFileSync(path.join(irisDir, 'shaders', 'shaders.properties'), 'profile.HIGH = SHADOW=2\n');
+  fs.writeFileSync(path.join(irisDir, 'shaders', 'block.properties'), 'block.1 = minecraft:oak_leaves\n');
+
+  const nagaPass = path.join(dir, 'naga-pass');
+  fs.writeFileSync(nagaPass, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const nagaFail = path.join(dir, 'naga-fail');
+  fs.writeFileSync(nagaFail, '#!/bin/sh\necho "parse error" >&2\nexit 1\n', { mode: 0o755 });
+
+  const outDir = path.join(dir, 'out-mit');
+  const conv = convertShaderPack(irisDir, outDir, { id: 'demo_iris', nagaBin: nagaPass });
+  assert.equal(conv.status, 'converted');
+  assert.equal(conv.conversionStatus, 'partial'); // colortex1 unmapped buffer
+  assert.equal(conv.layout.valid, true);
+  assert.ok(conv.mappedUniforms.includes('worldTime'));
+  assert.ok(conv.unmappedBuffers.includes('colortex1'));
+  assert.ok(conv.backendResults.length > 0 && conv.backendResults.every((r) => r.status === 'passed'));
+  const portingMd = fs.readFileSync(path.join(outDir, 'SHADER_PORTING.md'), 'utf8');
+  assert.match(portingMd, /Linear-light caveat/);
+  assert.match(portingMd, /colortex1/);
+  assert.match(portingMd, /`HIGH`/);
+
+  assert.equal(runOptionalNagaBackend(path.join(outDir, 'shaders/sky.wgsl'), { env: { PATH: '' } }).status, 'blocked');
+  assert.equal(runOptionalNagaBackend(path.join(outDir, 'shaders/sky.wgsl'), { nagaBin: nagaFail }).status, 'failed');
+
+  // Restrictive licence pack fails closed for public usage
+  const arrDir = path.join(dir, 'iris-arr');
+  fs.mkdirSync(path.join(arrDir, 'shaders'), { recursive: true });
+  fs.writeFileSync(path.join(arrDir, 'LICENSE'), 'All Rights Reserved\n');
+  fs.writeFileSync(path.join(arrDir, 'shaders', 'gbuffers_skybasic.fsh'), 'void main() {}\n');
+  const blocked = convertShaderPack(arrDir, path.join(dir, 'out-arr-public'), { usage: 'public' });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.gate.allowed, false);
+
+  const personal = convertShaderPack(arrDir, path.join(dir, 'out-arr-personal'), { usage: 'personal', acceptResponsibility: true });
+  assert.equal(personal.status, 'converted');
+  assert.equal(personal.privateOnly, true);
+  assert.match(fs.readFileSync(path.join(dir, 'out-arr-personal', 'SHADER_PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
 });
 
 
