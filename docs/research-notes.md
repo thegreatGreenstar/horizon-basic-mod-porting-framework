@@ -521,3 +521,31 @@ Stack summary (targeting Horizon 26.3 resource pack compatibility pinned to
 - Subsector 3C (#212 / #318): #213 (#317) CLI, MCP, parity plan, skills,
   synthetic fixtures, `triageModpack()` `resourcepacks/` support, 5-minute
   test timeout and fail-fast `startServer(t)` guard.
+
+## Data Pack Subsector 4A (#215)
+
+Completed in #321 (#216), #322 (#217), and #323 (#218), pinned to
+`horizon-rust/horizon@73a9de5` [HORIZON-DATAPACK-UPGRADE][HORIZON-MODPACKS-DOC]:
+
+- Added `[HORIZON-DATAPACK-UPGRADE]` to `docs/refs.md` and extended
+  `probeHorizonEnv()` (`docs/env-probe.md`) with optional
+  `datapackTools.horizonPortPackCli`.
+- Pure-JS `inspectDataPack()` and `classifyDataPack()` support standalone
+  folder and `.zip` data packs (`pack.mcmeta` + `data/`), detect conservative
+  licences (defaulting to `unknown`), flag `world_preset` as unsupported, and
+  report 26.2-to-26.3 worldgen upgrades and plural directory renames.
+- Optional `runHorizonDatapackUpgrade()` wraps
+  `horizon-port-pack-cli upgrade-datapack` and returns `blocked` cleanly when
+  absent.
+- Pure-JS `src/core/datapack-upgrade.mjs` upgrades `pack.mcmeta` (format
+  `121`), `worldgen/noise` (`NormalNoise.createParity`), `density_function`,
+  `noise_settings`/router (`final_density`+`beardifier`, `aquifers`,
+  `chunk_surface_level`, `ore_vein`, `material_rule`, `spawn_target`), block
+  states, carvers, features, placed features, biomes (preserving empty spawner
+  categories), structures, dimension types, plural directory renames, and emits
+  deterministic `DATAPACK_UPGRADE.md`.
+- Open gap: pack-specific custom density-function types stay `leftAsIs`,
+  composed/removed feature types (`seagrass`, `kelp`, `basalt_columns`, etc.)
+  and custom carver `lava_level`/`replaceable`/`debug_settings` are flagged
+  `notFaithful`, and full worldgen block-for-block fidelity requires vanilla
+  26.2 and 26.3 dedicated servers outside CI.
