@@ -803,7 +803,7 @@ async function run(argv) {
   if (command === 'upgrade-mc') {
     const { positional, values, flags } = parseOptions(rest, {
       value: ['out', 'from-mc', 'target-horizon', 'usage', 'written-permission'],
-      boolean: ['json', 'accept-responsibility', 'force', 'allow-unstable'],
+      boolean: ['json', 'accept-responsibility', 'force', 'allow-unstable', 'emit-handoff'],
     });
     const input = requireInput(positional, 'upgrade-mc');
     if (positional.length > 1) throw new UsageError('upgrade-mc: expected one input path');
@@ -815,6 +815,7 @@ async function run(argv) {
       writtenPermission: values['written-permission'] ?? null,
       force: flags.has('force'),
       allowUnstable: flags.has('allow-unstable'),
+      emitHandoff: flags.has('emit-handoff'),
     });
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(upgradeHistoricalModToText(result));

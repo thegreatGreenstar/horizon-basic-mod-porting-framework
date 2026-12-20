@@ -41,3 +41,4 @@ export { MC_ID_UPGRADE_SCHEMA_VERSION, upgradeBlockId, upgradeItemId, upgradeEnt
 export { MC_DATA_UPGRADE_SCHEMA_VERSION, convertItemNbtToComponents, upgradeLegacyLangFile, upgradeLegacyRecipeJson, upgradeLegacyLootTableJson, upgradeModDataTree } from './core/mc-upgrade-data.mjs';
 export { MC_API_UPGRADE_SCHEMA_VERSION, rewriteLegacyJavaSource, renderUpgradeReportMarkdown, upgradeLegacyModSources } from './core/mc-upgrade-api.mjs';
 export { MC_UPGRADE_SCHEMA_VERSION, MC_UPGRADE_KIND, upgradeHistoricalMod, upgradeHistoricalModToText } from './core/mc-upgrade.mjs';
+export { MC_UPGRADE_HANDOFF_SCHEMA_VERSION, MC_UPGRADE_HANDOFF_KIND, DEFAULT_HANDOFF_BYTE_BUDGET, buildHistoricalUpgradeHandoff, evaluateHistoricalHandoffProgress } from './core/mc-upgrade-handoff.mjs';
