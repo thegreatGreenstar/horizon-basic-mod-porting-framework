@@ -45,13 +45,29 @@ assuming a shared runtime:
   ModLauncher is observed, so a plain Forge manifest still classifies as
   `Works`.
 
-Only loaders that can target Minecraft 1.21 or newer are recognized. Horizon
-plays Java Edition 26.3 only [HORIZON-DOCS]. Its port pipeline lists Fabric,
-Quilt, Forge and NeoForge, carries jars made for 1.21 or later, and marks a jar
-made for 1.20 or older as "Doesn't run" [HORIZON-MOD-BROWSER]. Legacy Forge's
+Only loaders that can target Minecraft 1.21 or newer are recognized by
+Horizon's own launcher port pipeline. Horizon plays Java Edition 26.3 only
+[HORIZON-DOCS][HORIZON-VERSION-PORTS]. Its port pipeline lists Fabric, Quilt,
+Forge and NeoForge, carries jars made for 1.21 or later, and marks a jar made
+for 1.20 or older as "Doesn't run" [HORIZON-MOD-BROWSER]. Legacy Forge's
 `mcmod.info` is the pre-1.13 format [FORGE-LEGACY-DOCS], and LiteLoader's newest
-build is for 1.12.2 [LITELOADER]. Both are below the floor, so
+build is for 1.12.2 [LITELOADER]. Both are below Horizon's launcher floor, so
 `readModMetadata()` does not treat them as recognized manifests.
+
+Horizon Port Kit extends beyond that 1.21 launcher floor through an explicit,
+multi-hop historical upgrade planner (`src/core/mc-version.mjs`):
+
+- Pre-1.21 eras are detected from declared version constraints, `pack.mcmeta`
+  `pack_format`, JVM classfile major versions, and known package prefixes.
+- Un-upgraded pre-1.21 JARs still never run directly on Horizon
+  [HORIZON-MOD-BROWSER]; the planner orders deterministic upgrade hops
+  (`flattening-1.13`, `worldgen-api-1.17-1.20`, `data-components-1.20.5`,
+  `plural-folders-1.21`, `horizon-target`) before handing off to transpilation
+  or an AI agent.
+- Target version resolution prefers an explicit override, then the latest
+  shared Minecraft version supported by both the mod and Horizon, and finally
+  the latest stable Horizon release when the mod predates Horizon's oldest
+  supported version (excluding unstable nightly/snapshot builds by default).
 
 A jar can ship more than one recognized manifest, for example an Architectury
 jar with both `fabric.mod.json` and `META-INF/mods.toml`. `readModMetadata()`
