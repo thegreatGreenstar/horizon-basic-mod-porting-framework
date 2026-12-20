@@ -506,3 +506,18 @@ Completed in #317 (#213):
   (`legacy-1-21/` and `sample-26-3/`).
 - `test/run-tests.mjs` now enforces a 5-minute default timeout, and
   `startServer(t)` in `test/mcp.test.mjs` fails fast when `t` is omitted.
+
+## Resource Pack Epic (#205)
+
+Stack summary (targeting Horizon 26.3 resource pack compatibility pinned to
+`horizon-rust/horizon@73a9de5`):
+
+- Subsector 3A (#206 / #313): #207 (#311) refs, inspector and 51-row
+  compatibility classifier; #208 (#312) budget, path safety, PNG/Ogg header,
+  96-emissive and overlay validator.
+- Subsector 3B (#209 / #316): #210 (#314) deterministic 1.21-26.2 to 26.3
+  JSON/layout migrator; #211 (#315) core/post shader audit and optional
+  `naga`/`glslangValidator` checks.
+- Subsector 3C (#212 / #318): #213 (#317) CLI, MCP, parity plan, skills,
+  synthetic fixtures, `triageModpack()` `resourcepacks/` support, 5-minute
+  test timeout and fail-fast `startServer(t)` guard.
