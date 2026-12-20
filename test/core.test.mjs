@@ -3124,8 +3124,27 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   assert.equal(probe.schemaVersion, 1);
   assert.equal(probe.kind, 'horizon-port-env-probe');
   assert.deepEqual(Object.keys(probe).sort(), [
-    'cargoHorizonMod', 'datapackTools', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
+    'cargoHorizonMod', 'datapackTools', 'decompile', 'fallbackReadiness', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
   ]);
+  assert.deepEqual(Object.keys(probe.fallbackReadiness).sort(), [
+    'archive', 'ast', 'build', 'datapack', 'decompile', 'inspect', 'launch', 'remap', 'resourcepack', 'search', 'shader',
+  ]);
+  for (const entry of Object.values(probe.fallbackReadiness)) {
+    assert.deepEqual(Object.keys(entry).sort(), ['activeBackend', 'mode', 'optionalTools']);
+    assert.ok(['native', 'partial', 'external', 'blocked'].includes(entry.mode));
+    assert.ok(Array.isArray(entry.optionalTools));
+  }
+  assert.equal(probe.fallbackReadiness.archive.mode, 'native');
+  assert.equal(probe.fallbackReadiness.inspect.mode, 'native');
+  assert.equal(probe.fallbackReadiness.search.mode, 'native');
+  assert.equal(probe.fallbackReadiness.decompile.mode, 'partial');
+  assert.equal(probe.fallbackReadiness.remap.mode, 'partial');
+  assert.equal(probe.fallbackReadiness.ast.mode, 'partial');
+  assert.equal(probe.fallbackReadiness.shader.mode, 'partial');
+  assert.equal(probe.fallbackReadiness.datapack.mode, 'partial');
+  assert.equal(probe.fallbackReadiness.resourcepack.mode, 'partial');
+  assert.equal(probe.fallbackReadiness.build.mode, 'blocked');
+  assert.equal(probe.fallbackReadiness.launch.mode, 'blocked');
   assert.deepEqual(Object.keys(probe.datapackTools).sort(), ['horizonPortPackCli']);
   assert.deepEqual(Object.keys(probe.datapackTools.horizonPortPackCli).sort(), ['available', 'configured', 'label', 'version']);
   assert.deepEqual(Object.keys(probe.shaderTools).sort(), [
