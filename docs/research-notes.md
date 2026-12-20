@@ -379,3 +379,22 @@ These are tracked as roadmap issues under documentation and research:
   EULA and server world decision belongs to the user. The package validates and
   the metadata and licence-gate rows pass; the rest stay BLOCKED. Follow-up:
   #124.
+
+## Shader Pack Subsector 2A (#197)
+
+Verified against `horizon-rust/horizon` at commit
+`73a9de5bd128389b1761df302a4a9789861eab06` (`crates/horizon-shader-api/src/manifest.rs`)
+[HORIZON-SHADERS][HORIZON-SHADERS-API][HORIZON-SHADERS-REF][HORIZON-SHADER-SPEC]:
+
+- Resolved `MAX_POST_PASSES`: `40` (not `12` from the older `docs/api/shaders.md` sample).
+- Resolved `MAX_OPTIONS`: `128` (not `64` from the older summary notes).
+- Verified remaining caps in `HSHADER_LIMITS`: `MAX_PAGES = 32`,
+  `MAX_PAGE_ITEMS = 64`, `MAX_POST_TARGETS = 16`, `MAX_MATERIALS = 1024`,
+  `MAX_ENTITY_MATERIALS = 64`, `MAX_ENTITY_MATERIAL_ID = 65535`,
+  `MAX_BIOMES = 64`, `MAX_BIOME_KEY = 65535`, `MAX_TAGS = 32`,
+  `MAX_TEXTURES = 8`, `MAX_TEXTURE_SIZE = 2048`, `MAX_TEXTURE_3D_SIZE = 256`,
+  `MAX_TEXTURE_3D_BYTES = 16777216`, `MAX_LIGHTS = 256`,
+  `MAX_PARTICLE_LIGHTS = 32`, `MAX_GPU_MS = 16.0`.
+- Open gap: `naga-cli` flag syntax across wgpu releases should be probed
+  defensively via `--version`/`--help` and tested with mock scripts
+  *(unverified)* [WGPU-NAGA].
