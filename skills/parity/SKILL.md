@@ -162,3 +162,20 @@ thresholds. Validate evidence with `horizon-port parity compare <plan.json>
 <evidence.txt>`. Never mark an unresolved handoff item or unmeasured
 performance threshold row as `PASS`.
 
+## Legacy-loader gap-closing playbook
+
+When closing residual items from `LEGACY_LOADER_HANDOFF.json`, track progress
+with `horizon-port legacy-loader-handoff-status <handoff.json> <workspace-dir> --json`
+(or MCP `legacy_loader_handoff_status`). `parityAchieved` stays `false` until
+external runtime verification evidence proves every row:
+
+1. **Coremods and class transformers:** redesign `FMLCorePlugin` /
+   `IClassTransformer` / LiteLoader `classTransformerClasses` onto Horizon
+   `Hooks` or `Parts` (`[[native.mixin]]` only as last resort).
+2. **Base-edit jar mods:** without a user-supplied matching local vanilla JAR,
+   reconstruct behavior from clean-room observation and public docs only.
+3. **Server-plugin ecosystem gaps:** replace CraftBukkit/NMS, Vault/LuckPerms
+   and proxy messaging channels directly against Horizon server APIs.
+4. **Closed-source legacy JARs:** public ports remain strictly clean-room
+   (`sourceSlicesIncluded: false`) using observed mechanics sheets only.
+

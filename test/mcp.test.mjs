@@ -250,7 +250,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack', 'datapack', 'upgrade_mc', 'audit_hmod_upgrade', 'upgrade_hmod', 'compare_modprofile', 'modernize_handoff_status']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack', 'datapack', 'upgrade_mc', 'audit_hmod_upgrade', 'upgrade_hmod', 'compare_modprofile', 'modernize_handoff_status', 'legacy_loader_handoff_status']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -1042,6 +1042,19 @@ test('CLI and MCP return deep-equal results across legacy-loader fixtures (#251)
   const paperPath = path.join(ROOT, 'test', 'fixtures', 'legacy-loaders', 'paper-1.21');
   assert.deepEqual(await mcpJson('inspect', { input: paperPath }), runCliJson(['inspect', paperPath, '--json']));
   assert.deepEqual(await mcpJson('classify', { input: paperPath }), runCliJson(['classify', paperPath, '--json']));
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hpk-legacy-handoff-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const handoffPath = path.join(temp, 'LEGACY_LOADER_HANDOFF.json');
+  fs.writeFileSync(handoffPath, JSON.stringify({
+    schemaVersion: 1,
+    kind: 'horizon-port-legacy-loader-handoff',
+    items: [{ id: 'coremod:test', bucket: 'coremod-asm' }],
+  }));
+  assert.deepEqual(
+    await mcpJson('legacy_loader_handoff_status', { handoffPath, workspaceDir: temp }),
+    runCliJson(['legacy-loader-handoff-status', handoffPath, temp, '--json']),
+  );
 
   const exitCode = await server.close();
   assert.equal(exitCode, 0);

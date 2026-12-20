@@ -55,3 +55,4 @@ export { HMOD_CODE_UPGRADE_SCHEMA_VERSION, HMOD_CODE_UPGRADE_KIND, rewriteHorizo
 export { MODPROFILE_COMPARE_SCHEMA_VERSION, MODPROFILE_COMPARE_KIND, MODPROFILE_MAX_BYTES, VERIFY_UPGRADED_HMOD_KIND, compareModProfiles, modProfileCompareToText, verifyUpgradedHmod } from './core/modprofile.mjs';
 export { HMOD_UPGRADE_HANDOFF_SCHEMA_VERSION, HMOD_UPGRADE_HANDOFF_KIND, DEFAULT_MODERNIZE_HANDOFF_BYTE_BUDGET, buildHmodModernizeHandoff, evaluateHmodModernizeProgress } from './core/hmod-upgrade-handoff.mjs';
 export { LEGACY_LOWER_SCHEMA_VERSION, LEGACY_LOADERS, SERVER_PLUGIN_LOADERS, lowerLegacyLoaderMod } from './core/legacy-lower.mjs';
+export { LEGACY_LOADER_HANDOFF_SCHEMA_VERSION, LEGACY_LOADER_HANDOFF_KIND, DEFAULT_LEGACY_HANDOFF_BYTE_BUDGET, buildLegacyLoaderHandoff, evaluateLegacyLoaderHandoffProgress } from './core/legacy-loader-handoff.mjs';
