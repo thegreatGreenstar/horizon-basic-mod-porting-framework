@@ -431,7 +431,7 @@ test('inspectMod reads a jar archive without leaking temp paths', () => {
   assert.ok(!JSON.stringify(result).includes(path.join(os.tmpdir(), 'horizon-port-')));
 });
 
-test('readModMetadata ignores loader formats below Horizon\'s Minecraft floor', (t) => {
+test('readModMetadata recognizes legacy Forge, Rift and LiteLoader below modern loaders (#245)', (t) => {
   const dir = tempDir(t);
   writeFile(dir, 'mcmod.info', JSON.stringify([
     { modid: 'legacyforge', name: 'Legacy Forge Sample', version: '2.0.0', mcversion: '1.12.2' },
@@ -440,10 +440,189 @@ test('readModMetadata ignores loader formats below Horizon\'s Minecraft floor', 
     id: 'liteloadersample', name: 'LiteLoader Sample', version: '1.2.0', mcversion: '1.12.2',
   }));
   const meta = readModMetadata(dir);
-  assert.equal(meta.loader, null);
-  assert.equal(meta.id, null);
-  assert.deepEqual(meta.manifests, []);
-  assert.deepEqual(meta.conflicts, []);
+  assert.equal(meta.loader, 'forge-legacy');
+  assert.equal(meta.id, 'legacyforge');
+  assert.equal(meta.version, '2.0.0');
+  assert.deepEqual(meta.depends, { minecraft: '1.12.2' });
+  assert.deepEqual(meta.manifests, [
+    { loader: 'forge-legacy', path: 'mcmod.info', id: 'legacyforge', version: '2.0.0' },
+    { loader: 'liteloader', path: 'litemod.json', id: 'liteloadersample', version: '1.2.0' },
+  ]);
+  assert.deepEqual(meta.conflicts.map((c) => c.field), ['id', 'version']);
+
+  // Adding a modern manifest keeps the modern loader as primary.
+  writeFile(dir, 'fabric.mod.json', JSON.stringify({
+    schemaVersion: 1, id: 'modern', version: '3.0.0',
+  }));
+  assert.equal(readModMetadata(dir).loader, 'fabric');
+});
+
+function buildSyntheticAnnotatedClass({
+  major = 52,
+  thisClass = 'com/example/LegacyMod',
+  superClass = 'java/lang/Object',
+  annotations = [],
+} = {}) {
+  const utf8Entries = [];
+  const utf8Index = new Map();
+  const addUtf8 = (s) => {
+    if (utf8Index.has(s)) return utf8Index.get(s);
+    utf8Entries.push(s);
+    const idx = utf8Entries.length;
+    utf8Index.set(s, idx);
+    return idx;
+  };
+  const classEntries = [];
+  const addClass = (internal) => {
+    const nameIdx = addUtf8(internal);
+    classEntries.push(nameIdx);
+    return nameIdx;
+  };
+  const thisNameIdx = addClass(thisClass);
+  const superNameIdx = addClass(superClass);
+  const rvaNameIdx = annotations.length ? addUtf8('RuntimeVisibleAnnotations') : null;
+  const encodedAnns = annotations.map((ann) => ({
+    typeIdx: addUtf8(ann.type),
+    pairs: Object.entries(ann.elements ?? {}).map(([k, v]) => ({
+      keyIdx: addUtf8(k),
+      valIdx: addUtf8(String(v)),
+    })),
+  }));
+
+  const parts = [];
+  const u1 = (v) => parts.push(Buffer.from([v & 0xff]));
+  const u2 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v); parts.push(b); };
+  const u4 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v); parts.push(b); };
+
+  u4(0xcafebabe);
+  u2(0); // minor
+  u2(major);
+  const cpCount = 1 + utf8Entries.length + classEntries.length;
+  u2(cpCount);
+  for (const s of utf8Entries) {
+    const raw = Buffer.from(s, 'utf8');
+    u1(1);
+    u2(raw.length);
+    parts.push(raw);
+  }
+  const classBase = 1 + utf8Entries.length;
+  for (const nameIdx of classEntries) {
+    u1(7);
+    u2(nameIdx);
+  }
+  void thisNameIdx;
+  void superNameIdx;
+  u2(0x0021); // ACC_PUBLIC | ACC_SUPER
+  u2(classBase); // this_class
+  u2(classBase + 1); // super_class
+  u2(0); // interfaces
+  u2(0); // fields
+  u2(0); // methods
+
+  if (encodedAnns.length) {
+    const annBufs = [];
+    const ab2 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v); annBufs.push(b); };
+    ab2(encodedAnns.length);
+    for (const ann of encodedAnns) {
+      ab2(ann.typeIdx);
+      ab2(ann.pairs.length);
+      for (const p of ann.pairs) {
+        ab2(p.keyIdx);
+        annBufs.push(Buffer.from([0x73])); // 's' (string)
+        ab2(p.valIdx);
+      }
+    }
+    const rvaBody = Buffer.concat(annBufs);
+    u2(1); // attributes_count
+    u2(rvaNameIdx);
+    u4(rvaBody.length);
+    parts.push(rvaBody);
+  } else {
+    u2(0);
+  }
+  return Buffer.concat(parts);
+}
+
+test('readModMetadata parses mcmod.info v2, placeholder warnings, _at.cfg, @Mod fallback, riftmod.json, .litemod and malformed JSON (#245)', (t) => {
+  // mcmod.info modListVersion 2 + placeholder + access transformer
+  const v2Dir = tempDir(t);
+  writeFile(v2Dir, 'mcmod.info', JSON.stringify({
+    modListVersion: 2,
+    modList: [{
+      modid: 'v2mod',
+      name: 'V2 Legacy',
+      version: '${version}',
+      mcversion: '1.7.10',
+      requiredMods: ['forge'],
+      dependencies: ['otherlib'],
+    }],
+  }));
+  writeFile(v2Dir, 'META-INF/v2mod_at.cfg', 'public net.minecraft.block.Block field_1\n');
+  const v2 = readModMetadata(v2Dir);
+  assert.equal(v2.loader, 'forge-legacy');
+  assert.equal(v2.id, 'v2mod');
+  assert.equal(v2.version, '${version}');
+  assert.equal(v2.accessTransformer, 'META-INF/v2mod_at.cfg');
+  assert.deepEqual(v2.depends, { forge: '*', minecraft: '1.7.10', otherlib: '*' });
+  assert.ok(v2.manifestWarnings.some((w) => w.includes('${version}')));
+
+  // Annotation-only Legacy Forge JAR fallback
+  const annDir = tempDir(t);
+  fs.mkdirSync(path.join(annDir, 'com/example'), { recursive: true });
+  fs.writeFileSync(path.join(annDir, 'com/example/LegacyMod.class'), buildSyntheticAnnotatedClass({
+    annotations: [{
+      type: 'Lcpw/mods/fml/common/Mod;',
+      elements: { modid: 'annmod', name: 'Annotated Mod', version: '1.0.2', acceptedMinecraftVersions: '[1.7.10]' },
+    }],
+  }));
+  const annMeta = readModMetadata(annDir);
+  assert.equal(annMeta.loader, 'forge-legacy');
+  assert.equal(annMeta.id, 'annmod');
+  assert.equal(annMeta.version, '1.0.2');
+  assert.deepEqual(annMeta.depends, { minecraft: '[1.7.10]' });
+
+  // Rift manifest
+  const riftDir = tempDir(t);
+  writeFile(riftDir, 'riftmod.json', JSON.stringify({
+    id: 'riftsample',
+    name: 'Rift Sample',
+    version: '0.4.0',
+    mixins: ['mixins.rift.json'],
+    listeners: ['com.example.RiftListener'],
+  }));
+  const rift = readModMetadata(riftDir);
+  assert.equal(rift.loader, 'rift');
+  assert.equal(rift.id, 'riftsample');
+  assert.deepEqual(rift.mixinConfigs, ['mixins.rift.json']);
+  assert.deepEqual(rift.entrypoints, { rift: ['com.example.RiftListener'] });
+
+  // LiteLoader .litemod archive
+  const liteSrc = tempDir(t);
+  writeFile(liteSrc, 'litemod.json', JSON.stringify({
+    name: 'litesample',
+    mcversion: '1.12.2',
+    revision: '5',
+    mixinConfigs: ['mixins.lite.json'],
+    classTransformerClasses: ['com.example.LiteTransformer'],
+  }));
+  const liteArchive = path.join(tempDir(t), 'sample.litemod');
+  makeZip(liteArchive, [
+    { name: 'litemod.json', data: fs.readFileSync(path.join(liteSrc, 'litemod.json')) },
+  ]);
+  const lite = inspectMod(liteArchive);
+  assert.equal(lite.metadata.loader, 'liteloader');
+  assert.equal(lite.metadata.id, 'litesample');
+  assert.equal(lite.metadata.version, '5');
+  assert.deepEqual(lite.metadata.mixinConfigs, ['mixins.lite.json']);
+  assert.deepEqual(lite.metadata.classTransformers, ['com.example.LiteTransformer']);
+
+  // Malformed JSON fails closed into manifestErrors
+  const badDir = tempDir(t);
+  writeFile(badDir, 'mcmod.info', '{ invalid json');
+  const bad = readModMetadata(badDir);
+  assert.equal(bad.loader, 'forge-legacy');
+  assert.equal(bad.id, null);
+  assert.ok(bad.manifestErrors.some((e) => e.includes('mcmod.info')));
 });
 
 test('readModMetadata merges every manifest in a hybrid jar', () => {

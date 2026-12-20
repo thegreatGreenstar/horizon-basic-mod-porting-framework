@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { formatBytes, relative } from './shared.mjs';
 
-export const ARCHIVE_EXT = new Set(['.jar', '.zip', '.hmod', '.hpack', '.hshader']);
+export const ARCHIVE_EXT = new Set(['.jar', '.zip', '.litemod', '.hmod', '.hpack', '.hshader']);
 
 // Extraction limits are checked against the zip central directory before
 // anything is written to disk. They are generous for real mod packages while

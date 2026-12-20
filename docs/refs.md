@@ -80,6 +80,13 @@ licence file and must be checked before reusing anything.
 * **[MCP-CONFIG]** `MinecraftForge/MCPConfig`, accessed 2026-12-19. Licence: modified zlib (`NOASSERTION` on GitHub; verify `LICENSE` before reusing data). Reference for historical SRG/TSRG mappings across pre-1.21 Minecraft versions. URL: https://github.com/MinecraftForge/MCPConfig
 * **[MCP-ARCHIVE]** `ModCoderPack/MCPMappingsArchive`, accessed 2026-12-19. Licence: `NOASSERTION` on GitHub (reference only, never vendor or commit mapping tables). URL: https://github.com/ModCoderPack/MCPMappingsArchive
 * **[SPECIAL-SOURCE]** `md-5/SpecialSource`, accessed 2026-12-19. Licence: `NOASSERTION` on GitHub (optional external remapper JAR; verify `LICENSE` before bundling). Supports legacy `.srg`/`.csrg`/`.tsrg` JAR remapping on Java 8+. URL: https://github.com/md-5/SpecialSource
+* **[FABRICATED-RIFT]** `FabricCompatibilityLayers/Fabricated-Rift`, accessed 2026-12-20. Licence: `MIT`. Documents `riftmod.json` for Minecraft 1.13.2. URL: https://github.com/FabricCompatibilityLayers/Fabricated-Rift
+* **[LEGACY-FABRIC]** `Legacy-Fabric/fabric`, accessed 2026-12-20. Licence: `Apache-2.0`. Fabric API for Minecraft 1.3 through 1.13.2. URL: https://github.com/Legacy-Fabric/fabric
+* **[ORNITHE-META]** `OrnitheMC/ornithe-meta`, accessed 2026-12-20. Licence: `Apache-2.0`. Calamus mappings and legacy Fabric/Quilt ecosystem metadata. URL: https://github.com/OrnitheMC/ornithe-meta
+* **[BABRIC]** `babric` organization, accessed 2026-12-20. Licence: verify per-repo licence before reuse. Beta 1.7.3 Fabric/StationAPI ecosystem. URL: https://github.com/orgs/babric/repositories
+* **[SPONGE-DOCS]** Sponge 8.0.0 Plugin Metadata (`META-INF/sponge_plugins.json` and legacy `mcmod.info`), accessed 2026-12-20. Licence: docs site, not verified. URL: https://docs.spongepowered.org/stable/en/plugin/plugin-meta.html
+* **[PAPER-PLUGINS]** PaperMC Docs (`paper-plugin.yml` and Bukkit `plugin.yml`), accessed 2026-12-20. Licence: docs site, not verified. URL: https://docs.papermc.io/paper/dev/getting-started/paper-plugins/
+* **[HORIZON-PAPER-PARITY]** `horizon-rust/horizon` `docs/paper-parity.md` at `73a9de5` (`paper = "..."` attributes in `crates/horizon-mod-vocab/src/hooks/`), accessed 2026-12-20. Licence: LGPL-3.0 / pre-change MIT per `[HORIZON-LICENSE]`. URL: https://github.com/horizon-rust/horizon/blob/73a9de5bd128389b1761df302a4a9789861eab06/docs/paper-parity.md
 
 ## Filesystem and platform references
 

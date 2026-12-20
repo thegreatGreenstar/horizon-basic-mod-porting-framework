@@ -9,7 +9,7 @@ export const CLASS_FILE_MAGIC = 0xcafebabe;
 export const CLASS_FILE_MAX_BYTES = 8 * 1024 * 1024;
 export const CLASS_FILE_MAX_POOL_COUNT = 65535;
 
-export function parseClassConstantPool(input, { maxBytes = CLASS_FILE_MAX_BYTES } = {}) {
+function readClassHeaderAndPool(input, { maxBytes = CLASS_FILE_MAX_BYTES } = {}) {
   let buf;
   if (Buffer.isBuffer(input)) {
     buf = input;
@@ -151,11 +151,178 @@ export function parseClassConstantPool(input, { maxBytes = CLASS_FILE_MAX_BYTES 
   }
 
   return {
+    buf,
+    offset,
     majorVersion,
     minorVersion,
     constantPoolCount,
+    utf8At,
+    classNameAt,
     classes: [...classes].sort(),
     utf8: [...utf8].sort(),
     refs: [...refs].sort(),
+  };
+}
+
+export function parseClassConstantPool(input, options = {}) {
+  const { majorVersion, minorVersion, constantPoolCount, classes, utf8, refs } = readClassHeaderAndPool(input, options);
+  return {
+    majorVersion,
+    minorVersion,
+    constantPoolCount,
+    classes,
+    utf8,
+    refs,
+  };
+}
+
+function readElementValue(buf, state, utf8At) {
+  if (state.offset + 1 > buf.length) return { ok: false, value: undefined };
+  const tag = String.fromCharCode(buf.readUInt8(state.offset));
+  state.offset += 1;
+  switch (tag) {
+    case 'B':
+    case 'C':
+    case 'D':
+    case 'F':
+    case 'I':
+    case 'J':
+    case 'S':
+    case 'Z':
+    case 's': {
+      if (state.offset + 2 > buf.length) return { ok: false, value: undefined };
+      const idx = buf.readUInt16BE(state.offset);
+      state.offset += 2;
+      return { ok: true, value: tag === 's' ? utf8At(idx) : undefined };
+    }
+    case 'e': {
+      if (state.offset + 4 > buf.length) return { ok: false, value: undefined };
+      state.offset += 4;
+      return { ok: true, value: undefined };
+    }
+    case 'c': {
+      if (state.offset + 2 > buf.length) return { ok: false, value: undefined };
+      state.offset += 2;
+      return { ok: true, value: undefined };
+    }
+    case '@': {
+      const nested = readAnnotation(buf, state, utf8At);
+      return { ok: nested !== null, value: undefined };
+    }
+    case '[': {
+      if (state.offset + 2 > buf.length) return { ok: false, value: undefined };
+      const count = buf.readUInt16BE(state.offset);
+      state.offset += 2;
+      const items = [];
+      for (let i = 0; i < count; i += 1) {
+        const elem = readElementValue(buf, state, utf8At);
+        if (!elem.ok) return { ok: false, value: undefined };
+        if (elem.value !== undefined) items.push(elem.value);
+      }
+      return { ok: true, value: items.length ? items : undefined };
+    }
+    default:
+      return { ok: false, value: undefined };
+  }
+}
+
+function readAnnotation(buf, state, utf8At) {
+  if (state.offset + 4 > buf.length) return null;
+  const typeIndex = buf.readUInt16BE(state.offset);
+  const numPairs = buf.readUInt16BE(state.offset + 2);
+  state.offset += 4;
+  const type = utf8At(typeIndex);
+  const elements = {};
+  for (let i = 0; i < numPairs; i += 1) {
+    if (state.offset + 2 > buf.length) return null;
+    const nameIndex = buf.readUInt16BE(state.offset);
+    state.offset += 2;
+    const key = utf8At(nameIndex);
+    const val = readElementValue(buf, state, utf8At);
+    if (!val.ok) return null;
+    if (key && val.value !== undefined && val.value !== null) {
+      elements[key] = val.value;
+    }
+  }
+  return type ? { type, elements } : null;
+}
+
+function skipMembers(buf, state) {
+  if (state.offset + 2 > buf.length) return false;
+  const count = buf.readUInt16BE(state.offset);
+  state.offset += 2;
+  for (let i = 0; i < count; i += 1) {
+    if (state.offset + 8 > buf.length) return false;
+    const attrCount = buf.readUInt16BE(state.offset + 6);
+    state.offset += 8;
+    for (let j = 0; j < attrCount; j += 1) {
+      if (state.offset + 6 > buf.length) return false;
+      const attrLen = buf.readUInt32BE(state.offset + 2);
+      state.offset += 6 + attrLen;
+      if (state.offset > buf.length) return false;
+    }
+  }
+  return true;
+}
+
+// Parse classfile header, constant pool, this_class, super_class, and class-level
+// RuntimeVisibleAnnotations (JVMS §4.1, §4.4, §4.7.16) without decoding method bodies.
+export function parseClassMetadata(input, options = {}) {
+  const parsed = readClassHeaderAndPool(input, options);
+  const { buf, utf8At, classNameAt } = parsed;
+  const state = { offset: parsed.offset };
+  let thisClass = null;
+  let superClass = null;
+  const annotations = [];
+
+  if (state.offset + 6 <= buf.length) {
+    const thisIdx = buf.readUInt16BE(state.offset + 2);
+    const superIdx = buf.readUInt16BE(state.offset + 4);
+    thisClass = classNameAt(thisIdx);
+    superClass = superIdx === 0 ? null : classNameAt(superIdx);
+    state.offset += 6;
+
+    if (state.offset + 2 <= buf.length) {
+      const ifaceCount = buf.readUInt16BE(state.offset);
+      state.offset += 2 + ifaceCount * 2;
+      if (state.offset <= buf.length && skipMembers(buf, state) && skipMembers(buf, state)) {
+        if (state.offset + 2 <= buf.length) {
+          const attrCount = buf.readUInt16BE(state.offset);
+          state.offset += 2;
+          for (let i = 0; i < attrCount; i += 1) {
+            if (state.offset + 6 > buf.length) break;
+            const nameIdx = buf.readUInt16BE(state.offset);
+            const attrLen = buf.readUInt32BE(state.offset + 2);
+            const attrStart = state.offset + 6;
+            const attrEnd = attrStart + attrLen;
+            if (attrEnd > buf.length) break;
+            if (utf8At(nameIdx) === 'RuntimeVisibleAnnotations' && attrLen >= 2) {
+              const annState = { offset: attrStart + 2 };
+              const numAnns = buf.readUInt16BE(attrStart);
+              for (let j = 0; j < numAnns; j += 1) {
+                const ann = readAnnotation(buf, annState, utf8At);
+                if (!ann || annState.offset > attrEnd) break;
+                annotations.push(ann);
+              }
+            }
+            state.offset = attrEnd;
+          }
+        }
+      }
+    }
+  }
+
+  annotations.sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+
+  return {
+    majorVersion: parsed.majorVersion,
+    minorVersion: parsed.minorVersion,
+    constantPoolCount: parsed.constantPoolCount,
+    thisClass,
+    superClass,
+    annotations,
+    classes: parsed.classes,
+    utf8: parsed.utf8,
+    refs: parsed.refs,
   };
 }
