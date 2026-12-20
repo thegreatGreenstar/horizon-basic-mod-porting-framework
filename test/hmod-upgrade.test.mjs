@@ -6,9 +6,13 @@ import test from 'node:test';
 import {
   HMOD_UPGRADE_AUDIT_KIND,
   HMOD_UPGRADE_AUDIT_SCHEMA_VERSION,
+  MODERNIZE_RULES_KIND,
+  MODERNIZE_RULE_CATALOG,
   SURFACE_DIFF_KIND,
+  analyzeHmodModernization,
   auditHmodUpgrade,
   diffHorizonSurfaces,
+  parseModProfile,
   runHorizonSurfaceCommand,
 } from '../src/core.mjs';
 
@@ -233,4 +237,124 @@ test('runHorizonSurfaceCommand preserves fits exit codes 0, 1, 2 and blocks when
   });
   assert.equal(enoent.status, 'blocked');
   assert.equal(enoent.verdict, 'command-not-found');
+});
+
+test('parseModProfile parses Firefox Profiler Marker Table JSON and fails closed on malformed input', () => {
+  const profile = parseModProfile({
+    threads: [
+      {
+        stringArray: ['server_tick', 'client_tick'],
+        markers: {
+          startTime: [0, 10],
+          endTime: [5, 12],
+          name: [0, 1],
+          data: [{ mod: 'demo', durationNs: 5000000, calls: 20 }, { mod: 'demo', durationNs: 1000000, calls: 5 }],
+        },
+      },
+    ],
+  });
+  assert.equal(profile.totalMarkers, 2);
+  assert.equal(profile.hooks[0].hook, 'server_tick');
+  assert.equal(profile.hooks[0].totalNs, 5000000);
+  assert.equal(profile.hooks[1].hook, 'client_tick');
+
+  assert.throws(() => parseModProfile({}), /threads array/);
+  assert.throws(() => parseModProfile({ threads: [{}] }), /markers table object/);
+  assert.throws(() => parseModProfile({
+    threads: [{ stringArray: [], markers: { startTime: [0], endTime: [], name: [0] } }],
+  }), /equal length/);
+});
+
+test('analyzeHmodModernization detects all rule categories and ranks by modprofile cost', () => {
+  const dir = makeTempDir('hmod-modernize-');
+  try {
+    writeFile(dir, 'horizon-mod.toml', [
+      'id = "demo"',
+      'version = "1.0.0"',
+      'api = "0.2"',
+      '',
+      '[native]',
+      'game = "26.2"',
+      `horizon = "${'a'.repeat(40)}"`,
+      `mixins = "${'a'.repeat(40)}"`,
+      '',
+      '[[native.mixin]]',
+      'id = "old_mx"',
+      'target = "Block.analogOutput"',
+      'kind = "HEAD"',
+      'helper = "on_analog"',
+    ].join('\n'));
+    writeFile(dir, 'Cargo.toml', '[package]\nname = "demo"\n');
+    writeFile(dir, 'src/lib.rs', [
+      'fn server_tick(&mut self) {',
+      '  self.tick_counter -= 1;',
+      '  let id = Identifier::parse("demo:item");',
+      '  let s = format!("{}", id.clone());',
+      '  for pos in positions {',
+      '    world.set_block(pos, block);',
+      '  }',
+      '  deprecated_hook();',
+      '  register_block_properties("demo:stone");',
+      '}',
+    ].join('\n'));
+
+    const surface = {
+      schema: 1,
+      items: [
+        { id: 'hook:analog_output', kind: 'hook', counterparts: ['Block.analogOutput'] },
+        { id: 'hook:deprecated_hook', kind: 'hook', deprecated: true, replacement: 'hook:modern_hook' },
+      ],
+    };
+    const modProfile = {
+      threads: [{
+        stringArray: ['server_tick'],
+        markers: {
+          startTime: [0],
+          endTime: [8],
+          name: [0],
+          data: [{ mod: 'demo', durationNs: 8000000, calls: 40 }],
+        },
+      }],
+    };
+
+    const first = analyzeHmodModernization(dir, { targetSurface: surface, modProfile });
+    const second = analyzeHmodModernization(dir, { targetSurface: surface, modProfile });
+    assert.equal(first.kind, MODERNIZE_RULES_KIND);
+    assert.deepEqual(first, second);
+    assert.equal(first.profileLoaded, true);
+    assert.ok(MODERNIZE_RULE_CATALOG.length >= 6);
+
+    const ruleIds = new Set(first.findings.map((f) => f.ruleId));
+    for (const expected of [
+      'mixin-to-hook-or-part',
+      'tick-polling-to-event-or-delayed-task',
+      'loop-set-block-to-bulk-edit',
+      'hot-hook-identifier-parse',
+      'hot-hook-format-or-clone',
+      'deprecated-eol-surface-call',
+      'pure-data-rust-to-content-json',
+    ]) {
+      assert.ok(ruleIds.has(expected), `missing rule ${expected}`);
+    }
+    assert.equal(first.findings[0].profileCost.totalNs, 8000000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('analyzeHmodModernization flags Wasm Wire batching candidates', () => {
+  const dir = makeTempDir('hmod-modernize-wasm-');
+  try {
+    writeFile(dir, 'horizon-mod.toml', 'id = "wmod"\nversion = "1.0.0"\napi = "0.2"\n[wasm]\ntoolchain = "tc"\n');
+    writeFile(dir, 'src/lib.rs', [
+      'fn server_tick(&mut self) {',
+      '  for e in list { host.query(e); }',
+      '}',
+    ].join('\n'));
+    const report = analyzeHmodModernization(dir);
+    assert.equal(report.isWasm, true);
+    assert.ok(report.findings.some((f) => f.ruleId === 'wasm-wire-batching'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
