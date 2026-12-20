@@ -14,6 +14,7 @@ import {
   sliceAtlasGrid,
   detectLegacyTexturePack,
   convertLegacyTexturePack,
+  upgradeLegacyResourcePack,
 } from '../src/core.mjs';
 
 function makeTempDir(prefix = 'hp-legacy-packs-') {
@@ -230,6 +231,102 @@ test('convertLegacyTexturePack slices atlases, converts pack.txt, scraps EOL fil
     assert.equal(resPersonal.status, 'converted');
     assert.equal(resPersonal.privateUseOnly, true);
     assert.match(fs.readFileSync(path.join(outPersonal, 'TEXTUREPACK_UPGRADE.md'), 'utf8'), /PRIVATE-USE-ONLY/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upgradeLegacyResourcePack upgrades 1.12.2 mcpatcher, .lang, Flattening paths, and JSON refs (#255)', () => {
+  const dir = makeTempDir();
+  try {
+    const rpDir = path.join(dir, 'rp-1-12');
+    fs.mkdirSync(path.join(rpDir, 'assets/minecraft/textures/blocks'), { recursive: true });
+    fs.mkdirSync(path.join(rpDir, 'assets/minecraft/models/block'), { recursive: true });
+    fs.mkdirSync(path.join(rpDir, 'assets/minecraft/lang'), { recursive: true });
+    fs.mkdirSync(path.join(rpDir, 'assets/minecraft/mcpatcher/ctm/stone'), { recursive: true });
+
+    fs.writeFileSync(path.join(rpDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 3, description: 'Synthetic 1.12' } }));
+    fs.writeFileSync(
+      path.join(rpDir, 'assets/minecraft/textures/blocks/wool_colored_red.png'),
+      encodePngRgba(2, 2, new Uint8Array(2 * 2 * 4).fill(200)),
+    );
+    fs.writeFileSync(
+      path.join(rpDir, 'assets/minecraft/models/block/red_wool.json'),
+      JSON.stringify({ parent: 'block/cube_all', textures: { all: 'blocks/wool_colored_red' } }),
+    );
+    fs.writeFileSync(path.join(rpDir, 'assets/minecraft/lang/en_US.lang'), 'tile.wool.red.name=Red Wool\n');
+    fs.writeFileSync(path.join(rpDir, 'assets/minecraft/mcpatcher/ctm/stone/stone.properties'), 'matchBlocks=1 35:14\n');
+
+    // Fail-closed licence check
+    const blocked = upgradeLegacyResourcePack(rpDir, path.join(dir, 'out-blocked'));
+    assert.equal(blocked.status, 'blocked');
+
+    const outDir = path.join(dir, 'out-1-12');
+    const res = upgradeLegacyResourcePack(rpDir, outDir, { license: 'MIT' });
+    assert.equal(res.status, 'upgraded');
+    assert.equal(res.sourcePackFormat, 3);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/block/red_wool.png')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/blocks/wool_colored_red.png')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/lang/en_us.json')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/lang/en_US.lang')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/optifine/ctm/stone/stone.properties')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/mcpatcher/ctm/stone/stone.properties')), false);
+
+    const lang = JSON.parse(fs.readFileSync(path.join(outDir, 'assets/minecraft/lang/en_us.json'), 'utf8'));
+    assert.equal(lang['block.minecraft.wool.red'], 'Red Wool');
+
+    const model = JSON.parse(fs.readFileSync(path.join(outDir, 'assets/minecraft/models/block/red_wool.json'), 'utf8'));
+    assert.equal(model.textures.all, 'block/red_wool');
+
+    const props = fs.readFileSync(path.join(outDir, 'assets/minecraft/optifine/ctm/stone/stone.properties'), 'utf8');
+    assert.match(props, /minecraft:stone/);
+    assert.match(props, /minecraft:red_wool/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upgradeLegacyResourcePack slices 1.13 paintings and 1.20.1 widgets atlases (#255)', () => {
+  const dir = makeTempDir();
+  try {
+    const rpDir = path.join(dir, 'rp-atlases');
+    fs.mkdirSync(path.join(rpDir, 'assets/minecraft/textures/painting'), { recursive: true });
+    fs.mkdirSync(path.join(rpDir, 'assets/minecraft/textures/gui'), { recursive: true });
+    fs.writeFileSync(path.join(rpDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 4, description: 'Synthetic atlases' } }));
+
+    // Painting atlas 256x256 with top-left kebab (16x16) filled
+    const paintRgba = new Uint8Array(256 * 256 * 4);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const idx = (y * 256 + x) * 4;
+        paintRgba[idx] = 220;
+        paintRgba[idx + 3] = 255;
+      }
+    }
+    fs.writeFileSync(
+      path.join(rpDir, 'assets/minecraft/textures/painting/paintings_kristoffer_zetterstrand.png'),
+      encodePngRgba(256, 256, paintRgba),
+    );
+
+    // Widgets atlas 256x256 with button rect filled (0,66,200,20)
+    const widgetRgba = new Uint8Array(256 * 256 * 4);
+    for (let y = 66; y < 86; y++) {
+      for (let x = 0; x < 200; x++) {
+        const idx = (y * 256 + x) * 4;
+        widgetRgba[idx + 1] = 200;
+        widgetRgba[idx + 3] = 255;
+      }
+    }
+    fs.writeFileSync(path.join(rpDir, 'assets/minecraft/textures/gui/widgets.png'), encodePngRgba(256, 256, widgetRgba));
+
+    const outDir = path.join(dir, 'out-atlases');
+    const res = upgradeLegacyResourcePack(rpDir, outDir, { license: 'MIT' });
+    assert.equal(res.status, 'upgraded');
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/painting/kebab.png')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/painting/paintings_kristoffer_zetterstrand.png')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/gui/sprites/widget/button.png')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/gui/widgets.png')), false);
+    assert.equal(res.advisories.length >= 1, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
