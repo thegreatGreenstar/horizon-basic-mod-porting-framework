@@ -456,3 +456,22 @@ Stack summary (all targeting Horizon Shader API `0.2`, pinned to
   converter; #202 (#289) GLSL-to-WGSL transpiler and optional `naga` backend.
 - Subsector 2C (#203 / #292): #204 (#291) CLI, MCP, synthetic fixtures, skills,
   and fail-closed visual parity plan.
+
+## Resource Pack Subsector 3A (#206)
+
+Completed in #311 (#207) and #312 (#208), pinned to
+`horizon-rust/horizon@73a9de5` [HORIZON-RESOURCE-PACKS][HORIZON-PACK-OVERLAYS]:
+
+- `HORIZON_RESOURCEPACK_COMPATIBILITY` records 51 feature rows: **43 `works`**,
+  **7 `partly`** (CEM, ETF, CTM, emissive, CIT, GUI `tile`/`stretch` scaling,
+  and `shaders/core/`), and **1 `no`** (`*.png.mcmeta` `villager.hat`).
+- Pure-JS `inspectResourcePack()` parses `pack.mcmeta`, overlays, filters,
+  languages, Polytone directories, OptiFine/EMF/ETF/CIT/CTM/emissive/lightmap/sky
+  assets, legacy 1.21 override/armor signals, and `shaders/core/` + `shaders/post/`.
+- Pure-JS `validateResourcePackBudgets()` enforces cross-platform path safety
+  and case-collision checks, PNG IHDR dimensions (`<= 1024x512` for CEM/CIT
+  armor), Ogg Vorbis size/duration limits (`4 MiB / 16 MiB decoded / 90s` effect
+  vs `24 MiB / 384 MiB decoded / 20m` stream, with deterministic `"stream": true`
+  hints), the `96`-block emissive cap honoring `emissive.properties`,
+  `*.png.mcmeta` checks, overlay format overlap detection, and optional `ffprobe`
+  duration confirmation.
