@@ -144,6 +144,12 @@ import {
   SHADER_INCLUDE_MAX_DEPTH,
   inspectShaderPack,
   classifyShaderPack,
+  RESOURCEPACK_SCHEMA_VERSION,
+  RESOURCEPACK_INSPECTION_KIND,
+  RESOURCEPACK_CLASSIFICATION_KIND,
+  HORIZON_RESOURCEPACK_COMPATIBILITY,
+  inspectResourcePack,
+  classifyResourcePack,
   HSHADER_LAYOUT_SCHEMA_VERSION,
   HSHADER_LAYOUT_KIND,
   HSHADER_LIMITS,
@@ -6609,6 +6615,120 @@ test('convertShaderPack converts synthetic Iris pack to valid .hshader and enfor
   assert.equal(personal.status, 'converted');
   assert.equal(personal.privateOnly, true);
   assert.match(fs.readFileSync(path.join(dir, 'out-arr-personal', 'SHADER_PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
+});
+
+test('resource pack compatibility catalog matches verified 51-row counts (#207)', () => {
+  assert.equal(HORIZON_RESOURCEPACK_COMPATIBILITY.length, 51);
+  const works = HORIZON_RESOURCEPACK_COMPATIBILITY.filter((r) => r.verdict === 'works').length;
+  const partly = HORIZON_RESOURCEPACK_COMPATIBILITY.filter((r) => r.verdict === 'partly').length;
+  const no = HORIZON_RESOURCEPACK_COMPATIBILITY.filter((r) => r.verdict === 'no').length;
+  assert.equal(works, 43);
+  assert.equal(partly, 7);
+  assert.equal(no, 1);
+  const ids = new Set(HORIZON_RESOURCEPACK_COMPATIBILITY.map((r) => r.id));
+  assert.equal(ids.size, 51);
+});
+
+test('inspectResourcePack and classifyResourcePack handle vanilla 1.21/26.3, Polytone, OptiFine, shaders and bad mcmeta (#207)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-207-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const writeFile = (root, rel, content) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+
+  // Vanilla 1.21 pack with legacy overrides and armor layer textures
+  const legacyDir = path.join(dir, 'legacy-1-21');
+  writeFile(legacyDir, 'pack.mcmeta', JSON.stringify({
+    pack: { pack_format: 34, description: 'Synthetic 1.21 pack' },
+  }));
+  writeFile(legacyDir, 'assets/minecraft/models/item/bow.json', JSON.stringify({
+    parent: 'minecraft:item/generated',
+    overrides: [{ predicate: { pulling: 1 }, model: 'minecraft:item/bow_pulling_0' }],
+  }));
+  writeFile(legacyDir, 'assets/minecraft/textures/models/armor/ruby_layer_1.png', 'png');
+  writeFile(legacyDir, 'assets/minecraft/textures/models/armor/ruby_layer_2.png', 'png');
+
+  const legacyIns = inspectResourcePack(legacyDir);
+  assert.equal(legacyIns.schemaVersion, RESOURCEPACK_SCHEMA_VERSION);
+  assert.equal(legacyIns.kind, RESOURCEPACK_INSPECTION_KIND);
+  assert.equal(legacyIns.mcmeta.valid, true);
+  assert.equal(legacyIns.mcmeta.packFormat, 34);
+  assert.deepEqual(legacyIns.legacySignals.itemModelOverrides, ['assets/minecraft/models/item/bow.json']);
+  assert.deepEqual(legacyIns.legacySignals.legacyArmorTextures, [
+    'assets/minecraft/textures/models/armor/ruby_layer_1.png',
+    'assets/minecraft/textures/models/armor/ruby_layer_2.png',
+  ]);
+  const legacyCls = classifyResourcePack(legacyIns);
+  assert.equal(legacyCls.kind, RESOURCEPACK_CLASSIFICATION_KIND);
+  assert.equal(legacyCls.verdict, 'Works');
+  assert.equal(legacyCls.score, 100);
+
+  // Vanilla 26.3 pack with overlays, filter, language, Polytone, OptiFine and shaders
+  const richDir = path.join(dir, 'rich-26-3');
+  writeFile(richDir, 'pack.mcmeta', JSON.stringify({
+    pack: { min_format: 55, max_format: 75, description: 'Synthetic 26.3 pack' },
+    overlays: { entries: [{ directory: 'ov_26', formats: [60, 75] }] },
+    filter: { block: [{ namespace: 'minecraft', path: 'textures/block/old_.*' }] },
+    language: { en_us: { name: 'English' } },
+    polytone_condition: { mod_loaded: 'polytone' },
+  }));
+  writeFile(richDir, 'assets/minecraft/items/sword.json', JSON.stringify({ model: { type: 'minecraft:model', model: 'minecraft:item/sword' } }));
+  writeFile(richDir, 'assets/minecraft/equipment/ruby.json', JSON.stringify({ layers: {} }));
+  writeFile(richDir, 'assets/minecraft/polytone/colors.json', '{}');
+  writeFile(richDir, 'assets/minecraft/polytone/fluid_modifiers/water.json', '{}');
+  writeFile(richDir, 'assets/minecraft/optifine/cem/zombie.jem', '{}');
+  writeFile(richDir, 'assets/minecraft/optifine/cit/sword.properties', 'type=item\n');
+  writeFile(richDir, 'assets/minecraft/optifine/ctm/stone/stone.properties', 'method=ctm\n');
+  writeFile(richDir, 'assets/minecraft/textures/block/glow_e.png', 'png');
+  writeFile(richDir, 'assets/minecraft/textures/entity/villager.png.mcmeta', JSON.stringify({ villager: { hat: 'partial' } }));
+  writeFile(richDir, 'assets/minecraft/textures/gui/button.png.mcmeta', JSON.stringify({ gui: { scaling: { type: 'tile', width: 8, height: 8 } } }));
+  writeFile(richDir, 'assets/minecraft/shaders/core/text.fsh', '#version 150\nvoid main() {}\n');
+  writeFile(richDir, 'assets/minecraft/shaders/core/rendertype_glint.fsh', '#version 150\nvoid main() {}\n');
+  writeFile(richDir, 'assets/minecraft/shaders/post/blur.fsh', '#version 150\nvoid main() {}\n');
+
+  const richIns1 = inspectResourcePack(richDir);
+  const richIns2 = inspectResourcePack(richDir);
+  assert.deepEqual(richIns1, richIns2);
+  assert.equal(richIns1.mcmeta.overlays.length, 1);
+  assert.equal(richIns1.mcmeta.filterBlocks.length, 1);
+  assert.deepEqual(richIns1.mcmeta.languages, ['en_us']);
+  assert.ok(richIns1.detectedFeatures.includes('polytone-colors'));
+  assert.ok(richIns1.detectedFeatures.includes('polytone-fluid-modifiers'));
+  assert.ok(richIns1.detectedFeatures.includes('polytone-post-and-condition'));
+  assert.ok(richIns1.detectedFeatures.includes('optifine-cem'));
+  assert.ok(richIns1.detectedFeatures.includes('optifine-cit'));
+  assert.ok(richIns1.detectedFeatures.includes('optifine-ctm'));
+  assert.ok(richIns1.detectedFeatures.includes('optifine-emissive'));
+  assert.ok(richIns1.detectedFeatures.includes('textures-villager-hat'));
+  assert.ok(richIns1.detectedFeatures.includes('textures-gui-scaling'));
+  assert.deepEqual(richIns1.shaders.coreTargets, ['core/rendertype_glint', 'core/text']);
+  assert.deepEqual(richIns1.shaders.unsupportedCoreTargets, ['core/rendertype_glint']);
+
+  const richCls = classifyResourcePack(richIns1);
+  assert.equal(richCls.verdict, 'Partly');
+  assert.equal(richCls.counts.no, 1);
+  assert.ok(richCls.counts.partly >= 6);
+  assert.ok(richCls.gaps.some((g) => g.includes('textures-villager-hat')));
+  assert.ok(richCls.gaps.some((g) => g.includes('core/rendertype_glint')));
+
+  // Missing pack.mcmeta
+  const missingDir = path.join(dir, 'missing');
+  fs.mkdirSync(missingDir, { recursive: true });
+  const missingIns = inspectResourcePack(missingDir);
+  assert.equal(missingIns.mcmeta.present, false);
+  assert.equal(classifyResourcePack(missingIns).verdict, "Doesn't-run");
+
+  // Malformed pack.mcmeta
+  const badDir = path.join(dir, 'bad-json');
+  writeFile(badDir, 'pack.mcmeta', '{ not valid json');
+  const badIns = inspectResourcePack(badDir);
+  assert.equal(badIns.mcmeta.present, true);
+  assert.equal(badIns.mcmeta.valid, false);
+  assert.match(badIns.mcmeta.error, /Malformed pack\.mcmeta JSON/);
+  assert.equal(classifyResourcePack(badIns).verdict, "Doesn't-run");
 });
 
 

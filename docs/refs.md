@@ -67,6 +67,9 @@ licence file and must be checked before reusing anything.
 * **[GLSLANG]** `KhronosGroup/glslang` (`glslangValidator`), accessed 2026-12-19. Licence: mixed permissive (`NOASSERTION` on GitHub; verify `LICENSE.txt` before vendoring). Optional external GLSL validator and SPIR-V compiler. URL: https://github.com/KhronosGroup/glslang
 * **[SPIRV-CROSS]** `KhronosGroup/SPIRV-Cross`, accessed 2026-12-19. Licence: `Apache-2.0`. Optional external SPIR-V cross-compiler and reflection tool. URL: https://github.com/KhronosGroup/SPIRV-Cross
 * **[IRIS-SHADERS]** `IrisShaders/Iris`, accessed 2026-12-19. Licence: `LGPL-3.0`. Reference only for Iris/OptiFine shader pack conventions; never copy code. URL: https://github.com/IrisShaders/Iris
+* **[HORIZON-RESOURCE-PACKS]** horizon-rust/horizon `docs/resource-packs.md`, observed at commit `73a9de5` (2026-12-19), accessed 2026-12-19. Licence: LGPL-3.0 / pre-change MIT per `[HORIZON-LICENSE]`. Horizon 26.3 resource pack compatibility table (43 works, 7 partly, 1 no out of 51 feature areas), Polytone support, OptiFine/EMF/ETF/CIT/CTM/emissive caps, sound limits, armor/CEM texture caps, and core/post shader support. URL: https://github.com/horizon-rust/horizon/blob/73a9de5bd128389b1761df302a4a9789861eab06/docs/resource-packs.md
+* **[HORIZON-PACK-OVERLAYS]** horizon-rust/horizon `docs/reuse-pack-overlays.md`, observed at commit `73a9de5` (2026-12-19), accessed 2026-12-19. Licence: LGPL-3.0 / pre-change MIT per `[HORIZON-LICENSE]`. Overlay format range matching and pack stacking guidance. URL: https://github.com/horizon-rust/horizon/blob/73a9de5bd128389b1761df302a4a9789861eab06/docs/reuse-pack-overlays.md
+* **[POLYTONE]** `MehVahdJukaar/polytone`, accessed 2026-12-19. Licence: `NOASSERTION` on GitHub (verify before reusing text; reference public pack layout only, never copy code). URL: https://github.com/MehVahdJukaar/polytone
 
 ## Filesystem and platform references
 
