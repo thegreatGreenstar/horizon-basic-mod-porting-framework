@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { comparePaths, executableOnPath, probeVersion, resolveHorizonLauncher, toPosix } from './shared.mjs';
+import { comparePaths, executableOnPath, probeVersion, resolveHorizonLauncher, resolveToolExecutable, toPosix } from './shared.mjs';
 
 export const BUILD_EVIDENCE_SCHEMA_VERSION = 1;
 export const BUILD_EVIDENCE_KIND = 'horizon-port-build-evidence';
@@ -154,6 +154,10 @@ export function runHorizonModCommand(options = {}) {
   const timeout = options.timeout ?? 120000;
   const probeTimeout = options.probeTimeout ?? Math.min(timeout, BUILD_OUTPUT_LIMITS.probeTimeout);
   const cargoPath = options.cargoPath ? path.resolve(String(options.cargoPath)) : executableOnPath('cargo', env);
+  const subcommandBin = options.cargoPath ? null : resolveToolExecutable('cargo-horizon-mod', env);
+  const spawnEnv = subcommandBin
+    ? { ...env, PATH: `${path.dirname(subcommandBin)}${path.delimiter}${env.PATH ?? env.Path ?? ''}` }
+    : env;
   const modPath = options.modPath ? path.resolve(cwd, String(options.modPath)) : null;
   const jarPath = options.jarPath ? path.resolve(cwd, String(options.jarPath)) : null;
   const builds = normalizeStringList(options.builds);
@@ -233,8 +237,10 @@ export function runHorizonModCommand(options = {}) {
   if (!cargoPath) {
     evidence.blockedReason = 'cargo not found on PATH';
   } else {
-    const probe = probeVersion(cargoPath, ['horizon-mod', '--help'], env, probeTimeout);
-    if (probe.status !== 0) {
+    const probe = probeVersion(cargoPath, ['horizon-mod', '--help'], spawnEnv, probeTimeout);
+    const realUsageMatch = Boolean(probe.version && /unknown cargo horizon-mod command/i.test(probe.version));
+    const available = probe.status === 0 || (Boolean(subcommandBin) && realUsageMatch);
+    if (!available) {
       evidence.blockedReason = probe.status === null
         ? `cargo horizon-mod probe timed out or failed after ${probeTimeout} ms`
         : `cargo horizon-mod unavailable (exit status ${probe.status})`;
@@ -243,7 +249,7 @@ export function runHorizonModCommand(options = {}) {
         binaryPath: cargoPath,
         args: execArgs,
         cwd,
-        env,
+        env: spawnEnv,
         timeout,
         maxLines: options.maxLines,
         maxBytes: options.maxBytes,

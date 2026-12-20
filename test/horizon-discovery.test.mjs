@@ -40,6 +40,25 @@ test('resolveHorizonCtl discovers newest version inside XDG_DATA_HOME horizon-la
   assert.equal(found, path.join(v2, 'horizon-ctl'));
 });
 
+test('resolveToolExecutable resolves horizon-port-pack alias and cargo-horizon-mod from ~/.local/bin', { skip: process.platform === 'win32' }, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hpk-horizon-localbin-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const localBin = path.join(tmp, '.local', 'bin');
+  fs.mkdirSync(localBin, { recursive: true });
+  for (const name of ['horizon-port-pack', 'cargo-horizon-mod', 'horizon-stage']) {
+    const bin = path.join(localBin, name);
+    fs.writeFileSync(bin, '#!/bin/sh\nexit 0\n', 'utf8');
+    fs.chmodSync(bin, 0o755);
+  }
+
+  const env = { PATH: '/usr/bin:/bin', HOME: tmp };
+  assert.equal(resolveToolExecutable('horizon-port-pack-cli', env), path.join(localBin, 'horizon-port-pack'));
+  assert.equal(resolveToolExecutable('cargo-horizon-mod', env), path.join(localBin, 'cargo-horizon-mod'));
+  assert.equal(resolveToolExecutable('horizon-stage', env), path.join(localBin, 'horizon-stage'));
+  assert.equal(resolveToolExecutable('horizon-port-pack-cli', { PATH: '', HOME: tmp }), null);
+});
+
 test('resolveHorizonLauncher prefers explicit executable on PATH over bundle fallback', { skip: process.platform === 'win32' }, (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hpk-horizon-path-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

@@ -387,20 +387,46 @@ export function resolveHorizonCtl(env = process.env) {
   return null;
 }
 
-// Discover Horizon/Rust CLI tools (horizon-launcher, horizon-ctl, cargo, rustc)
-// including standard install bundles when PATH contains system directories.
+// Discover Horizon/Rust CLI tools (horizon-launcher, horizon-ctl, cargo, rustc,
+// cargo-horizon-mod, horizon-port-pack, horizon-stage) including standard user
+// install dirs when PATH contains system directories.
 export function resolveToolExecutable(name, env = process.env) {
   if (name === 'horizon-launcher') return resolveHorizonLauncher(env);
   if (name === 'horizon-ctl') return resolveHorizonCtl(env);
-  const onPath = executableOnPath(name, env);
-  if (onPath) return onPath;
+
+  const names = name === 'horizon-port-pack-cli'
+    ? ['horizon-port-pack-cli', 'horizon-port-pack']
+    : [name];
+
+  for (const candidateName of names) {
+    const onPath = executableOnPath(candidateName, env);
+    if (onPath) return onPath;
+  }
+
   if (!pathAllowsSystemDiscovery(env)) return null;
-  if (name === 'cargo' || name === 'rustc') {
+
+  const userToolNames = new Set([
+    'cargo',
+    'rustc',
+    'cargo-horizon-mod',
+    'horizon-port-pack-cli',
+    'horizon-port-pack',
+    'horizon-stage',
+  ]);
+  if (userToolNames.has(name)) {
     const home = env.HOME || env.USERPROFILE || '';
-    if (home) {
-      const ext = process.platform === 'win32' ? '.exe' : '';
-      const candidate = path.join(home, '.cargo', 'bin', `${name}${ext}`);
-      if (isExecutableFile(candidate)) return candidate;
+    const ext = process.platform === 'win32' ? '.exe' : '';
+    const searchDirs = [
+      home ? path.join(home, '.local', 'bin') : null,
+      home ? path.join(home, '.cargo', 'bin') : null,
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+    ].filter(Boolean);
+    for (const candidateName of names) {
+      for (const dir of searchDirs) {
+        const candidate = path.join(dir, `${candidateName}${ext}`);
+        if (isExecutableFile(candidate)) return candidate;
+      }
     }
   }
   return null;
