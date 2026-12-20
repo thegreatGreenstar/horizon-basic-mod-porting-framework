@@ -42,3 +42,4 @@ export { DATAPACK_PACKAGE_KIND, DATAPACK_PARITY_PLAN_KIND, packageDataPackAsHmod
 export { MC_ERA_SCHEMA_VERSION, MC_ERAS, DEFAULT_TARGET_HORIZON_VERSIONS, isStableVersion, parseMcVersion, compareMcVersions, eraForVersion, detectMinecraftEra, resolveTargetVersion, planVersionUpgradeHops } from './core/mc-version.mjs';
 export { MAPPINGS_PARSER_SCHEMA_VERSION, MAPPING_PROVENANCE_TAGS, parseSrgMappings, parseTsrgMappings, parseTinyMappings, parseProguardMappings, parseMcpCsvMappings, mergeSymbolIndexes, parseMappingsFile, remapSourceSymbols } from './core/mappings-parser.mjs';
 export { MC_ID_UPGRADE_SCHEMA_VERSION, upgradeBlockId, upgradeItemId, upgradeEntityId, upgradeBiomeId, upgradeOreDictToTag, upgradeIdentifierMap } from './core/mc-upgrade-ids.mjs';
+export { MC_DATA_UPGRADE_SCHEMA_VERSION, convertItemNbtToComponents, upgradeLegacyLangFile, upgradeLegacyRecipeJson, upgradeLegacyLootTableJson, upgradeModDataTree } from './core/mc-upgrade-data.mjs';

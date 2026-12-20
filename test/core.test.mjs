@@ -230,6 +230,12 @@ import {
   upgradeBiomeId,
   upgradeOreDictToTag,
   upgradeIdentifierMap,
+  MC_DATA_UPGRADE_SCHEMA_VERSION,
+  convertItemNbtToComponents,
+  upgradeLegacyLangFile,
+  upgradeLegacyRecipeJson,
+  upgradeLegacyLootTableJson,
+  upgradeModDataTree,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -7821,6 +7827,77 @@ test('mc-upgrade-ids flattens pre-1.13 IDs, renames 1.14-1.20.6 IDs, and maps Or
     { kind: 'oredict', id: 'gemDiamond' },
   ]);
   assert.deepEqual(mapA, mapB);
+});
+
+test('mc-upgrade-data converts NBT to components, .lang to .json, recipes, and loot tables (#229)', (t) => {
+  assert.equal(MC_DATA_UPGRADE_SCHEMA_VERSION, 1);
+
+  const conv = convertItemNbtToComponents({
+    display: { Name: '{"text":"Ruby Blade"}', Lore: ['{"text":"Sharp"}'] },
+    Enchantments: [{ id: 'minecraft:sharpness', lvl: 5 }],
+    Damage: 12,
+    Unbreakable: 1,
+    CustomModelData: 42,
+    HideFlags: 3,
+    MyModEnergy: 500,
+  });
+  assert.equal(conv.components['minecraft:custom_name'], '{"text":"Ruby Blade"}');
+  assert.deepEqual(conv.components['minecraft:lore'], ['{"text":"Sharp"}']);
+  assert.deepEqual(conv.components['minecraft:enchantments'], { levels: { 'minecraft:sharpness': 5 } });
+  assert.equal(conv.components['minecraft:damage'], 12);
+  assert.equal(conv.components['minecraft:custom_model_data'], 42);
+  assert.deepEqual(conv.components['minecraft:custom_data'], { MyModEnergy: 500 });
+  assert.deepEqual(conv.preservedCustomKeys, ['MyModEnergy']);
+  assert.ok(conv.warnings.some((w) => w.includes('HideFlags')));
+
+  const lang = upgradeLegacyLangFile('# comment\ntile.ruby_ore.name=Ruby Ore\nitem.ruby.name=Ruby\n', 'samplemod');
+  assert.deepEqual(lang.entries, {
+    'block.samplemod.ruby_ore': 'Ruby Ore',
+    'item.samplemod.ruby': 'Ruby',
+  });
+
+  const recipe = upgradeLegacyRecipeJson({
+    type: 'minecraft:crafting_shaped',
+    key: { I: { type: 'forge:ore_dict', ore: 'ingotIron' }, W: { item: 'minecraft:wool', data: 14 } },
+    result: { item: 'minecraft:scute', count: 2, nbt: { Damage: 1 } },
+  });
+  assert.deepEqual(recipe.recipe.key.I, { tag: 'c:ingots/iron' });
+  assert.deepEqual(recipe.recipe.key.W, { item: 'minecraft:red_wool' });
+  assert.equal(recipe.recipe.result.id, 'minecraft:turtle_scute');
+  assert.equal(recipe.recipe.result.item, undefined);
+  assert.equal(recipe.recipe.result.components['minecraft:damage'], 1);
+
+  const loot = upgradeLegacyLootTableJson({
+    pools: [{
+      entries: [{
+        type: 'item',
+        name: 'minecraft:scute',
+        functions: [
+          { function: 'minecraft:set_nbt', tag: { CustomModelData: 7 } },
+          { function: 'minecraft:set_data', data: 3 },
+        ],
+      }],
+    }],
+  });
+  assert.equal(loot.lootTable.pools[0].entries[0].name, 'minecraft:turtle_scute');
+  assert.equal(loot.lootTable.pools[0].entries[0].functions[0].function, 'minecraft:set_components');
+  assert.equal(loot.lootTable.pools[0].entries[0].functions[0].components['minecraft:custom_model_data'], 7);
+  assert.ok(loot.warnings.some((w) => w.includes('set_data')));
+
+  const srcDir = tempDir(t, 'mv-229-src-');
+  const outA = tempDir(t, 'mv-229-outA-');
+  const outB = tempDir(t, 'mv-229-outB-');
+  fs.mkdirSync(path.join(srcDir, 'assets', 'samplemod', 'lang'), { recursive: true });
+  fs.mkdirSync(path.join(srcDir, 'data', 'samplemod', 'recipes'), { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'assets', 'samplemod', 'lang', 'en_US.lang'), 'item.ruby.name=Ruby\n');
+  fs.writeFileSync(path.join(srcDir, 'data', 'samplemod', 'recipes', 'ruby.json'), JSON.stringify({ result: { item: 'minecraft:scute' } }));
+
+  const resA = upgradeModDataTree(srcDir, outA, { force: true });
+  const resB = upgradeModDataTree(srcDir, outB, { force: true });
+  assert.deepEqual(resA, resB);
+  assert.equal(fs.readFileSync(path.join(outA, 'assets/samplemod/lang/en_us.json'), 'utf8'),
+    fs.readFileSync(path.join(outB, 'assets/samplemod/lang/en_us.json'), 'utf8'));
+  assert.throws(() => upgradeModDataTree(srcDir, srcDir), /overlapping/);
 });
 
 
