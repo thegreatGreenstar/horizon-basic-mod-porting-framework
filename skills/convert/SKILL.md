@@ -186,3 +186,15 @@ for `notFaithful`, `leftAsIs`, and unsupported `world_preset` findings. To emit
 a Horizon content `.hmod` directory instead of a standalone data pack, run
 `horizon-port datapack package <workspace-dir> --out <hmod-dir> --json`.
 
+## Upgrading existing Horizon `.hmod` crates
+
+To upgrade an existing native or Wasm Horizon crate in an external workspace,
+run `horizon-port audit-hmod-upgrade <crate-dir> --json` first (or MCP
+`audit_hmod_upgrade`) to resolve the target Horizon version and inspect retired
+layouts and `surface.json` breaks. Then run
+`horizon-port upgrade-hmod <crate-dir> --out <workspace-dir> --json` (or MCP
+`upgrade_hmod`). It defaults to `replace-eol` mode and enforces the same
+fail-closed licence gate; pass `--keep-deprecated` only when inspecting legacy
+API retention. Review `UPGRADE_CHANGES.md` and `HANDOFF.json` for any
+macro-skipped or unresolved items.
+

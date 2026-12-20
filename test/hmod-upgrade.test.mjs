@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,13 +18,16 @@ import {
   analyzeHmodModernization,
   auditHmodUpgrade,
   compareModProfiles,
+  compareParity,
   diffHorizonSurfaces,
+  generateUpgradeParityPlan,
   modProfileCompareToText,
   parseModProfile,
   rewriteHorizonRustSource,
   runHorizonSurfaceCommand,
   upgradeHmodCrate,
   upgradeHmodManifestLayout,
+  validateParityPlan,
   verifyUpgradedHmod,
 } from '../src/core.mjs';
 
@@ -603,5 +607,65 @@ test('verifyUpgradedHmod reports blocked tools honestly and passes valid layout 
     assert.equal(ok.checks.fits.status, 'passed');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function callMcpTool(name, args) {
+  const req = [
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '0' } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }),
+  ].join('\n') + '\n';
+  const res = spawnSync(process.execPath, ['src/mcp.mjs'], { input: req, encoding: 'utf8', cwd: process.cwd() });
+  assert.equal(res.status, 0, res.stderr);
+  const lines = res.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  const toolResp = lines.find((m) => m.id === 2);
+  assert.ok(toolResp?.result?.content?.[0]?.text, `unexpected MCP response: ${res.stdout}`);
+  return JSON.parse(toolResp.result.content[0].text);
+}
+
+test('CLI and MCP parity for audit-hmod-upgrade, upgrade-hmod, compare-modprofile, and upgrade parity plan', () => {
+  const dir = makeTempDir('hmod-cli-in-');
+  const cliOut = makeTempDir('hmod-cli-out-');
+  const mcpOut = makeTempDir('hmod-mcp-out-');
+  const profDir = makeTempDir('hmod-prof-');
+  try {
+    writeFile(dir, 'horizon-mod.toml', 'id = "pmod"\nversion = "1.0.0"\nlicense = "MIT"\napi = "0.1"\n');
+    writeFile(dir, 'horizon-mixin.toml', 'version = 1\n');
+    writeFile(dir, 'src/lib.rs', 'pub fn f() { let _ = Identifier::parse("pmod:x"); }\n');
+
+    // audit-hmod-upgrade parity
+    const cliAudit = spawnSync(process.execPath, ['src/cli.mjs', 'audit-hmod-upgrade', dir, '--target-horizon', '26.3', '--json'], { encoding: 'utf8' });
+    assert.equal(cliAudit.status, 0, cliAudit.stderr);
+    const mcpAudit = callMcpTool('audit_hmod_upgrade', { input: dir, targetHorizon: '26.3' });
+    assert.deepEqual(JSON.parse(cliAudit.stdout), mcpAudit);
+
+    // upgrade-hmod parity
+    const cliUpg = spawnSync(process.execPath, ['src/cli.mjs', 'upgrade-hmod', dir, '--out', cliOut, '--target-horizon', '26.3', '--force', '--json'], { encoding: 'utf8' });
+    assert.equal(cliUpg.status, 0, cliUpg.stderr);
+    const mcpUpg = callMcpTool('upgrade_hmod', { input: dir, out: mcpOut, targetHorizon: '26.3', force: true });
+    assert.deepEqual(JSON.parse(cliUpg.stdout), mcpUpg);
+
+    // compare-modprofile parity
+    const beforePath = writeFile(profDir, 'before.json', JSON.stringify({
+      threads: [{ stringArray: ['tick'], markers: { startTime: [0], endTime: [4], name: [0], data: [{ mod: 'pmod', durationNs: 4000, calls: 4 }] } }],
+    }));
+    const afterPath = writeFile(profDir, 'after.json', JSON.stringify({
+      threads: [{ stringArray: ['tick'], markers: { startTime: [0], endTime: [2], name: [0], data: [{ mod: 'pmod', durationNs: 2000, calls: 4 }] } }],
+    }));
+    const cliCmp = spawnSync(process.execPath, ['src/cli.mjs', 'compare-modprofile', beforePath, afterPath, '--threshold', '5', '--json'], { encoding: 'utf8' });
+    assert.equal(cliCmp.status, 0, cliCmp.stderr);
+    const mcpCmp = callMcpTool('compare_modprofile', { before: beforePath, after: afterPath, threshold: 5 });
+    assert.deepEqual(JSON.parse(cliCmp.stdout), mcpCmp);
+
+    // generateUpgradeParityPlan schema validity and fail-closed compare
+    const plan = generateUpgradeParityPlan({ manifest: { id: 'pmod' } }, mcpUpg);
+    assert.deepEqual(validateParityPlan(plan), []);
+    const weak = compareParity(plan, '');
+    assert.equal(weak.achieved, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(cliOut, { recursive: true, force: true });
+    fs.rmSync(mcpOut, { recursive: true, force: true });
+    fs.rmSync(profDir, { recursive: true, force: true });
   }
 });
