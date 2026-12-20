@@ -42,7 +42,7 @@ export { DATAPACK_UPGRADE_SCHEMA_VERSION, DATAPACK_UPGRADE_KIND, MAX_NORMAL_NOIS
 export { MCFUNCTION_SCHEMA_VERSION, MCFUNCTION_AUDIT_KIND, parseMcfunction, migrateMcfunction, auditDataPackFunctions } from './core/mcfunction.mjs';
 export { DATAPACK_PACKAGE_KIND, DATAPACK_PARITY_PLAN_KIND, packageDataPackAsHmod, createDataPackParityPlan, datapackUpgradeToText } from './core/datapack-package.mjs';
 export { MC_ERA_SCHEMA_VERSION, MC_ERAS, DEFAULT_TARGET_HORIZON_VERSIONS, isStableVersion, parseMcVersion, compareMcVersions, eraForVersion, detectMinecraftEra, resolveTargetVersion, planVersionUpgradeHops } from './core/mc-version.mjs';
-export { MAPPINGS_PARSER_SCHEMA_VERSION, MAPPING_PROVENANCE_TAGS, parseSrgMappings, parseTsrgMappings, parseTinyMappings, parseProguardMappings, parseMcpCsvMappings, mergeSymbolIndexes, parseMappingsFile, remapSourceSymbols } from './core/mappings-parser.mjs';
+export { MAPPINGS_PARSER_SCHEMA_VERSION, MAPPING_PROVENANCE_TAGS, parseSrgMappings, parseTsrgMappings, parseTinyMappings, parseProguardMappings, parseMcpCsvMappings, mergeSymbolIndexes, parseMappingsFile, remapSourceSymbols, remapJvmDescriptor, remapClassBuffer } from './core/mappings-parser.mjs';
 export { MC_ID_UPGRADE_SCHEMA_VERSION, upgradeBlockId, upgradeItemId, upgradeEntityId, upgradeBiomeId, upgradeOreDictToTag, upgradeIdentifierMap } from './core/mc-upgrade-ids.mjs';
 export { MC_DATA_UPGRADE_SCHEMA_VERSION, convertItemNbtToComponents, upgradeLegacyLangFile, upgradeLegacyRecipeJson, upgradeLegacyLootTableJson, upgradeModDataTree } from './core/mc-upgrade-data.mjs';
 export { MC_API_UPGRADE_SCHEMA_VERSION, rewriteLegacyJavaSource, renderUpgradeReportMarkdown, upgradeLegacyModSources } from './core/mc-upgrade-api.mjs';

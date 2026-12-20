@@ -278,3 +278,290 @@ export function remapSourceSymbols(sourceText, symbolIndex) {
     diagnostics,
   };
 }
+
+// Remap JVM internal class names inside field/method descriptors (e.g. Lpkg/Old; -> Lpkg/New;).
+export function remapJvmDescriptor(descriptor, classMap) {
+  const desc = String(descriptor ?? '');
+  if (!desc || !classMap) return desc;
+  return desc.replace(/L([^;]+);/g, (full, internalName) => {
+    const mapped = classMap[internalName];
+    if (typeof mapped === 'string' && mapped && mapped !== internalName) {
+      return `L${mapped};`;
+    }
+    return full;
+  });
+}
+
+// Deterministic pure-Node JVM .class constant-pool remapper.
+// Rewrites CONSTANT_Class names, descriptors, and unambiguous field/method names
+// without requiring a JVM or external remapper JAR. Never mutates the input buffer.
+// Note: complex local-variable table and record-attribute fixups stay optional
+// strengths of tiny-remapper / AutoRenamingTool / SpecialSource.
+export function remapClassBuffer(input, symbolIndex) {
+  const buf = Buffer.isBuffer(input)
+    ? input
+    : (input instanceof Uint8Array
+      ? Buffer.from(input.buffer, input.byteOffset, input.byteLength)
+      : (() => { throw new Error('remapClassBuffer expects a Buffer or Uint8Array'); })());
+  if (buf.length < 10) throw new Error('truncated classfile header');
+  if (buf.readUInt32BE(0) !== 0xcafebabe) throw new Error('invalid classfile magic header');
+
+  const index = symbolIndex ?? createEmptyIndex('none', '');
+  const classMap = index.classes ?? {};
+  const fieldMap = index.fields ?? {};
+  const methodMap = index.methods ?? {};
+
+  const minorVersion = buf.readUInt16BE(4);
+  const majorVersion = buf.readUInt16BE(6);
+  const cpCount = buf.readUInt16BE(8);
+
+  const pool = new Array(cpCount).fill(null);
+  let offset = 10;
+  const ensure = (needed) => {
+    if (offset + needed > buf.length) throw new Error('truncated classfile constant pool');
+  };
+
+  for (let i = 1; i < cpCount; i += 1) {
+    ensure(1);
+    const tag = buf.readUInt8(offset);
+    const start = offset;
+    offset += 1;
+    switch (tag) {
+      case 1: {
+        ensure(2);
+        const len = buf.readUInt16BE(offset);
+        offset += 2;
+        ensure(len);
+        const value = buf.subarray(offset, offset + len).toString('utf8');
+        offset += len;
+        pool[i] = { tag, value, raw: buf.subarray(start, offset) };
+        break;
+      }
+      case 3:
+      case 4:
+        ensure(4);
+        offset += 4;
+        pool[i] = { tag, raw: buf.subarray(start, offset) };
+        break;
+      case 5:
+      case 6:
+        ensure(8);
+        offset += 8;
+        pool[i] = { tag, raw: buf.subarray(start, offset), wide: true };
+        i += 1;
+        break;
+      case 7:
+      case 8:
+      case 16:
+      case 19:
+      case 20:
+        ensure(2);
+        pool[i] = { tag, index: buf.readUInt16BE(offset), raw: buf.subarray(start, offset + 2) };
+        offset += 2;
+        break;
+      case 9:
+      case 10:
+      case 11:
+        ensure(4);
+        pool[i] = {
+          tag,
+          classIndex: buf.readUInt16BE(offset),
+          nameAndTypeIndex: buf.readUInt16BE(offset + 2),
+          raw: buf.subarray(start, offset + 4),
+        };
+        offset += 4;
+        break;
+      case 12:
+        ensure(4);
+        pool[i] = {
+          tag,
+          nameIndex: buf.readUInt16BE(offset),
+          descriptorIndex: buf.readUInt16BE(offset + 2),
+          raw: buf.subarray(start, offset + 4),
+        };
+        offset += 4;
+        break;
+      case 15:
+        ensure(3);
+        offset += 3;
+        pool[i] = { tag, raw: buf.subarray(start, offset) };
+        break;
+      case 17:
+      case 18:
+        ensure(4);
+        offset += 4;
+        pool[i] = { tag, raw: buf.subarray(start, offset) };
+        break;
+      default:
+        throw new Error(`invalid constant pool tag ${tag}`);
+    }
+  }
+
+  const tail = buf.subarray(offset);
+  const utf8Values = new Array(cpCount).fill(null);
+  const utf8Dirty = new Set();
+  for (let i = 1; i < cpCount; i += 1) {
+    if (pool[i]?.tag === 1) utf8Values[i] = pool[i].value;
+  }
+
+  const classRenames = new Set();
+  const fieldRenames = new Set();
+  const methodRenames = new Set();
+  const descriptorRenames = new Set();
+  const ambiguous = new Set();
+  const warnings = [];
+
+  const classUtf8Indices = new Set();
+  const fieldNameIndices = new Set();
+  const methodNameIndices = new Set();
+  const descIndices = new Set();
+
+  for (let i = 1; i < cpCount; i += 1) {
+    const entry = pool[i];
+    if (!entry) continue;
+    if (entry.tag === 7) classUtf8Indices.add(entry.index);
+    if (entry.tag === 16) descIndices.add(entry.index);
+    if (entry.tag === 12) descIndices.add(entry.descriptorIndex);
+    if (entry.tag === 9) {
+      const nt = pool[entry.nameAndTypeIndex];
+      if (nt?.tag === 12) fieldNameIndices.add(nt.nameIndex);
+    }
+    if (entry.tag === 10 || entry.tag === 11) {
+      const nt = pool[entry.nameAndTypeIndex];
+      if (nt?.tag === 12) methodNameIndices.add(nt.nameIndex);
+    }
+  }
+
+  // Also scan declared field/method name and descriptor indices from class body.
+  let scan = 0;
+  if (scan + 8 <= tail.length) {
+    scan += 6; // access_flags, this_class, super_class
+    const ifaceCount = tail.readUInt16BE(scan);
+    scan += 2 + ifaceCount * 2;
+    const scanMembers = (targetNameSet) => {
+      if (scan + 2 > tail.length) return false;
+      const count = tail.readUInt16BE(scan);
+      scan += 2;
+      for (let i = 0; i < count; i += 1) {
+        if (scan + 8 > tail.length) return false;
+        targetNameSet.add(tail.readUInt16BE(scan + 2));
+        descIndices.add(tail.readUInt16BE(scan + 4));
+        const attrCount = tail.readUInt16BE(scan + 6);
+        scan += 8;
+        for (let j = 0; j < attrCount; j += 1) {
+          if (scan + 6 > tail.length) return false;
+          const attrLen = tail.readUInt32BE(scan + 2);
+          scan += 6 + attrLen;
+          if (scan > tail.length) return false;
+        }
+      }
+      return true;
+    };
+    if (scan <= tail.length && scanMembers(fieldNameIndices)) {
+      scanMembers(methodNameIndices);
+    }
+  }
+
+  // Warn when a single CONSTANT_Utf8 slot is shared across conflicting roles.
+  const applyRename = (idx, map, kind, bucket) => {
+    const current = utf8Values[idx];
+    if (current === null) return;
+    const mapped = map[current];
+    if (Array.isArray(mapped)) {
+      ambiguous.add(`${kind}:${current}`);
+      return;
+    }
+    if (typeof mapped === 'string' && mapped && mapped !== current) {
+      if (utf8Dirty.has(idx) && utf8Values[idx] !== mapped) {
+        warnings.push(`Shared CONSTANT_Utf8 slot #${idx} skipped conflicting ${kind} rename for ${current}`);
+        return;
+      }
+      utf8Values[idx] = mapped;
+      utf8Dirty.add(idx);
+      bucket.add(`${current}->${mapped}`);
+    }
+  };
+
+  for (const idx of classUtf8Indices) {
+    const current = utf8Values[idx];
+    if (current === null) continue;
+    if (current.startsWith('[')) {
+      const remapped = remapJvmDescriptor(current, classMap);
+      if (remapped !== current) {
+        utf8Values[idx] = remapped;
+        utf8Dirty.add(idx);
+        descriptorRenames.add(`${current}->${remapped}`);
+      }
+    } else {
+      applyRename(idx, classMap, 'class', classRenames);
+    }
+  }
+
+  for (const idx of descIndices) {
+    const current = utf8Values[idx];
+    if (current === null) continue;
+    const remapped = remapJvmDescriptor(current, classMap);
+    if (remapped !== current) {
+      if (utf8Dirty.has(idx) && utf8Values[idx] !== remapped) {
+        warnings.push(`Shared CONSTANT_Utf8 slot #${idx} skipped descriptor rewrite for ${current}`);
+        continue;
+      }
+      utf8Values[idx] = remapped;
+      utf8Dirty.add(idx);
+      descriptorRenames.add(`${current}->${remapped}`);
+    }
+  }
+
+  for (const idx of fieldNameIndices) {
+    if (methodNameIndices.has(idx) || classUtf8Indices.has(idx) || descIndices.has(idx)) {
+      warnings.push(`Shared CONSTANT_Utf8 slot #${idx} skipped field rename for ${utf8Values[idx]}`);
+      continue;
+    }
+    applyRename(idx, fieldMap, 'field', fieldRenames);
+  }
+
+  for (const idx of methodNameIndices) {
+    if (fieldNameIndices.has(idx) || classUtf8Indices.has(idx) || descIndices.has(idx)) {
+      warnings.push(`Shared CONSTANT_Utf8 slot #${idx} skipped method rename for ${utf8Values[idx]}`);
+      continue;
+    }
+    applyRename(idx, methodMap, 'method', methodRenames);
+  }
+
+  const parts = [];
+  const header = Buffer.alloc(10);
+  header.writeUInt32BE(0xcafebabe, 0);
+  header.writeUInt16BE(minorVersion, 4);
+  header.writeUInt16BE(majorVersion, 6);
+  header.writeUInt16BE(cpCount, 8);
+  parts.push(header);
+
+  for (let i = 1; i < cpCount; i += 1) {
+    const entry = pool[i];
+    if (!entry) continue;
+    if (entry.tag === 1 && utf8Dirty.has(i)) {
+      const encoded = Buffer.from(utf8Values[i], 'utf8');
+      const chunk = Buffer.alloc(3 + encoded.length);
+      chunk.writeUInt8(1, 0);
+      chunk.writeUInt16BE(encoded.length, 1);
+      encoded.copy(chunk, 3);
+      parts.push(chunk);
+    } else {
+      parts.push(entry.raw);
+    }
+    if (entry.wide) i += 1;
+  }
+  parts.push(tail);
+
+  return {
+    schemaVersion: MAPPINGS_PARSER_SCHEMA_VERSION,
+    provenance: index.provenance ?? '',
+    buffer: Buffer.concat(parts),
+    classRenames: [...classRenames].sort(),
+    fieldRenames: [...fieldRenames].sort(),
+    methodRenames: [...methodRenames].sort(),
+    descriptorRenames: [...descriptorRenames].sort(),
+    ambiguous: [...ambiguous].sort(),
+    warnings: [...new Set(warnings)].sort(),
+  };
+}
