@@ -79,7 +79,11 @@ in the manifest and the issue notes.
 3. Carry over extracted assets and migrate data. Content mods register blocks,
    items and related data through JSON under `data/<id>/horizon/`. Check schema
    and path changes against the pinned Horizon build instead of assuming old
-   Minecraft data files load unchanged [HORIZON-CONTENT].
+   Minecraft data files load unchanged [HORIZON-CONTENT]. For pre-1.21 sources,
+   run `horizon-port upgrade-mc <path> --out <work-dir>/upgraded` (or MCP
+   `upgrade_mc`) first to convert Flattening IDs, item NBT to Data Components,
+   `.lang` to `.json`, and legacy Java APIs deterministically before
+   transpilation.
 
 4. Create a Rust crate using `horizon-mod-api` from the local SDK path. The
    entrypoint is `#[mod_api::horizon_mod] impl Hooks for X {}`, and

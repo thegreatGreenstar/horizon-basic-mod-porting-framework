@@ -67,6 +67,8 @@ import {
   packageDataPackAsHmod,
   createDataPackParityPlan,
   datapackUpgradeToText,
+  upgradeHistoricalMod,
+  upgradeHistoricalModToText,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -139,6 +141,8 @@ Commands:
       Inspect, validate, convert, compile-check, or build a parity plan for an
       Iris/OptiFine GLSL shader pack or Horizon .hshader package.
   resourcepack <inspect|validate|migrate|parity> <path> [--out <dir>]
+  upgrade-mc <path> [--out <dir>] [--from-mc <ver>] [--target-horizon <ver>]
+    [--usage personal|public] [--accept-responsibility] [--force] [--json]
                [--target-format <n>] [--auto-stream-sounds] [--force]
                [--usage personal|public] [--accept-responsibility]
                [--written-permission <ref>] [--use-ffprobe] [--validate-with naga|glslang] [--json]
@@ -883,6 +887,28 @@ async function run(argv) {
       return;
     }
     throw new UsageError(`datapack: unknown subcommand "${sub}"`);
+  }
+
+  if (command === 'upgrade-mc') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'from-mc', 'target-horizon', 'usage', 'written-permission'],
+      boolean: ['json', 'accept-responsibility', 'force', 'allow-unstable'],
+    });
+    const input = requireInput(positional, 'upgrade-mc');
+    if (positional.length > 1) throw new UsageError('upgrade-mc: expected one input path');
+    const result = upgradeHistoricalMod(input, values.out ?? null, {
+      fromMc: values['from-mc'] ?? null,
+      targetHorizon: values['target-horizon'] ?? null,
+      usage: values.usage ?? null,
+      acceptResponsibility: flags.has('accept-responsibility'),
+      writtenPermission: values['written-permission'] ?? null,
+      force: flags.has('force'),
+      allowUnstable: flags.has('allow-unstable'),
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(upgradeHistoricalModToText(result));
+    if (result.status === 'blocked') process.exitCode = 1;
+    return;
   }
 
   throw new UsageError(`unknown command: ${command}`);

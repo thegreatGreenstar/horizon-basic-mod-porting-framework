@@ -83,6 +83,11 @@ parity phases can follow.
    fail-closed until `--usage personal --accept-responsibility` or recorded
    written permission is supplied.
 
+   For pre-1.21 mods, run `horizon-port upgrade-mc <path> --out <work-dir>` (or
+   MCP `upgrade_mc`) to detect the source Minecraft era, resolve the target
+   Horizon version (`explicit`, `latest-shared`, or `latest-stable-horizon`),
+   plan ordered upgrade hops, and emit era-delta parity rows.
+
 ## Licence and clean-room gate
 
 Apply this before reading source and again before publishing anything. It

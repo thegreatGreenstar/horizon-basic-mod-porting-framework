@@ -7560,6 +7560,8 @@ test('triageModpack detects and summarizes bundled datapacks/ deterministically 
   assert.equal(first.datapacks[0].status, 'inspected');
   assert.equal(first.datapacks[0].packFormat, 121);
   assert.equal(first.datapacks[0].verdict, 'Works');
+});
+
 test('detectMinecraftEra classifies synthetic eras across 1.7.10 through 26.3 (#225)', () => {
   assert.equal(MC_ERA_SCHEMA_VERSION, 1);
   assert.deepEqual([...MC_ERAS], ['pre-1.6', '1.6-1.12.2', '1.13-1.16.5', '1.17-1.20.4', '1.20.5-1.20.6', '1.21-26.2', '26.3']);
