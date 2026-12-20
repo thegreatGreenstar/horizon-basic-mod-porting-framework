@@ -25,6 +25,9 @@ function frameMessage(payload) {
 // 'content-length'. Responses are parsed by auto-detecting each message, so a
 // test can assert which framing the server used for each reply.
 function startServer(t, { framing = 'line' } = {}) {
+  if (!t || typeof t.after !== 'function') {
+    throw new TypeError('startServer(t) requires the node:test context t so child cleanup is registered');
+  }
   const child = spawn(process.execPath, [SERVER], {
     cwd: ROOT,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -909,4 +912,9 @@ test('MCP resourcepack tool deep-equals CLI --json output across inspect, valida
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test('startServer fails fast when test context t is omitted', () => {
+  assert.throws(() => startServer(), TypeError);
+  assert.throws(() => startServer(null), TypeError);
 });
