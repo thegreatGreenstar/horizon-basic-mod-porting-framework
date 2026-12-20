@@ -493,3 +493,16 @@ Completed in #314 (#210) and #315 (#211):
   unsupported core shader targets and legacy GLSL 120 constructs, records OIT
   and `blend = "linear"` caveats, and runs optional `naga`/`glslangValidator`
   checks when available.
+
+## Resource Pack Subsector 3C (#212)
+
+Completed in #317 (#213):
+
+- `resourcepack <inspect|validate|migrate|parity>` is wired identically in
+  `src/cli.mjs` and `src/mcp.mjs` onto `src/core.mjs`.
+- `triageModpack()` detects and summarizes bundled `resourcepacks/` and
+  `overrides/resourcepacks/` entries deterministically.
+- Synthetic fixtures live under `test/fixtures/resourcepacks/`
+  (`legacy-1-21/` and `sample-26-3/`).
+- `test/run-tests.mjs` now enforces a 5-minute default timeout, and
+  `startServer(t)` in `test/mcp.test.mjs` fails fast when `t` is omitted.
