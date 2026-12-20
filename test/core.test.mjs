@@ -6130,6 +6130,10 @@ public class TickMixin {
 });
 
 test('probeHorizonEnv reports optional shaderTools with redacted paths', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock tool scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
@@ -6384,6 +6388,10 @@ test('validateHshaderLayout validates API 0.2 rules, limits, and WGSL static lin
 });
 
 test('runHorizonShaderCommand handles passed, failed, and blocked mock horizon-shader', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock horizon-shader scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   const target = path.join(dir, 'pack');
   fs.mkdirSync(target, { recursive: true });
