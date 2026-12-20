@@ -226,7 +226,14 @@ function pathAllowsSystemDiscovery(env) {
   const pathValue = String(env.PATH ?? env.Path ?? '');
   if (!pathValue) return false;
   const dirs = pathValue.split(path.delimiter).filter(Boolean);
-  return dirs.some((dir) => SYSTEM_PATH_MARKERS.has(dir));
+  return dirs.some((dir) => {
+    if (SYSTEM_PATH_MARKERS.has(dir)) return true;
+    if (process.platform === 'win32') {
+      const normalized = dir.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      return normalized.endsWith('\\windows\\system32');
+    }
+    return false;
+  });
 }
 
 // Discover working JDK executables across PATH, JAVA_HOME, Homebrew keg-only
@@ -336,12 +343,15 @@ export function resolveHorizonLauncher(env = process.env) {
   if (!pathAllowsSystemDiscovery(env)) return null;
 
   const home = env.HOME || env.USERPROFILE || '';
+  const localAppData = textField(env.LOCALAPPDATA);
   const candidates = [
     '/Applications/Horizon.app/Contents/MacOS/horizon-launcher',
     home ? path.join(home, 'Applications', 'Horizon.app', 'Contents', 'MacOS', 'horizon-launcher') : null,
     '/opt/homebrew/bin/horizon-launcher',
     '/usr/local/bin/horizon-launcher',
     home ? path.join(home, '.local', 'bin', 'horizon-launcher') : null,
+    localAppData ? path.join(localAppData, 'Programs', 'horizon-launcher', 'horizon-launcher.exe') : null,
+    localAppData ? path.join(localAppData, 'horizon-launcher', 'horizon-launcher.exe') : null,
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -366,6 +376,8 @@ export function resolveHorizonCtl(env = process.env) {
     path.join(home, 'Library', 'Application Support', 'horizon-launcher', 'versions'),
     path.join(home, '.local', 'share', 'horizon-launcher', 'versions'),
   ];
+  const localAppData = textField(env.LOCALAPPDATA);
+  if (localAppData) launcherHomes.unshift(path.join(localAppData, 'horizon-launcher', 'versions'));
   const xdgData = textField(env.XDG_DATA_HOME);
   if (xdgData) launcherHomes.unshift(path.join(xdgData, 'horizon-launcher', 'versions'));
 
