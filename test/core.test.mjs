@@ -6117,6 +6117,10 @@ public class TickMixin {
 });
 
 test('probeHorizonEnv reports optional shaderTools with redacted paths', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock tool scripts use a POSIX shebang');
+    return;
+  }
   const dir = tempDir(t);
   const binDir = path.join(dir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
