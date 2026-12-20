@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, transpileMod } from '../src/core.mjs';
+import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, remapModJar, transpileMod } from '../src/core.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'src', 'cli.mjs');
@@ -306,4 +306,55 @@ test('decompileMod and transpileMod fall back cleanly to pure-JS classfile metad
   assert.equal(tpRes.decompilation.status, 'partial');
   assert.equal(tpRes.decompilation.classfileFallback.methodBodiesRecovered, false);
   assert.ok(tpRes.unresolvedItems.some((u) => u.kind === 'bytecode' && /methodBodiesRecovered=false/.test(u.reason)));
+});
+
+test('remapModJar emits structured unremapped fallback for missing mappings, remapper JAR, and JVM (#302)', (t) => {
+  const home = tempDir(t);
+  const outRoot = tempDir(t);
+  const env = zeroToolEnv(home);
+  const jarPath = path.join(outRoot, 'synth-obf.jar');
+  makeStoredJar(jarPath, [
+    {
+      name: 'fabric.mod.json',
+      data: JSON.stringify({
+        schemaVersion: 1,
+        id: 'synthobf',
+        version: '1.0.0',
+        name: 'SynthObf',
+        license: 'MIT',
+        depends: { minecraft: '1.20.4' },
+      }),
+    },
+    {
+      name: 'net/minecraft/class_1234.class',
+      data: makeMinimalClassBytes('net/minecraft/class_1234'),
+    },
+  ]);
+
+  const outJar = path.join(outRoot, 'remapped.jar');
+  const noMappings = remapModJar(jarPath, outJar, { env });
+  assert.equal(noMappings.status, 'skipped');
+  assert.equal(noMappings.reason, 'missing-mappings');
+  assert.equal(noMappings.fallback.mode, 'unremapped-passthrough');
+  assert.equal(noMappings.fallback.symbolsVerified, false);
+  assert.equal(noMappings.fallback.missingTool, 'mappings-file');
+  assert.equal(noMappings.fallback.preservedClasses, 1);
+
+  const mappingsFile = path.join(outRoot, 'mappings.tiny');
+  fs.writeFileSync(mappingsFile, 'tiny\t2\t0\tintermediary\tnamed\n', 'utf8');
+  const noRemapper = remapModJar(jarPath, outJar, { env, mappings: mappingsFile });
+  assert.equal(noRemapper.status, 'skipped');
+  assert.equal(noRemapper.reason, 'missing-remapper');
+  assert.equal(noRemapper.fallback.missingTool, 'remapper-jar');
+  assert.equal(noRemapper.fallback.symbolsVerified, false);
+
+  const remapperJar = path.join(outRoot, 'tiny-remapper.jar');
+  fs.writeFileSync(remapperJar, 'placeholder', 'utf8');
+  const noJava1 = remapModJar(jarPath, outJar, { env, mappings: mappingsFile, remapperJar });
+  const noJava2 = remapModJar(jarPath, outJar, { env, mappings: mappingsFile, remapperJar });
+  assert.equal(noJava1.status, 'skipped');
+  assert.equal(noJava1.reason, 'missing-java');
+  assert.equal(noJava1.fallback.missingTool, 'java');
+  assert.equal(noJava1.fallback.symbolsVerified, false);
+  assert.equal(noJava1.report, noJava2.report);
 });
