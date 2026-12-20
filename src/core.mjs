@@ -39,3 +39,4 @@ export { MC_ERA_SCHEMA_VERSION, MC_ERAS, DEFAULT_TARGET_HORIZON_VERSIONS, isStab
 export { MAPPINGS_PARSER_SCHEMA_VERSION, MAPPING_PROVENANCE_TAGS, parseSrgMappings, parseTsrgMappings, parseTinyMappings, parseProguardMappings, parseMcpCsvMappings, mergeSymbolIndexes, parseMappingsFile, remapSourceSymbols } from './core/mappings-parser.mjs';
 export { MC_ID_UPGRADE_SCHEMA_VERSION, upgradeBlockId, upgradeItemId, upgradeEntityId, upgradeBiomeId, upgradeOreDictToTag, upgradeIdentifierMap } from './core/mc-upgrade-ids.mjs';
 export { MC_DATA_UPGRADE_SCHEMA_VERSION, convertItemNbtToComponents, upgradeLegacyLangFile, upgradeLegacyRecipeJson, upgradeLegacyLootTableJson, upgradeModDataTree } from './core/mc-upgrade-data.mjs';
+export { MC_API_UPGRADE_SCHEMA_VERSION, rewriteLegacyJavaSource, renderUpgradeReportMarkdown, upgradeLegacyModSources } from './core/mc-upgrade-api.mjs';

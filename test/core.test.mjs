@@ -210,6 +210,9 @@ import {
   upgradeLegacyRecipeJson,
   upgradeLegacyLootTableJson,
   upgradeModDataTree,
+  MC_API_UPGRADE_SCHEMA_VERSION,
+  rewriteLegacyJavaSource,
+  upgradeLegacyModSources,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -7419,6 +7422,47 @@ test('mc-upgrade-data converts NBT to components, .lang to .json, recipes, and l
   assert.equal(fs.readFileSync(path.join(outA, 'assets/samplemod/lang/en_us.json'), 'utf8'),
     fs.readFileSync(path.join(outB, 'assets/samplemod/lang/en_us.json'), 'utf8'));
   assert.throws(() => upgradeModDataTree(srcDir, srcDir), /overlapping/);
+});
+
+test('mc-upgrade-api rewrites legacy 1.7.10-1.20.4 Java APIs and flags OpenGL/int-coord deltas (#230)', (t) => {
+  assert.equal(MC_API_UPGRADE_SCHEMA_VERSION, 1);
+
+  const sample1710 = [
+    'import cpw.mods.fml.common.event.FMLInitializationEvent;',
+    'import net.minecraft.world.World;',
+    'import net.minecraft.tileentity.TileEntity;',
+    'import net.minecraft.entity.player.EntityPlayer;',
+    'public class OldMod {',
+    '  public void init(FMLInitializationEvent e) {',
+    '    GameRegistry.registerBlock(myBlock, "ruby");',
+    '  }',
+    '  public void tick(World world, EntityPlayer player, TileEntity te, ItemStack stack) {',
+    '    if (stack == null) return;',
+    '    world.getTileEntity(1, 2, 3);',
+    '    GL11.glBegin(7);',
+    '  }',
+    '}',
+  ].join('\n');
+
+  const res = rewriteLegacyJavaSource(sample1710, { era: '1.6-1.12.2' });
+  assert.ok(res.source.includes('import net.minecraft.world.level.Level;'));
+  assert.ok(res.source.includes('import net.minecraft.world.level.block.entity.BlockEntity;'));
+  assert.ok(res.source.includes('import net.minecraft.world.entity.player.Player;'));
+  assert.ok(res.source.includes('public void tick(Level world, Player player, BlockEntity te, ItemStack stack)'));
+  assert.ok(res.source.includes('// TODO(mc-upgrade:1.6-1.12.2) [opengl-immediate-mode]'));
+  assert.equal(res.blockerCount, 1);
+  assert.ok(res.deltas.some((d) => d.id === 'null-itemstack'));
+  assert.ok(res.deltas.some((d) => d.id === 'game-registry-call'));
+  assert.ok(res.deltas.some((d) => d.id === 'fml-lifecycle'));
+
+  const dir = tempDir(t, 'mv-230-src-');
+  fs.writeFileSync(path.join(dir, 'OldMod.java'), sample1710);
+  const treeA = upgradeLegacyModSources(dir, { era: '1.6-1.12.2' });
+  const treeB = upgradeLegacyModSources(dir, { era: '1.6-1.12.2' });
+  assert.deepEqual(treeA, treeB);
+  assert.ok(treeA.reportMarkdown.includes('# Historical Upgrade Report'));
+  assert.ok(treeA.reportMarkdown.includes('`OldMod.java:12` (opengl-immediate-mode)'));
+  assert.ok(!treeA.reportMarkdown.includes(dir));
 });
 
 
