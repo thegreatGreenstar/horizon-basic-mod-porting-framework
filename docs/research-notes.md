@@ -549,3 +549,28 @@ Completed in #321 (#216), #322 (#217), and #323 (#218), pinned to
   and custom carver `lava_level`/`replaceable`/`debug_settings` are flagged
   `notFaithful`, and full worldgen block-for-block fidelity requires vanilla
   26.2 and 26.3 dedicated servers outside CI.
+
+## Data Pack Subsector 4B (#219)
+
+Completed in #325 (#220) and #326 (#221):
+
+- `src/core/mcfunction.mjs` parses `.mcfunction` comments, trailing-`\` line
+  continuations, `$()` macro lines, `execute` chains, target selectors, and
+  `function`/`#tag` references (detecting dangling calls within pack-defined
+  namespaces), migrates `functions/` to `function/`, rewrites unambiguous
+  legacy item NBT (`CustomModelData`, `Unbreakable`, `Damage`), and flags
+  dynamic macros and ambiguous NBT as manual-review items.
+- `datapack <inspect|upgrade|package|parity>` is wired identically in
+  `src/cli.mjs` and `src/mcp.mjs` onto `src/core.mjs` (supporting
+  `--backend builtin|horizon-cli|auto`).
+- `packageDataPackAsHmod()` generates validated `horizon-mod.toml` (`api = "0.2"`,
+  `side = "server"`, `ported_from`) and passes `validateHmodLayout()`, while
+  enforcing `evaluateTranspileGate()`.
+- `triageModpack()` detects and summarizes bundled `datapacks/` and
+  `overrides/datapacks/` entries deterministically.
+- Synthetic 26.2 data pack fixture lives under
+  `test/fixtures/datapacks/legacy-26-2/`.
+- Open gap: dynamic `$()` macro expansion at runtime and vanilla 26.2 vs 26.3
+  dedicated-server chunk fidelity remain outside static CI verification; the
+  `dp-server-fidelity` parity row stays `unsupported`/blocked until run
+  externally.
