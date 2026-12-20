@@ -736,3 +736,23 @@ Open gaps preserved:
   verification step recorded in parity evidence rows.
 - Wasm performance verification relies on external tick-time benchmarks until
   Horizon emits Wasm `/modprofile` markers.
+
+## Future Horizon Mod Upgrading & Modernization Epic (#233)
+
+Stack summary (deterministic-first future upgrading and performance
+modernization for native and Wasm Horizon `.hmod` packages):
+
+- Subsector 2A (#234 / #346): #235 (#344) SDK surface refs,
+  `diffHorizonSurfaces()`, `runHorizonSurfaceCommand()`, `auditHmodUpgrade()`,
+  and retired-layout detection; #236 (#345) `MODERNIZE_RULE_CATALOG`,
+  `parseModProfile()`, and `analyzeHmodModernization()`.
+- Subsector 2B (#237 / #350): #238 (#347) `upgradeHmodManifestLayout()` and
+  `LOCAL_SDK_API_PATH`; #239 (#348) `rewriteHorizonRustSource()` and
+  `upgradeHmodCrate()` (`replace-eol` default, `keep-deprecated` opt-out);
+  #240 (#349) `compareModProfiles()`, `modProfileCompareToText()`, and
+  `verifyUpgradedHmod()`.
+- Subsector 2C (#241 / #353): #242 (#351) `audit-hmod-upgrade`, `upgrade-hmod`,
+  and `compare-modprofile` CLI/MCP parity, `generateUpgradeParityPlan()`, and
+  docs/skills updates; #263 (#352) `buildHmodModernizeHandoff()`,
+  `evaluateHmodModernizeProgress()`, `--emit-handoff`, and
+  `modernize-handoff-status`.
