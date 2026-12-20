@@ -531,6 +531,73 @@ export function probeHorizonEnv(options = {}) {
     ),
   };
 
+  const decompileBackend = decompile.availableBackends[0] ?? null;
+  const remapReady = Boolean(decompile.remapperReady && decompile.mappingsPath.exists);
+  const shaderBackend = shaderTools.horizonShader.available
+    ? 'horizon-shader'
+    : shaderTools.naga.available
+      ? 'naga'
+      : shaderTools.glslangValidator.available
+        ? 'glslangValidator'
+        : null;
+  const fallbackReadiness = {
+    archive: {
+      mode: 'native',
+      activeBackend: 'node:zlib',
+      optionalTools: ['unzip'],
+    },
+    ast: {
+      mode: parsers.treeSitter.available ? 'external' : 'partial',
+      activeBackend: parsers.treeSitter.available ? 'tree-sitter' : 'java-ast',
+      optionalTools: ['tree-sitter', 'javac'],
+    },
+    build: {
+      mode: readiness.build.ready ? 'external' : 'blocked',
+      activeBackend: readiness.build.ready ? 'cargo-horizon-mod' : null,
+      optionalTools: ['cargo', 'rustc', 'cargo-horizon-mod'],
+    },
+    datapack: {
+      mode: datapackTools.horizonPortPackCli.available ? 'external' : 'partial',
+      activeBackend: datapackTools.horizonPortPackCli.available ? 'horizon-port-pack-cli' : 'builtin-upgrader',
+      optionalTools: ['horizon-port-pack-cli'],
+    },
+    decompile: {
+      mode: decompileBackend ? 'external' : 'partial',
+      activeBackend: decompileBackend ?? 'classfile-metadata',
+      optionalTools: ['java', 'javap', 'vineflower', 'cfr'],
+    },
+    inspect: {
+      mode: 'native',
+      activeBackend: 'pure-js',
+      optionalTools: [],
+    },
+    launch: {
+      mode: readiness.launch.ready ? 'external' : 'blocked',
+      activeBackend: readiness.launch.ready ? 'horizon-launcher' : null,
+      optionalTools: ['horizon-launcher'],
+    },
+    remap: {
+      mode: remapReady ? 'external' : 'partial',
+      activeBackend: remapReady ? 'external-remapper' : 'unremapped-passthrough',
+      optionalTools: ['java', 'tiny-remapper', 'specialsource', 'mappings'],
+    },
+    resourcepack: {
+      mode: 'partial',
+      activeBackend: 'pure-js-media',
+      optionalTools: ['ffprobe'],
+    },
+    search: {
+      mode: 'native',
+      activeBackend: 'offline-local',
+      optionalTools: ['horizon-launcher', 'modrinth-api', 'curseforge-api'],
+    },
+    shader: {
+      mode: shaderBackend ? 'external' : 'partial',
+      activeBackend: shaderBackend ?? 'pure-js-static',
+      optionalTools: ['horizon-shader', 'naga', 'glslangValidator', 'spirv-cross'],
+    },
+  };
+
   return {
     schemaVersion: ENV_PROBE_SCHEMA_VERSION,
     kind: 'horizon-port-env-probe',
@@ -551,6 +618,7 @@ export function probeHorizonEnv(options = {}) {
     datapackTools,
     paths,
     readiness,
+    fallbackReadiness,
     summary: {
       inspectReady: readiness.inspect.ready,
       buildReady: readiness.build.ready,
@@ -682,6 +750,15 @@ export function probeHorizonEnvToText(probe) {
     `- launch: ${probe.readiness.launch.ready ? 'ready' : `missing ${probe.readiness.launch.missing.join(', ')}`}`,
     '',
   );
+  if (probe.fallbackReadiness) {
+    lines.push('Fallback readiness:');
+    for (const [key, entry] of Object.entries(probe.fallbackReadiness)) {
+      const backend = entry.activeBackend ? `; backend=${entry.activeBackend}` : '';
+      const optional = entry.optionalTools?.length ? `; optional=${entry.optionalTools.join(', ')}` : '';
+      lines.push(`- ${key}: ${entry.mode}${backend}${optional}`);
+    }
+    lines.push('');
+  }
   return lines.join('\n');
 }
 

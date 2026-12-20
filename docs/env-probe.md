@@ -68,6 +68,7 @@ on those platforms.
 | `datapackTools` | object | Optional `horizonPortPackCli` availability with redacted path. |
 | `paths` | object | Resolved directories and the SDK base. |
 | `readiness` | object | `inspect`, `build` and `launch` readiness with missing items. |
+| `fallbackReadiness` | object | Zero-external-tool fallback mode, active backend and optional host tools per pipeline. |
 | `summary` | object | Boolean readiness copies and installed mod entry counts. |
 
 ## `tools[]`
@@ -210,6 +211,37 @@ Archives are read in-process, so `inspect` needs no external tool and its
 `inspectReady`, `buildReady`, `launchReady` copy the readiness booleans.
 `installedContentMods` and `installedNativeMods` copy the two mod directory
 entry counts.
+
+## `fallbackReadiness`
+
+Each pipeline entry is `{ mode, activeBackend, optionalTools }` keyed by sorted
+pipeline name (`archive`, `ast`, `build`, `datapack`, `decompile`, `inspect`,
+`launch`, `remap`, `resourcepack`, `search`, `shader`). `mode` is one of:
+
+- `native`: runs completely in Node.js 20+ built-ins with no external tool.
+- `partial`: runs a pure-JS fallback when optional tools are absent; full
+  verification or lifting still needs an optional host tool.
+- `external`: an optional external tool or toolchain is currently detected.
+- `blocked`: requires an external host toolchain that is currently missing.
+
+Zero-external-tool readiness matrix (empty `PATH`, all `HORIZON_*` tool env
+vars unset):
+
+| Pipeline | Zero-tool mode | Active backend | Optional host tools |
+| --- | --- | --- | --- |
+| `archive` | `native` | `node:zlib` | `unzip` |
+| `ast` | `partial` | `java-ast` | `tree-sitter`, `javac` |
+| `build` | `blocked` | `null` | `cargo`, `rustc`, `cargo-horizon-mod` |
+| `datapack` | `partial` | `builtin-upgrader` | `horizon-port-pack-cli` |
+| `decompile` | `partial` | `classfile-metadata` | `java`, `javap`, `vineflower`, `cfr` |
+| `inspect` | `native` | `pure-js` | (none) |
+| `launch` | `blocked` | `null` | `horizon-launcher` |
+| `remap` | `partial` | `unremapped-passthrough` | `java`, `tiny-remapper`, `specialsource`, `mappings` |
+| `resourcepack` | `partial` | `pure-js-media` | `ffprobe` |
+| `search` | `native` | `offline-local` | `horizon-launcher`, `modrinth-api`, `curseforge-api` |
+| `shader` | `partial` | `pure-js-static` | `horizon-shader`, `naga`, `glslangValidator`, `spirv-cross` |
+
+Adding `fallbackReadiness` is additive and keeps `schemaVersion: 1`.
 
 ## Determinism and privacy
 
