@@ -138,6 +138,12 @@ import {
   REMAP_LIMITS,
   detectObfuscationNamespace,
   remapModJar,
+  SHADER_INSPECTION_SCHEMA_VERSION,
+  SHADER_INSPECTION_KIND,
+  SHADER_CLASSIFICATION_KIND,
+  SHADER_INCLUDE_MAX_DEPTH,
+  inspectShaderPack,
+  classifyShaderPack,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2478,8 +2484,14 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   assert.equal(probe.schemaVersion, 1);
   assert.equal(probe.kind, 'horizon-port-env-probe');
   assert.deepEqual(Object.keys(probe).sort(), [
-    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'summary', 'tools',
+    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
   ]);
+  assert.deepEqual(Object.keys(probe.shaderTools).sort(), [
+    'glslangValidator', 'horizonShader', 'naga', 'spirvCross',
+  ]);
+  for (const entry of Object.values(probe.shaderTools)) {
+    assert.deepEqual(Object.keys(entry).sort(), ['available', 'configured', 'label', 'version']);
+  }
   assert.deepEqual(Object.keys(probe.parsers).sort(), ['javac', 'treeSitter']);
   assert.deepEqual(Object.keys(probe.parsers.javac).sort(), ['available', 'major', 'version']);
   assert.deepEqual(Object.keys(probe.parsers.treeSitter).sort(), [
@@ -6102,6 +6114,181 @@ public class TickMixin {
   assert.ok(res.converted.mixinHooks.includes('entity_tick_post'));
   assert.ok(fs.existsSync(path.join(out, 'src/generated/mixins.rs')));
   assert.match(fs.readFileSync(path.join(out, 'PORTING.md'), 'utf8'), /## Mixin and Event Conversion Table/);
+});
+
+test('probeHorizonEnv reports optional shaderTools with redacted paths', (t) => {
+  const dir = tempDir(t);
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const writeExe = (name, script) => {
+    const file = path.join(binDir, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return file;
+  };
+  writeExe('horizon-shader', 'echo "horizon-shader 0.2.0"');
+  writeExe('naga', 'echo "naga 24.0.0"');
+  const glslangBin = writeExe('glslangValidator', 'echo "Glslang Version: 15.0"');
+  const probe = probeHorizonEnv({
+    env: { HOME: dir, PATH: binDir },
+    glslangValidatorBin: glslangBin,
+  });
+  assert.equal(probe.shaderTools.horizonShader.available, true);
+  assert.equal(probe.shaderTools.horizonShader.version, 'horizon-shader 0.2.0');
+  assert.equal(probe.shaderTools.naga.available, true);
+  assert.equal(probe.shaderTools.naga.version, 'naga 24.0.0');
+  assert.equal(probe.shaderTools.glslangValidator.available, true);
+  assert.equal(probe.shaderTools.glslangValidator.configured, true);
+  assert.equal(probe.shaderTools.glslangValidator.label, '<home>/bin/glslangValidator');
+  assert.equal(probe.shaderTools.spirvCross.available, false);
+  const text = probeHorizonEnvToText(probe);
+  assert.match(text, /Shader tools:/);
+  assert.match(text, /horizonShader: available/);
+  assert.match(text, /naga: available/);
+  assert.match(text, /spirvCross: unavailable/);
+});
+
+test('inspectShaderPack and classifyShaderPack inspect Iris/OptiFine folder and zip packs', (t) => {
+  const dir = tempDir(t);
+  const pack = path.join(dir, 'iris-pack');
+  fs.mkdirSync(path.join(pack, 'shaders', 'world-1'), { recursive: true });
+  fs.mkdirSync(path.join(pack, 'shaders', 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(pack, 'shaders', 'lang'), { recursive: true });
+  fs.writeFileSync(path.join(pack, 'shaderFile_0.placebo'), 'decoy');
+  fs.writeFileSync(path.join(pack, 'README.md'), 'Demo pack\nLicense: MIT\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'lib', 'common.glsl'), 'float helper() { return 1.0; }\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'gbuffers_terrain.vsh'), '#include "/lib/common.glsl"\n#define WAVING_LEAVES\nvoid main() {}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'gbuffers_terrain.fsh'), 'void main() {}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'setup.csh'), 'void main() {}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'world-1', 'gbuffers_skybasic.fsh'), 'void main() {}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'dimension.properties'), 'dimension.world-1 = -1\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'shaders.properties'), [
+    '#ifdef WAVING_LEAVES',
+    'profile.LOW = !WAVING_LEAVES',
+    'screen.ATMOSPHERE = WAVING_LEAVES',
+    'sliders = SHADOW_DIST',
+    'texture.gbuffers.noisetex = textures/noise.png',
+    '#endif',
+  ].join('\n'));
+  fs.writeFileSync(path.join(pack, 'shaders', 'block.properties'), 'block.1 = minecraft:oak_leaves\nblock.2 = minecraft:water\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'item.properties'), 'item.1 = minecraft:torch\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'entity.properties'), 'entity.1 = minecraft:creeper\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'lang', 'en_us.lang'), 'option.WAVING_LEAVES=Waving Leaves\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'dh_terrain.vsh'), 'void main() {}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'voxy.json'), '{}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'colorwheel.properties'), 'enabled=true\n');
+
+  const ins = inspectShaderPack(pack);
+  assert.equal(ins.schemaVersion, SHADER_INSPECTION_SCHEMA_VERSION);
+  assert.equal(ins.kind, SHADER_INSPECTION_KIND);
+  assert.equal(ins.format, 'iris-optifine');
+  assert.equal(ins.license.tier, 'permissive');
+  assert.equal(ins.license.source, 'README.md');
+  assert.deepEqual(ins.decoyFiles, ['shaderFile_0.placebo']);
+  assert.deepEqual(ins.dimensions.worlds, ['world-1']);
+  assert.equal(ins.dimensions.hasDimensionProperties, true);
+  assert.equal(ins.stages.vsh, 2);
+  assert.equal(ins.stages.fsh, 2);
+  assert.equal(ins.stages.csh, 1);
+  assert.equal(ins.includes.edgeCount, 1);
+  assert.equal(ins.includes.maxDepth, 1);
+  assert.equal(ins.includes.missingIncludes.length, 0);
+  assert.deepEqual(ins.options.profiles, ['LOW']);
+  assert.deepEqual(ins.options.screens, ['ATMOSPHERE']);
+  assert.deepEqual(ins.options.sliders, ['SHADOW_DIST']);
+  assert.equal(ins.options.hasConditionals, true);
+  assert.deepEqual(ins.options.langFiles, ['lang/en_us.lang']);
+  assert.deepEqual(ins.properties, { block: 2, item: 1, entity: 1 });
+  assert.deepEqual(ins.customTextures, ['texture.gbuffers.noisetex']);
+  assert.ok(ins.tierEFeatures.includes('compute-shaders'));
+  assert.ok(ins.tierEFeatures.includes('compute-setup'));
+  assert.ok(ins.tierEFeatures.includes('dimension-properties'));
+  assert.deepEqual(ins.outOfScopeIntegrations, ['colorwheel', 'distant-horizons', 'voxy']);
+
+  const cls = classifyShaderPack(ins);
+  assert.equal(cls.kind, SHADER_CLASSIFICATION_KIND);
+  assert.equal(cls.label, 'Partly');
+  assert.ok(cls.score > 0 && cls.score < 100);
+
+  // Zip round-trip matches folder inspection (ignoring input basename)
+  const zipPath = path.join(dir, 'iris-pack.zip');
+  makeZip(zipPath, [
+    { name: 'shaderFile_0.placebo', data: 'decoy' },
+    { name: 'shaders/gbuffers_terrain.vsh', data: '#include "common.glsl"\nvoid main() {}\n' },
+    { name: 'shaders/common.glsl', data: 'float x = 1.0;\n' },
+  ]);
+  const zipIns = inspectShaderPack(zipPath);
+  assert.equal(zipIns.format, 'iris-optifine');
+  assert.equal(zipIns.license.tier, 'unknown');
+  assert.equal(zipIns.includes.edgeCount, 1);
+  assert.deepEqual(zipIns.decoyFiles, ['shaderFile_0.placebo']);
+});
+
+test('inspectShaderPack detects #include cycles and depth overflows', (t) => {
+  const dir = tempDir(t);
+  const pack = path.join(dir, 'cycle-pack');
+  fs.mkdirSync(path.join(pack, 'shaders'), { recursive: true });
+  fs.writeFileSync(path.join(pack, 'shaders', 'a.vsh'), '#include "b.glsl"\nvoid main() {}\n');
+  fs.writeFileSync(path.join(pack, 'shaders', 'b.glsl'), '#include "a.vsh"\n');
+  const ins = inspectShaderPack(pack);
+  assert.ok(ins.includes.cycles.length > 0);
+  const cls = classifyShaderPack(ins);
+  assert.equal(cls.label, "Doesn't-run");
+
+  const deepPack = path.join(dir, 'deep-pack');
+  fs.mkdirSync(path.join(deepPack, 'shaders'), { recursive: true });
+  fs.writeFileSync(path.join(deepPack, 'shaders', 'entry.vsh'), '#include "d0.glsl"\nvoid main() {}\n');
+  for (let i = 0; i < SHADER_INCLUDE_MAX_DEPTH + 1; i += 1) {
+    const body = i < SHADER_INCLUDE_MAX_DEPTH ? `#include "d${i + 1}.glsl"\n` : 'float end = 1.0;\n';
+    fs.writeFileSync(path.join(deepPack, 'shaders', `d${i}.glsl`), body);
+  }
+  const deepIns = inspectShaderPack(deepPack);
+  assert.equal(deepIns.includes.exceedsMaxDepth, true);
+  assert.ok(deepIns.includes.maxDepth > SHADER_INCLUDE_MAX_DEPTH);
+});
+
+test('inspectShaderPack and classifyShaderPack handle Horizon .hshader and unknown packs', (t) => {
+  const dir = tempDir(t);
+  const hshader = path.join(dir, 'sample.hshader');
+  const toml = [
+    'schema = 1',
+    'id = "sample_sky"',
+    'name = "Sample Sky"',
+    'version = "1.0.0"',
+    'api = "0.2"',
+    'license = "MIT"',
+    '',
+    '[sky]',
+    'file = "sky.wgsl"',
+    '',
+    '[[options]]',
+    'name = "tint_strength"',
+    '',
+    '[[materials]]',
+    'id = 1',
+  ].join('\n');
+  makeZip(hshader, [
+    { name: 'horizon-shaders.toml', data: toml },
+    { name: 'sky.wgsl', data: 'fn sky(input: SkyInput) -> vec3<f32> { return input.sky_color; }\n' },
+  ]);
+  const ins = inspectShaderPack(hshader);
+  assert.equal(ins.format, 'horizon-hshader');
+  assert.equal(ins.id, 'sample_sky');
+  assert.equal(ins.api, '0.2');
+  assert.equal(ins.license.tier, 'permissive');
+  assert.deepEqual(ins.stages.manifestStages, ['sky']);
+  assert.deepEqual(ins.programs, ['sky.wgsl']);
+  assert.deepEqual(ins.options.names, ['tint_strength']);
+  assert.equal(ins.properties.block, 1);
+
+  const cls = classifyShaderPack(ins);
+  assert.equal(cls.label, 'Works');
+  assert.equal(cls.score, 100);
+
+  const unknownDir = path.join(dir, 'empty');
+  fs.mkdirSync(unknownDir, { recursive: true });
+  const unkIns = inspectShaderPack(unknownDir);
+  assert.equal(unkIns.format, 'unknown');
+  assert.equal(classifyShaderPack(unkIns).label, "Doesn't-run");
 });
 
 

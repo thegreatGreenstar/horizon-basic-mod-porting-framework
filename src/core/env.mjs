@@ -268,6 +268,10 @@ export function probeHorizonEnv(options = {}) {
     { name: 'javap', args: ['-version'], purpose: 'disassemble class signatures when no decompiler JAR is configured' },
     { name: 'javac', args: ['-version'], purpose: 'optional syntax and signature validation for Java sources' },
     { name: 'tree-sitter', args: ['--version'], purpose: 'optional external AST parser for Java and Kotlin sources' },
+    { name: 'horizon-shader', args: ['--version'], purpose: 'optional Horizon Shader API 0.2 check and pack CLI' },
+    { name: 'naga', args: ['--version'], purpose: 'optional GLSL/SPIR-V to WGSL validator and translator' },
+    { name: 'glslangValidator', args: ['--version'], purpose: 'optional Khronos GLSL validator and SPIR-V compiler' },
+    { name: 'spirv-cross', args: ['--version'], purpose: 'optional SPIR-V cross-compiler and reflection tool' },
   ];
   const tools = toolDefs.map((def) => {
     const foundPath = executableOnPath(def.name, env);
@@ -494,6 +498,24 @@ export function probeHorizonEnv(options = {}) {
     },
   };
 
+  const probeOptionalBinary = (optionValue, envValue, toolEntry) => {
+    const configuredPath = textField(optionValue ?? envValue);
+    const configuredExists = Boolean(configuredPath && exists(configuredPath));
+    const resolved = configuredExists ? configuredPath : (toolEntry?.path ?? null);
+    return {
+      available: Boolean(resolved),
+      configured: Boolean(configuredPath),
+      label: resolved ? redactedLauncherPath(resolved, launcherRoots) : null,
+      version: resolved && resolved === toolEntry?.path ? (toolEntry?.version ?? null) : null,
+    };
+  };
+  const shaderTools = {
+    horizonShader: probeOptionalBinary(options.horizonShaderBin, env.HORIZON_SHADER_BIN, byName['horizon-shader']),
+    naga: probeOptionalBinary(options.nagaBin, env.HORIZON_NAGA_BIN, byName.naga),
+    glslangValidator: probeOptionalBinary(options.glslangValidatorBin, env.HORIZON_GLSLANG_BIN, byName.glslangValidator),
+    spirvCross: probeOptionalBinary(options.spirvCrossBin, env.HORIZON_SPIRV_CROSS_BIN, byName['spirv-cross']),
+  };
+
   return {
     schemaVersion: ENV_PROBE_SCHEMA_VERSION,
     kind: 'horizon-port-env-probe',
@@ -510,6 +532,7 @@ export function probeHorizonEnv(options = {}) {
     },
     decompile,
     parsers,
+    shaderTools,
     paths,
     readiness,
     summary: {
@@ -612,6 +635,13 @@ export function probeHorizonEnvToText(probe) {
       `- tree-sitter: ${ts?.available ? 'available' : 'unavailable'}${tsLabel}${grammarNote}`,
       `- javac: ${jc?.available ? 'available' : 'unavailable'}${jc?.major !== null && jc?.major !== undefined ? ` (major=${jc.major})` : ''}`,
     );
+  }
+  if (probe.shaderTools) {
+    lines.push('', 'Shader tools:');
+    for (const [key, entry] of Object.entries(probe.shaderTools)) {
+      const label = entry?.label ? ` (${entry.label}${entry.version ? `; version=${entry.version}` : ''})` : '';
+      lines.push(`- ${key}: ${entry?.available ? 'available' : 'unavailable'}${label}`);
+    }
   }
   lines.push(
     '',
