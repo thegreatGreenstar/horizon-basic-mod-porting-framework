@@ -113,7 +113,7 @@ export function validateHshaderLayout(input) {
 
     for (const file of allFiles) {
       const rel = path.relative(packRoot, file);
-      if (rel.includes('\\')) {
+      if (path.sep === '/' && rel.includes('\\')) {
         errors.push({ code: 'invalid_path_separator', file: toPosix(rel), message: 'Paths must use forward slashes.' });
       }
       const posixRel = toPosix(rel);
