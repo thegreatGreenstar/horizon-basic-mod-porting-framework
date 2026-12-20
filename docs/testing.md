@@ -182,3 +182,22 @@ No real third-party mod JARs or assets are stored in the repository. Tests in
 `test/core.test.mjs` and `test/mcp.test.mjs` assert inspection, classification,
 modpack triage (including `.litemod` and `coremods/`) and CLI/MCP deep-equal
 JSON output across these fixtures.
+
+## Optional oracle validation suite
+
+Phase 5.2 adds dedicated oracle tests that run pure-Node implementations on
+every host and compare them against optional external validators when present:
+
+| Test file | Pure-Node implementation | Optional oracle(s) |
+| --- | --- | --- |
+| `test/oracle-classfile.test.mjs` | `parseClassDisassembly()`, `renderJavaStubFromClass()` | `javac`, `javap` (and `Vineflower`/`CFR` when configured) |
+| `test/oracle-remap.test.mjs` | Mapping parsers, `remapJvmDescriptor()`, `remapClassBuffer()` | `tiny-remapper`, `AutoRenamingTool`, `SpecialSource` JARs |
+| `test/oracle-ast.test.mjs` | `parseKotlinAst()`, `parseRustAst()`, `parseGlslAst()`, TOML/YAML-lite | `tree-sitter` CLI |
+| `test/oracle-shader.test.mjs` | `validateWgslStatic()`, `validateGlslStatic()` | `glslangValidator`, `naga`, `spirv-cross`, `horizon-shader` |
+| `test/oracle-media.test.mjs` | `readPngInfo()`, `readPngDimensions()`, `readOggVorbisInfo()` | `ffprobe` (plus `ffmpeg` with `libvorbis`) |
+| `test/oracle-toolchain.test.mjs` | `materialize()`, `validateHmodLayout()`, `readWasmSections()`, `diffHorizonSurfaces()` | `unzip`, `cargo horizon-mod`, `horizon-stage`, `horizon-port-pack-cli`, `horizon-launcher` |
+
+Absent oracles skip with an explicit `oracle not installed` note and are never
+reported as passed. Native Rust compilation (`cargo`, `rustc`) and live Horizon
+game execution (`horizon-client`, `horizon-server`) remain host-only
+capabilities that pure Node does not replace.
