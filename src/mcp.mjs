@@ -421,6 +421,10 @@ const TOOLS = [
         writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive packs.' },
       },
       required: ['action', 'input'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'upgrade_mc',
     description: 'Run the deterministic multi-version historical Minecraft upgrade pipeline (era detection, target resolution, Flattening IDs, NBT-to-Components, legacy API rewrites, and era-delta parity plan).',
     inputSchema: {
@@ -775,6 +779,7 @@ async function callTool(name, args = {}) {
         return asText(createDataPackParityPlan(inspection, null));
       }
       throw new Error(`Unsupported datapack action: ${action}`);
+    }
     case 'upgrade_mc': {
       const input = requireString(args, 'input');
       const out = typeof args.out === 'string' && args.out.trim() ? args.out : null;
