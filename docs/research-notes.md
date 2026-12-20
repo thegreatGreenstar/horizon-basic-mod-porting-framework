@@ -417,3 +417,18 @@ Verified against `horizon-rust/horizon` at commit
 - Open gap: `naga-cli` flag syntax across wgpu releases should be probed
   defensively via `--version`/`--help` and tested with mock scripts
   *(unverified)* [WGPU-NAGA].
+
+## Shader Pack Subsector 2B (#200)
+
+Verified against `horizon-rust/horizon` `docs/api/shaders-reference-0.2.md`
+at commit `73a9de5bd128389b1761df302a4a9789861eab06` [HORIZON-SHADERS-REF]:
+
+- Corrected `worldTime` uniform mapping to `frame.day_time` (the earlier issue
+  draft listed `frame.time_of_day`, which does not exist in `struct Frame`).
+- Confirmed `horizon-shaders.toml` has no `[profiles]` preset table at
+  `73a9de5`; parsed Iris `profile.*` entries are emitted to `SHADER_PORTING.md`
+  instead of inventing unknown TOML keys.
+- Open gap: multi-buffer deferred G-buffer pipelines (`composite0..15`,
+  `deferred0..15`, `colortex1..15`, `depthtex1..2`) and geometry/tessellation
+  stages (`.gsh`, `.tcs`, `.tes`) do not map 1:1 to Horizon's stage model and
+  are reported as structured unresolved items in `SHADER_PORTING.md`.
