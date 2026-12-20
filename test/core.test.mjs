@@ -49,6 +49,14 @@ import {
   SEARCH_KIND,
   probeHorizonEnv,
   probeHorizonEnvToText,
+  DATAPACK_SCHEMA_VERSION,
+  DATAPACK_INSPECTION_KIND,
+  DATAPACK_CLASSIFICATION_KIND,
+  DATAPACK_CLI_KIND,
+  DATAPACK_TARGET_PACK_FORMAT,
+  inspectDataPack,
+  classifyDataPack,
+  runHorizonDatapackUpgrade,
   resolveDataHome,
   runHorizonModCommand,
   runHorizonLauncherCommand,
@@ -2521,8 +2529,10 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   assert.equal(probe.schemaVersion, 1);
   assert.equal(probe.kind, 'horizon-port-env-probe');
   assert.deepEqual(Object.keys(probe).sort(), [
-    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
+    'cargoHorizonMod', 'datapackTools', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
   ]);
+  assert.deepEqual(Object.keys(probe.datapackTools).sort(), ['horizonPortPackCli']);
+  assert.deepEqual(Object.keys(probe.datapackTools.horizonPortPackCli).sort(), ['available', 'configured', 'label', 'version']);
   assert.deepEqual(Object.keys(probe.shaderTools).sort(), [
     'glslangValidator', 'horizonShader', 'naga', 'spirvCross',
   ]);
@@ -7053,6 +7063,116 @@ test('triageModpack detects and summarizes bundled resourcepacks/ deterministica
   assert.equal(first.resourcepacks[0].status, 'inspected');
   assert.equal(first.resourcepacks[0].packFormat, 75);
   assert.equal(first.resourcepacks[0].verdict, 'Works');
+});
+
+test('inspectDataPack and classifyDataPack handle 26.2, 26.3, zip, world_preset, plural dirs, and licences (#216)', (t) => {
+  const dir = tempDir(t);
+
+  // Standalone 26.3-ready data pack
+  const readyDir = path.join(dir, 'ready-pack');
+  fs.mkdirSync(path.join(readyDir, 'data', 'sample', 'recipe'), { recursive: true });
+  fs.writeFileSync(path.join(readyDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: DATAPACK_TARGET_PACK_FORMAT, description: 'Ready' } }));
+  fs.writeFileSync(path.join(readyDir, 'LICENSE'), 'MIT License\nPermission is hereby granted, free of charge');
+  fs.writeFileSync(path.join(readyDir, 'data', 'sample', 'recipe', 'test.json'), '{}');
+
+  const readyInfo1 = inspectDataPack(readyDir);
+  const readyInfo2 = inspectDataPack(readyDir);
+  assert.deepEqual(readyInfo1, readyInfo2);
+  assert.equal(readyInfo1.schemaVersion, DATAPACK_SCHEMA_VERSION);
+  assert.equal(readyInfo1.kind, DATAPACK_INSPECTION_KIND);
+  assert.equal(readyInfo1.isStandaloneDataPack, true);
+  assert.equal(readyInfo1.schemaEra, '26.3');
+  assert.equal(readyInfo1.needsWorldgenUpgrade, false);
+  assert.equal(readyInfo1.license.tier, 'permissive');
+  const readyClass = classifyDataPack(readyInfo1);
+  assert.equal(readyClass.kind, DATAPACK_CLASSIFICATION_KIND);
+  assert.equal(readyClass.label, 'Works');
+
+  // Standalone 26.2 data pack with worldgen, world_preset, plural dirs, mcfunction, and no license
+  const legacyDir = path.join(dir, 'legacy-pack');
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'noise'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'configured_feature'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'world_preset'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'recipes'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'functions'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'tags', 'blocks'), { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61, description: 'Legacy' } }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'noise', 'n.json'), JSON.stringify({ firstOctave: -6, amplitudes: [1, 1] }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'configured_feature', 'f.json'), JSON.stringify({ type: 'minecraft:simple_block', config: {} }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'world_preset', 'p.json'), JSON.stringify({ dimensions: {} }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'recipes', 'r.json'), '{}');
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'functions', 'tick.mcfunction'), 'say hi\n');
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'tags', 'blocks', 'b.json'), '{"values":[]}');
+
+  const legacyInfo = inspectDataPack(legacyDir);
+  assert.equal(legacyInfo.schemaEra, '26.2-or-earlier');
+  assert.equal(legacyInfo.needsWorldgenUpgrade, true);
+  assert.equal(legacyInfo.license.tier, 'unknown');
+  assert.deepEqual(legacyInfo.worldPresets, ['data/demo/worldgen/world_preset/p.json']);
+  assert.ok(legacyInfo.worldgenRenamesNeeded.includes('configured_feature -> feature'));
+  assert.ok(legacyInfo.pluralRenamesNeeded.includes('recipes -> recipe'));
+  assert.ok(legacyInfo.pluralRenamesNeeded.includes('functions -> function'));
+  assert.ok(legacyInfo.pluralRenamesNeeded.includes('tags/blocks -> tags/block'));
+  assert.deepEqual(legacyInfo.mcfunctions, ['data/demo/functions/tick.mcfunction']);
+  const legacyClass = classifyDataPack(legacyInfo);
+  assert.equal(legacyClass.label, 'Partly');
+
+  // Zip archive inspection
+  const zipPath = path.join(dir, 'sample-dp.zip');
+  makeZip(zipPath, [
+    { name: 'pack.mcmeta', data: Buffer.from(JSON.stringify({ pack: { pack_format: 121, description: 'Zip DP' } })) },
+    { name: 'LICENSE', data: Buffer.from('All Rights Reserved') },
+    { name: 'data/zpack/recipe/item.json', data: Buffer.from('{}') },
+  ]);
+  const zipInfo = inspectDataPack(zipPath);
+  assert.equal(zipInfo.source.type, 'zip');
+  assert.equal(zipInfo.license.tier, 'all-rights-reserved');
+  assert.deepEqual(zipInfo.namespaces, ['zpack']);
+
+  // Missing pack.mcmeta -> Doesn't-run
+  const emptyDir = path.join(dir, 'empty-pack');
+  fs.mkdirSync(emptyDir);
+  const emptyInfo = inspectDataPack(emptyDir);
+  assert.equal(classifyDataPack(emptyInfo).label, "Doesn't-run");
+});
+
+test('probeHorizonEnv and runHorizonDatapackUpgrade handle horizon-port-pack-cli blocked, passed, and failed (#216)', (t) => {
+  const dir = tempDir(t);
+  const inputDir = path.join(dir, 'in-dp');
+  const outDir = path.join(dir, 'out-dp');
+  fs.mkdirSync(inputDir);
+
+  // Blocked when missing
+  const blocked = runHorizonDatapackUpgrade(inputDir, outDir, { env: { PATH: '' } });
+  assert.equal(blocked.kind, DATAPACK_CLI_KIND);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.binary, null);
+
+  if (process.platform !== 'win32') {
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const okBin = path.join(binDir, 'horizon-port-pack-cli');
+    fs.writeFileSync(okBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "horizon-port-pack-cli 0.1.0"; exit 0; fi\necho "upgraded $2 to $4"\nexit 0\n');
+    fs.chmodSync(okBin, 0o755);
+
+    const probe = probeHorizonEnv({ env: { PATH: binDir, HOME: dir } });
+    assert.equal(probe.datapackTools.horizonPortPackCli.available, true);
+    assert.equal(probe.datapackTools.horizonPortPackCli.version, 'horizon-port-pack-cli 0.1.0');
+
+    const passed = runHorizonDatapackUpgrade(inputDir, outDir, { binary: okBin });
+    assert.equal(passed.status, 'passed');
+    assert.equal(passed.exitCode, 0);
+    assert.ok(!passed.stdout.includes(inputDir));
+    assert.ok(passed.stdout.includes('<input>'));
+    assert.ok(passed.stdout.includes('<out>'));
+
+    const failBin = path.join(binDir, 'horizon-port-pack-cli-fail');
+    fs.writeFileSync(failBin, '#!/bin/sh\necho "bad input" >&2\nexit 2\n');
+    fs.chmodSync(failBin, 0o755);
+    const failed = runHorizonDatapackUpgrade(inputDir, outDir, { binary: failBin });
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.exitCode, 2);
+  }
 });
 
 
