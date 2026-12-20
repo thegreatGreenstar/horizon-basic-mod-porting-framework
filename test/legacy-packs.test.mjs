@@ -31,6 +31,8 @@ import {
   detectLegacyPackKind,
   upgradeLegacyPack,
   createLegacyPackParityPlan,
+  buildLegacyPackHandoff,
+  evaluateLegacyPackHandoffProgress,
 } from '../src/core.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -594,6 +596,45 @@ test('upgrade-legacy-pack CLI --json deep-equals MCP upgrade_legacy_pack output 
     const plan = createLegacyPackParityPlan(cliJson);
     assert.equal(plan.rows.length, 3);
     assert.equal(plan.rows.every((r) => r.status === 'PENDING'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildLegacyPackHandoff and evaluateLegacyPackHandoffProgress track only unresolved gaps (#265)', () => {
+  const dir = makeTempDir();
+  try {
+    const handoff = buildLegacyPackHandoff({
+      packKind: 'datapack',
+      targetResolution: { target: '26.3' },
+      imperative: [{ line: 4, text: 'events.onTick(() => {});' }],
+      warnings: [
+        'Pre-1.18 noise_settings lacks noise_router density functions: data/x/worldgen/noise_settings/a.json',
+        'Unsupported pre-1.13 /stats command requires manual scoreboard rewrite.',
+      ],
+      advisories: ['1.15 chest UV layout change advisory for chest.png'],
+    });
+    assert.equal(handoff.remainingItemsCount, 4);
+    assert.equal(handoff.executedScripts, false);
+    const buckets = new Set(handoff.items.map((i) => i.bucket));
+    assert.equal(buckets.has('imperative-scripts'), true);
+    assert.equal(buckets.has('pre-1.18-worldgen'), true);
+    assert.equal(buckets.has('legacy-commands'), true);
+    assert.equal(buckets.has('uv-gui-review'), true);
+
+    const handoffPath = path.join(dir, 'LEGACY_PACK_HANDOFF.json');
+    fs.writeFileSync(handoffPath, JSON.stringify(handoff, null, 2));
+
+    const before = evaluateLegacyPackHandoffProgress(handoffPath, dir);
+    assert.equal(before.remainingItemsCount, 4);
+    assert.equal(before.parityAchieved, false);
+
+    fs.writeFileSync(path.join(dir, 'HANDOFF_RESOLVED.json'), JSON.stringify({
+      resolvedIds: handoff.items.map((i) => i.id),
+    }));
+    const after = evaluateLegacyPackHandoffProgress(handoffPath, dir);
+    assert.equal(after.remainingItemsCount, 0);
+    assert.equal(after.parityAchieved, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
