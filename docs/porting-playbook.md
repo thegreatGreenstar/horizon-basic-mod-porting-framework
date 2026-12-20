@@ -649,3 +649,24 @@ and `rustc` but not the subcommand.
   and an optional index file. Launcher-backed online search is roadmap work.
 - The MCP server uses newline-delimited JSON-RPC. Content-Length framing
   compatibility is roadmap work.
+
+## 11. Legacy loader classification rubric
+
+When triaging pre-1.21 historical loaders, apply the same fail-closed rubric
+with the default `replace-eol` policy (scrap EOL loader shims and emit clean
+target-version Horizon equivalents resolved via `resolveTargetVersion()`):
+
+- `forge-legacy` (`mcmod.info` or `@Mod` bytecode): maps to `forge-legacy-api`
+  (`Partly`). Coremods (`FMLCorePlugin`, `IFMLLoadingPlugin`) and
+  `IClassTransformer` always trigger the blocking `coremod-asm` rule.
+- `liteloader` (`.litemod` / `litemod.json`): maps to `liteloader-api`
+  (`Partly`). Entries in `classTransformerClasses` always trigger `coremod-asm`.
+- `rift` (`riftmod.json`): maps to `rift-api` (`Partly`). Targets 1.13.2, so
+  Flattening IDs already apply.
+- `risugami-modloader` (`mod_*.class` extending `BaseMod`): maps to
+  `risugami-modloader-api` (`Partly`). Numeric pre-1.7.10 IDs receive
+  deterministic generated `<modid>:<sanitized_name>` IDs logged in porting
+  notes.
+- `base-edit-jar` (manifestless obfuscated root classes or vanilla overwrites):
+  always triggers the blocking `base-edit-jar` rule (`Doesn't-run`) and routes
+  to clean-room black-box analysis or a user-supplied matching vanilla JAR diff.

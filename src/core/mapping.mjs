@@ -70,6 +70,11 @@ const MAPPING_SOURCES = {
   reflection: ['HORIZON-HOOKS-DIR'],
   'sodium-optifine': ['HORIZON-HOOKS-DIR'],
   'coremod-asm': ['HORIZON-NATIVE-MIXINS', 'HORIZON-HOOKS'],
+  'forge-legacy-api': ['FORGE-LEGACY-DOCS', 'HORIZON-PARTS', 'HORIZON-HOOKS'],
+  'liteloader-api': ['LITELOADER', 'HORIZON-HOOKS'],
+  'rift-api': ['FABRICATED-RIFT', 'HORIZON-PARTS', 'HORIZON-HOOKS'],
+  'risugami-modloader-api': ['HORIZON-CONTENT', 'HORIZON-PARTS', 'HORIZON-HOOKS'],
+  'base-edit-jar': ['HORIZON-HOOKS'],
   'jni-native': ['HORIZON-NATIVE'],
   'jvm-internals': ['HORIZON-NATIVE'],
   'content-assets': ['HORIZON-CONTENT'],
@@ -555,9 +560,115 @@ const API_MAP = [
       const signals = signalList(ins, 'coremod-asm');
       const imports = importMatches(ins, /\b(org\.objectweb\.asm|cpw\.mods\.modlauncher|IClassTransformer|ILaunchPluginService|ITransformationService|IFMLLoadingPlugin|FMLCorePlugin)\b/);
       const metadata = (ins.metadata?.coreMods ?? []).map((entry) => `metadata coremod=${entry}`);
-      const evidence = [...signalEvidence(signals), ...importEvidence(imports), ...metadata];
+      const transformers = (ins.metadata?.classTransformers ?? []).map((entry) => `metadata classTransformer=${entry}`);
+      const evidence = [...signalEvidence(signals), ...importEvidence(imports), ...metadata, ...transformers];
       if (!evidence.length) return null;
       return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'forge-legacy-api',
+    category: 'api',
+    java: 'Legacy Forge / FML 1.3-1.12.2 API (GameRegistry, OreDictionary, SimpleNetworkWrapper, CommandBase)',
+    horizon: 'Scrap EOL FML shims; lower to Horizon content JSON, Parts, Hooks, PayloadCodec and #[command]',
+    status: 'partial',
+    blocking: false,
+    requirement: 'Drop cpw.mods.fml / FMLCommonHandler boilerplate and rewrite registrations, tags, packets and commands for the target Horizon release.',
+    verification: 'Verify generated content JSON, Rust hooks/parts and upgraded IDs against parity rows.',
+    notes: 'Pre-1.13 IDs and OreDictionary entries are normalized via the historical upgrade planner.',
+    detect: (ins) => {
+      const events = eventList(ins, 'forge-legacy-event');
+      const imports = importMatches(ins, /^(cpw\.mods\.fml\.|net\.minecraftforge\.oredict\.)/);
+      const isLoader = ins.metadata?.loader === 'forge-legacy';
+      const evidence = [
+        ...(isLoader ? [`metadata loader=forge-legacy`] : []),
+        ...eventEvidence(events),
+        ...importEvidence(imports),
+      ];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'liteloader-api',
+    category: 'api',
+    java: 'LiteLoader 1.4-1.12.2 API (LiteMod, Tickable, RenderListener, HUDRenderListener, ChatFilter)',
+    horizon: 'Scrap EOL LiteLoader boilerplate; lower listeners to Horizon client/server Hooks',
+    status: 'partial',
+    blocking: false,
+    requirement: 'Replace LiteLoader listener interfaces with equivalent target-version Horizon Hooks and migrate mixinConfigs.',
+    verification: 'Verify hook execution and chat/HUD parity in Horizon.',
+    notes: 'Class transformers in litemod.json remain flagged under coremod-asm.',
+    detect: (ins) => {
+      const events = eventList(ins, 'liteloader-event');
+      const imports = importMatches(ins, /^com\.mumfrey\.liteloader\./);
+      const isLoader = ins.metadata?.loader === 'liteloader';
+      const evidence = [
+        ...(isLoader ? [`metadata loader=liteloader`] : []),
+        ...eventEvidence(events),
+        ...importEvidence(imports),
+      ];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'rift-api',
+    category: 'api',
+    java: 'Rift 1.13/1.13.2 API (BlockAdder, ItemAdder, CommandAdder, ClientTickable)',
+    horizon: 'Scrap EOL Rift listener shims; lower to Horizon Parts, Hooks and #[command]',
+    status: 'partial',
+    blocking: false,
+    requirement: 'Rewrite Rift listener entrypoints into Horizon Parts, Hooks and command registrations.',
+    verification: 'Verify registered content and commands against parity rows.',
+    notes: 'Rift targets 1.13.2, so Flattening IDs already apply.',
+    detect: (ins) => {
+      const events = eventList(ins, 'rift-event');
+      const imports = importMatches(ins, /^org\.dimdev\.rift\./);
+      const isLoader = ins.metadata?.loader === 'rift';
+      const evidence = [
+        ...(isLoader ? [`metadata loader=rift`] : []),
+        ...eventEvidence(events),
+        ...importEvidence(imports),
+      ];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'risugami-modloader-api',
+    category: 'api',
+    java: 'Risugami ModLoader (BaseMod, ModLoader.registerBlock/addRecipe/addSmelting/addName)',
+    horizon: 'Scrap EOL BaseMod shims; lower to Horizon content JSON, Parts and tick Hooks',
+    status: 'partial',
+    blocking: false,
+    requirement: 'Map numeric pre-1.7.10 IDs to deterministic namespaced IDs and emit modern Horizon content JSON and Parts.',
+    verification: 'Confirm every generated namespaced ID and recipe in PORTING.md and parity tests.',
+    notes: 'Pre-1.7.10 numeric IDs without a Flattening match require generated <modid>:<name> identifiers.',
+    detect: (ins) => {
+      const events = eventList(ins, 'modloader-event');
+      const isLoader = ins.metadata?.loader === 'risugami-modloader';
+      const evidence = [
+        ...(isLoader ? [`metadata loader=risugami-modloader`] : []),
+        ...eventEvidence(events),
+      ];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'base-edit-jar',
+    category: 'blocker',
+    java: 'Direct minecraft.jar base-class overwrite (no manifest)',
+    horizon: 'No equivalent; clean-room black-box port or user-supplied local vanilla JAR diff required',
+    status: 'unsupported',
+    blocking: true,
+    requirement: 'Analyze behaviour via clean-room observation or a user-supplied matching vanilla JAR diff, then reimplement as a Horizon mod.',
+    verification: 'Record observed behaviour and verify every parity row independently.',
+    notes: 'Never commit or redistribute Mojang classes.',
+    detect: (ins) => {
+      if (ins.metadata?.loader !== 'base-edit-jar') return null;
+      return { count: 1, evidence: ['metadata loader=base-edit-jar'] };
     },
   },
   {

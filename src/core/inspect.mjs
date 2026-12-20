@@ -813,6 +813,10 @@ const BYTECODE_EVENT_PATTERNS = [
   { kind: 'command', re: /\b(CommandRegistrationCallback|CommandDispatcher|LiteralArgumentBuilder)\b/ },
   { kind: 'network', re: /\b(PayloadTypeRegistry|ServerPlayNetworking|ClientPlayNetworking|CustomPacketPayload|SimpleChannel|NetworkRegistry|PayloadCodec)\b/ },
   { kind: 'accesswidener', re: /\b(AccessWidener|ClassTweaker)\b/ },
+  { kind: 'forge-legacy-event', re: /\b(FMLPreInitializationEvent|FMLInitializationEvent|FMLPostInitializationEvent|FMLServerStartingEvent|FMLCommonHandler|GameRegistry|OreDictionary|SimpleNetworkWrapper|CommandBase|ICommand|TileEntity|ITickable)\b/ },
+  { kind: 'liteloader-event', re: /\b(LiteMod|RenderListener|HUDRenderListener|ChatFilter|PluginChannelListener|InitCompleteListener)\b/ },
+  { kind: 'rift-event', re: /\b(BlockAdder|ItemAdder|CommandAdder|ClientTickable|MinecraftStartListener)\b/ },
+  { kind: 'modloader-event', re: /\b(BaseMod|BaseModMp|ModLoader|onTickInGame)\b/ },
 ];
 
 const BYTECODE_RISK_PATTERNS = [
@@ -1016,6 +1020,10 @@ const EVENT_PATTERNS = [
   { kind: 'command', re: /\b(CommandRegistrationCallback|CommandDispatcher|LiteralArgumentBuilder|registerCommands|@command|SimpleCommand)\b/ },
   { kind: 'network', re: /\b(PayloadTypeRegistry|ServerPlayNetworking|ClientPlayNetworking|CustomPacketPayload|SimpleChannel|NetworkRegistry|PayloadCodec)\b/ },
   { kind: 'accesswidener', re: /\b(AccessWidener|accessWidener|ClassTweaker)\b/ },
+  { kind: 'forge-legacy-event', re: /\b(FMLPreInitializationEvent|FMLInitializationEvent|FMLPostInitializationEvent|FMLServerStartingEvent|FMLCommonHandler|GameRegistry|OreDictionary|SimpleNetworkWrapper|CommandBase|ICommand|TileEntity|ITickable)\b/ },
+  { kind: 'liteloader-event', re: /\b(LiteMod|RenderListener|HUDRenderListener|ChatFilter|PluginChannelListener|InitCompleteListener)\b/ },
+  { kind: 'rift-event', re: /\b(BlockAdder|ItemAdder|CommandAdder|ClientTickable|MinecraftStartListener)\b/ },
+  { kind: 'modloader-event', re: /\b(BaseMod|BaseModMp|ModLoader|onTickInGame)\b/ },
 ];
 
 const RISK_PATTERNS = [
