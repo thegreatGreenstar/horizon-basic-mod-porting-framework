@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:item/generated",
+  "overrides": [
+    {
+      "predicate": { "pulling": 1 },
+      "model": "minecraft:item/bow_pulling_0"
+    }
+  ]
+}

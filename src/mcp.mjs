@@ -38,6 +38,12 @@ import {
   runHorizonShaderCommand,
   convertShaderPack,
   createShaderParityPlan,
+  inspectResourcePack,
+  classifyResourcePack,
+  validateResourcePackBudgets,
+  migrateResourcePack,
+  auditResourcePackShaders,
+  createResourcePackParityPlan,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -367,6 +373,28 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'resourcepack',
+    description: 'Inspect, validate budgets/shaders, deterministically migrate, or build a fail-closed parity plan for a standalone Minecraft resource pack.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['inspect', 'validate', 'migrate', 'parity'], description: 'Resource pack action to execute.' },
+        input: { type: 'string', description: 'Path to a resource pack directory or .zip archive.' },
+        out: { type: 'string', description: 'Output directory (required for migrate).' },
+        targetFormat: { type: 'integer', description: 'Optional target pack.mcmeta format integer for migrate.' },
+        autoStreamSounds: { type: 'boolean', description: 'Rewrite sounds.json stream=true for oversized Ogg files during migrate.' },
+        force: { type: 'boolean', description: 'Replace existing output directory during migrate.' },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit acknowledgement for personal use of restrictive packs.' },
+        writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive packs.' },
+        useFfprobe: { type: 'boolean', description: 'Confirm Ogg durations with ffprobe when installed during validate.' },
+        validateWith: { type: 'string', enum: ['naga', 'glslang'], description: 'Optional external shader validator during validate.' },
+      },
+      required: ['action', 'input'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -624,6 +652,37 @@ async function callTool(name, args = {}) {
         return asText(createShaderParityPlan(inspectShaderPack(input), null));
       }
       throw new Error(`Unsupported shader action: ${action}`);
+    }
+    case 'resourcepack': {
+      const action = requireString(args, 'action');
+      const input = requireString(args, 'input');
+      if (action === 'inspect') {
+        const inspection = inspectResourcePack(input);
+        const classification = classifyResourcePack(inspection);
+        return asText({ inspection, classification });
+      }
+      if (action === 'validate') {
+        const budget = validateResourcePackBudgets(input, { useFfprobe: Boolean(args.useFfprobe) });
+        const shaders = auditResourcePackShaders(input, { validateWith: typeof args.validateWith === 'string' ? args.validateWith : null });
+        return asText({ budget, shaders });
+      }
+      if (action === 'migrate') {
+        const out = requireString(args, 'out');
+        return asText(migrateResourcePack(input, out, {
+          targetFormat: Number.isInteger(args.targetFormat) ? args.targetFormat : undefined,
+          autoStreamSounds: Boolean(args.autoStreamSounds),
+          force: Boolean(args.force),
+          usage: args.usage ?? null,
+          acceptResponsibility: Boolean(args.acceptResponsibility),
+          writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
+        }));
+      }
+      if (action === 'parity') {
+        const inspection = inspectResourcePack(input);
+        const budget = validateResourcePackBudgets(input);
+        return asText(createResourcePackParityPlan(inspection, budget, null));
+      }
+      throw new Error(`Unsupported resourcepack action: ${action}`);
     }
     default:
       throw new Error(`Unknown tool: ${name}`);

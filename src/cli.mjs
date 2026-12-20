@@ -53,6 +53,13 @@ import {
   runHorizonShaderCommand,
   convertShaderPack,
   createShaderParityPlan,
+  inspectResourcePack,
+  classifyResourcePack,
+  validateResourcePackBudgets,
+  migrateResourcePack,
+  resourcepackMigrationToText,
+  auditResourcePackShaders,
+  createResourcePackParityPlan,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -124,6 +131,12 @@ Commands:
          [--usage personal|public] [--accept-responsibility] [--naga <path>] [--json]
       Inspect, validate, convert, compile-check, or build a parity plan for an
       Iris/OptiFine GLSL shader pack or Horizon .hshader package.
+  resourcepack <inspect|validate|migrate|parity> <path> [--out <dir>]
+               [--target-format <n>] [--auto-stream-sounds] [--force]
+               [--usage personal|public] [--accept-responsibility]
+               [--written-permission <ref>] [--use-ffprobe] [--validate-with naga|glslang] [--json]
+      Inspect, validate budgets/shaders, migrate, or build a parity plan for a
+      standalone Minecraft resource pack.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
             [--decompile] [--backend auto|vineflower|cfr|javap]
             [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
@@ -728,6 +741,59 @@ async function run(argv) {
       return;
     }
     throw new UsageError(`shader: unknown subcommand "${sub}"`);
+  }
+
+  if (command === 'resourcepack') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'target-format', 'usage', 'written-permission', 'validate-with'],
+      boolean: ['auto-stream-sounds', 'force', 'accept-responsibility', 'use-ffprobe', 'json'],
+    });
+    const sub = positional[0];
+    const target = positional[1];
+    if (!sub) throw new UsageError('resourcepack: missing subcommand (inspect|validate|migrate|parity)');
+    if (!target) throw new UsageError(`resourcepack ${sub}: missing <path>`);
+    if (sub === 'inspect') {
+      const inspection = inspectResourcePack(target);
+      const classification = classifyResourcePack(inspection);
+      const result = { inspection, classification };
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`Resource pack: ${inspection.name} (${classification.verdict}, score=${classification.score})\n`);
+      return;
+    }
+    if (sub === 'validate') {
+      const budget = validateResourcePackBudgets(target, { useFfprobe: flags.has('use-ffprobe') });
+      const shaders = auditResourcePackShaders(target, { validateWith: values['validate-with'] ?? null });
+      const result = { budget, shaders };
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`Resource pack validate: budget=${budget.status} (errors=${budget.summary.errorCount}, warnings=${budget.summary.warningCount}), shaders=${shaders.status}\n`);
+      if (!budget.valid || shaders.status === 'failed') process.exitCode = 1;
+      return;
+    }
+    if (sub === 'migrate') {
+      if (!values.out) throw new UsageError('resourcepack migrate: missing --out <dir>');
+      const targetFormat = values['target-format'] ? Number.parseInt(values['target-format'], 10) : undefined;
+      const result = migrateResourcePack(target, values.out, {
+        targetFormat: Number.isInteger(targetFormat) ? targetFormat : undefined,
+        autoStreamSounds: flags.has('auto-stream-sounds'),
+        force: flags.has('force'),
+        usage: values.usage ?? null,
+        acceptResponsibility: flags.has('accept-responsibility'),
+        writtenPermission: values['written-permission'] ?? null,
+      });
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(resourcepackMigrationToText(result));
+      if (result.status === 'blocked') process.exitCode = 1;
+      return;
+    }
+    if (sub === 'parity') {
+      const inspection = inspectResourcePack(target);
+      const budget = validateResourcePackBudgets(target);
+      const plan = createResourcePackParityPlan(inspection, budget, null);
+      if (flags.has('json')) emitJson(plan);
+      else process.stdout.write(parityPlanToText(plan));
+      return;
+    }
+    throw new UsageError(`resourcepack: unknown subcommand "${sub}"`);
   }
 
   throw new UsageError(`unknown command: ${command}`);

@@ -7037,6 +7037,24 @@ test('auditResourcePackShaders checks core targets, moj_import, polytone modifie
   }
 });
 
+test('triageModpack detects and summarizes bundled resourcepacks/ deterministically (#213)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-modpack-213-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rpDir = path.join(dir, 'overrides', 'resourcepacks', 'sample-pack');
+  fs.mkdirSync(path.join(rpDir, 'assets', 'minecraft', 'items'), { recursive: true });
+  fs.writeFileSync(path.join(rpDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 75, description: 'Bundled pack' } }));
+  fs.writeFileSync(path.join(rpDir, 'assets', 'minecraft', 'items', 'sword.json'), '{}');
+
+  const first = triageModpack(dir);
+  const second = triageModpack(dir);
+  assert.deepEqual(first, second);
+  assert.equal(first.resourcepacks.length, 1);
+  assert.equal(first.resourcepacks[0].path, 'overrides/resourcepacks/sample-pack');
+  assert.equal(first.resourcepacks[0].status, 'inspected');
+  assert.equal(first.resourcepacks[0].packFormat, 75);
+  assert.equal(first.resourcepacks[0].verdict, 'Works');
+});
+
 
 
 

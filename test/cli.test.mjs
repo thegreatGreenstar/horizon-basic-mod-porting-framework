@@ -875,3 +875,31 @@ test('cli shader subcommands inspect, validate, convert, check, and plan parity'
   assert.equal(runCli(['shader', 'bogus', irisFixture]).status, 2);
   assert.equal(runCli(['shader', 'convert', irisFixture]).status, 2);
 });
+
+test('resourcepack CLI subcommands inspect, validate, migrate and build parity plans (#213)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-rp-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const legacyFixture = path.join(ROOT, 'test', 'fixtures', 'resourcepacks', 'legacy-1-21');
+  const sampleFixture = path.join(ROOT, 'test', 'fixtures', 'resourcepacks', 'sample-26-3');
+
+  const ins = runJson(['resourcepack', 'inspect', sampleFixture, '--json']);
+  assert.equal(ins.inspection.mcmeta.valid, true);
+  assert.equal(ins.classification.verdict, 'Works');
+
+  const val = runJson(['resourcepack', 'validate', sampleFixture, '--json']);
+  assert.equal(val.budget.valid, true);
+  assert.equal(val.shaders.status, 'passed');
+
+  const outDir = path.join(dir, 'migrated');
+  const mig = runJson(['resourcepack', 'migrate', legacyFixture, '--out', outDir, '--target-format', '75', '--json']);
+  assert.equal(mig.status, 'migrated');
+  assert.equal(mig.summary.migratedItemDefinitions, 1);
+
+  const plan = runJson(['resourcepack', 'parity', sampleFixture, '--json']);
+  assert.equal(plan.kind, 'horizon-port-parity-plan');
+  assert.ok(plan.rows.some((r) => r.id === 'RP-RUNTIME-001'));
+
+  assert.equal(runCli(['resourcepack']).status, 2);
+  assert.equal(runCli(['resourcepack', 'bogus', sampleFixture]).status, 2);
+  assert.equal(runCli(['resourcepack', 'migrate', sampleFixture]).status, 2);
+});
