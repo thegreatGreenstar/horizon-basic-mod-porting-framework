@@ -30,3 +30,4 @@ export { COMPILE_FIX_SCHEMA_VERSION, COMPILE_FIX_KIND, COMPILE_FIX_DEFAULTS, EXC
 export { AUTO_PORT_SCHEMA_VERSION, AUTO_PORT_KIND, AUTO_PORT_MODPACK_KIND, autoPortMod, autoPortModpack, autoPortToText } from './core/auto-port.mjs';
 export { SHADER_INSPECTION_SCHEMA_VERSION, SHADER_INSPECTION_KIND, SHADER_CLASSIFICATION_KIND, SHADER_INCLUDE_MAX_DEPTH, inspectShaderPack, classifyShaderPack } from './core/shader-inspect.mjs';
 export { HSHADER_LAYOUT_SCHEMA_VERSION, HSHADER_LAYOUT_KIND, HSHADER_ID_PATTERN, HSHADER_COMMAND_KIND, HSHADER_COMMAND_ACTIONS, HSHADER_LIMITS, validateHshaderLayout, hshaderLayoutToText, runHorizonShaderCommand } from './core/hshader.mjs';
+export { SHADER_PREPROCESS_SCHEMA_VERSION, sanitizeWgslOptionId, sanitizePackId, expandShaderIncludes, evaluatePreprocessorConditionals, parseLangFile, extractShaderOptions, parseBlockProperties, convertShaderPropertiesToManifest } from './core/shader-preprocess.mjs';

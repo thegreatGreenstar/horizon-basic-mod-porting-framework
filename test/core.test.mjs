@@ -150,6 +150,13 @@ import {
   validateHshaderLayout,
   hshaderLayoutToText,
   runHorizonShaderCommand,
+  sanitizeWgslOptionId,
+  expandShaderIncludes,
+  evaluatePreprocessorConditionals,
+  parseLangFile,
+  extractShaderOptions,
+  parseBlockProperties,
+  convertShaderPropertiesToManifest,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -6412,6 +6419,102 @@ test('runHorizonShaderCommand handles passed, failed, and blocked mock horizon-s
   assert.equal(failed.parsed?.problems.length, 1);
 
   assert.throws(() => runHorizonShaderCommand('bogus', target), /Unsupported horizon-shader action/);
+});
+
+test('expandShaderIncludes resolves root vs relative paths, catches cycles, traversal, and depth limits', () => {
+  const files = {
+    'lib/root.glsl': 'float r() { return 1.0; }',
+    'sub/helper.glsl': '#include "/lib/root.glsl"\nfloat h() { return r(); }',
+    'cycle_a.glsl': '#include "cycle_b.glsl"',
+    'cycle_b.glsl': '#include "cycle_a.glsl"',
+  };
+  const readFile = (rel) => files[rel] ?? null;
+
+  const ok = expandShaderIncludes('#include "helper.glsl"\nfloat m() { return h(); }', 'sub/main.fsh', '/unused', { readFile });
+  assert.equal(ok.errors.length, 0);
+  assert.deepEqual(ok.included, ['lib/root.glsl', 'sub/helper.glsl']);
+  assert.match(ok.text, /float r\(\)/);
+
+  const cycle = expandShaderIncludes('#include "cycle_a.glsl"', 'main.fsh', '/unused', { readFile });
+  assert.ok(cycle.errors.some((e) => e.code === 'include_cycle'));
+
+  const traversal = expandShaderIncludes('#include "../secret.glsl"', 'main.fsh', '/unused', { readFile });
+  assert.ok(traversal.errors.some((e) => e.code === 'include_traversal'));
+
+  const chainFiles = {};
+  for (let i = 0; i <= 11; i += 1) chainFiles[`d${i}.glsl`] = i < 11 ? `#include "d${i + 1}.glsl"` : 'float z = 0.0;';
+  const deep = expandShaderIncludes('#include "d0.glsl"', 'main.fsh', '/unused', { readFile: (rel) => chainFiles[rel] ?? null });
+  assert.ok(deep.errors.some((e) => e.code === 'include_max_depth'));
+});
+
+test('evaluatePreprocessorConditionals, options, lang merging, and convertShaderPropertiesToManifest work deterministically', () => {
+  assert.equal(sanitizeWgslOptionId('horizon_badOption'), 'pack_bad_option');
+  assert.equal(sanitizeWgslOptionId('shadowDistance'), 'shadow_distance');
+
+  const evaluated = evaluatePreprocessorConditionals([
+    '#ifdef FOO',
+    'keep=1',
+    '#else',
+    'drop=1',
+    '#endif',
+    '#if defined(BAR) && FOO == 1',
+    'also=2',
+    '#endif',
+  ].join('\n'), { FOO: 1, BAR: true });
+  assert.equal(evaluated, 'keep=1\nalso=2');
+
+  const lang = parseLangFile('option.SHADOW_QUALITY=Shadow Quality\noption.SHADOW_QUALITY.comment=Controls shadows\nscreen.LIGHTING=Lighting\nprofile.HIGH=High\n');
+  const opts = extractShaderOptions([
+    '#define WAVING_LEAVES\n#define SHADOW_QUALITY 1 // [0 1 2]\nconst float FOG_SCALE = 1.5;\n',
+  ], { lang, sliders: ['FOG_SCALE'] });
+  assert.equal(opts.length, 3);
+  const sq = opts.find((o) => o.originalName === 'SHADOW_QUALITY');
+  assert.equal(sq.type, 'choice');
+  assert.equal(sq.label, 'Shadow Quality');
+  assert.equal(sq.description, 'Controls shadows');
+  assert.deepEqual(sq.choices, ['0', '1', '2']);
+
+  const mats = parseBlockProperties('block.1 = minecraft:oak_leaves #minecraft:leaves\nblock.2 = minecraft:water\n');
+  assert.equal(mats.length, 2);
+  assert.deepEqual(mats[0].tags, ['#minecraft:leaves']);
+
+  const conv = convertShaderPropertiesToManifest({
+    id: 'MyPack',
+    name: 'My Pack',
+    version: '1.0.0',
+    license: 'MIT',
+    langText: 'option.SHADOW_QUALITY=Shadow Quality\nscreen.LIGHTING=Lighting\nprofile.HIGH=High\n',
+    shadersProperties: [
+      '#ifdef USE_SUN',
+      'sunPathRotation = -30.0',
+      '#endif',
+      'shadowDistance = 128.0',
+      'shadowMapResolution = 2048',
+      'sliders = FOG_SCALE',
+      'screen.LIGHTING = SHADOW_QUALITY FOG_SCALE',
+      'profile.HIGH = SHADOW_QUALITY=2',
+      'texture.gbuffers.noisetex = textures/noise.png',
+    ].join('\n'),
+    blockProperties: 'block.1 = minecraft:oak_leaves #minecraft:leaves\n',
+    shaderSources: ['#define SHADOW_QUALITY 1 // [0 1 2]\nconst float FOG_SCALE = 1.5;\n'],
+    stages: { sky: 'sky.wgsl', material: 'material.wgsl' },
+  }, { defines: { USE_SUN: true } });
+
+  assert.match(conv.manifestToml, /schema = 1/);
+  assert.match(conv.manifestToml, /api = "0.2"/);
+  assert.match(conv.manifestToml, /sun_path_rotation = -30/);
+  assert.match(conv.manifestToml, /resolution = 2048/);
+  assert.match(conv.manifestToml, /distance = 128/);
+  assert.ok(!conv.manifestToml.includes('[profiles]'), 'profiles must not be emitted as unknown TOML table');
+  assert.equal(conv.profiles.length, 1);
+  assert.equal(conv.tags.length, 1);
+  assert.equal(conv.warnings.length, 0);
+
+  // Cap overflow warning
+  const manyBlocks = Array.from({ length: HSHADER_LIMITS.maxMaterials + 2 }, (_, i) => `block.${i + 1} = minecraft:stone`).join('\n');
+  const overflow = convertShaderPropertiesToManifest({ id: 'overflow', blockProperties: manyBlocks });
+  assert.ok(overflow.warnings.some((w) => w.includes('material count')));
+  assert.equal(overflow.materials.length, HSHADER_LIMITS.maxMaterials);
 });
 
 
