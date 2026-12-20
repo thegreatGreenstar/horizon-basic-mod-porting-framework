@@ -71,6 +71,10 @@ import {
   upgradeDimensionTypeJson,
   renderDatapackUpgradeMarkdown,
   upgradeDataPack,
+  MCFUNCTION_AUDIT_KIND,
+  parseMcfunction,
+  migrateMcfunction,
+  auditDataPackFunctions,
   resolveDataHome,
   runHorizonModCommand,
   runHorizonLauncherCommand,
@@ -7445,6 +7449,68 @@ test('worldgen feature, carver, placed_feature, biome, structure, dimension_type
   assert.equal(md, renderDatapackUpgradeMarkdown(res));
   assert.ok(md.includes('world_preset'));
   assert.ok(md.includes('kelp'));
+});
+
+test('parseMcfunction, migrateMcfunction, and auditDataPackFunctions handle continuations, macros, execute chains, and dangling calls (#220)', (t) => {
+  const sample = [
+    '# Sample function',
+    'execute as @a[tag=ready] at @s \\',
+    '  run function demo:sub',
+    '$tellraw @a {"text":"$(msg)"}',
+    '/give @s minecraft:stick{CustomModelData:7,Unbreakable:1b}',
+    'give @p minecraft:stone{CustomKey:"keep"}',
+    'function #demo:missing_tag',
+    'function demo:missing_fn',
+    '',
+  ].join('\n');
+
+  const parsed1 = parseMcfunction(sample, 'data/demo/functions/tick.mcfunction');
+  const parsed2 = parseMcfunction(sample, 'data/demo/functions/tick.mcfunction');
+  assert.deepEqual(parsed1, parsed2);
+  assert.equal(parsed1.commentCount, 1);
+  assert.equal(parsed1.commandCount, 6);
+  assert.equal(parsed1.macroCount, 1);
+  assert.deepEqual(parsed1.macros[0].variables, ['msg']);
+  assert.deepEqual(parsed1.commands[0].executeChain.subcommands, ['as', 'at']);
+  assert.equal(parsed1.commands[0].executeChain.runCommand, 'function demo:sub');
+  assert.ok(parsed1.selectors.includes('@a[tag=ready]'));
+  assert.ok(parsed1.functionRefs.some((r) => r.id === 'demo:sub'));
+  assert.ok(parsed1.tagRefs.some((r) => r.id === 'demo:missing_tag'));
+
+  const migrated = migrateMcfunction(sample, 'data/demo/functions/tick.mcfunction');
+  assert.equal(migrated.to, 'data/demo/function/tick.mcfunction');
+  assert.equal(migrated.status, 'notFaithful');
+  assert.ok(migrated.output.includes('give @s minecraft:stick[minecraft:custom_model_data={floats:[7]},minecraft:unbreakable={}]'));
+  assert.ok(migrated.output.includes('give @p minecraft:stone{CustomKey:"keep"}'));
+  assert.ok(migrated.manualReview.some((m) => m.code === 'dynamic-macro'));
+  assert.ok(migrated.manualReview.some((m) => m.code === 'ambiguous-item-nbt'));
+
+  const dir = tempDir(t);
+  const inDir = path.join(dir, 'input');
+  fs.mkdirSync(path.join(inDir, 'data', 'demo', 'functions'), { recursive: true });
+  fs.mkdirSync(path.join(inDir, 'data', 'demo', 'tags', 'functions'), { recursive: true });
+  fs.writeFileSync(path.join(inDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61 } }));
+  fs.writeFileSync(path.join(inDir, 'LICENSE'), 'MIT License');
+  fs.writeFileSync(path.join(inDir, 'data', 'demo', 'functions', 'tick.mcfunction'), sample);
+  fs.writeFileSync(path.join(inDir, 'data', 'demo', 'functions', 'sub.mcfunction'), 'say ok\n');
+  fs.writeFileSync(path.join(inDir, 'data', 'demo', 'tags', 'functions', 'load.json'), '{"values":["demo:tick"]}');
+
+  const audit1 = auditDataPackFunctions(inDir);
+  const audit2 = auditDataPackFunctions(inDir);
+  assert.deepEqual(audit1, audit2);
+  assert.equal(audit1.kind, MCFUNCTION_AUDIT_KIND);
+  assert.equal(audit1.summary.functionCount, 2);
+  assert.equal(audit1.summary.legacyPathCount, 3);
+  assert.equal(audit1.summary.danglingCallCount, 2);
+  assert.ok(audit1.danglingCalls.some((d) => d.target === 'demo:missing_fn'));
+  assert.ok(audit1.danglingCalls.some((d) => d.target === '#demo:missing_tag'));
+
+  const outDir = path.join(dir, 'upgraded');
+  const up = upgradeDataPack(inDir, outDir);
+  assert.equal(up.status, 'upgraded');
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'function', 'tick.mcfunction')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'function', 'sub.mcfunction')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'tags', 'function', 'load.json')));
 });
 
 
