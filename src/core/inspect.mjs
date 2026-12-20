@@ -817,12 +817,14 @@ const BYTECODE_EVENT_PATTERNS = [
   { kind: 'liteloader-event', re: /\b(LiteMod|RenderListener|HUDRenderListener|ChatFilter|PluginChannelListener|InitCompleteListener)\b/ },
   { kind: 'rift-event', re: /\b(BlockAdder|ItemAdder|CommandAdder|ClientTickable|MinecraftStartListener)\b/ },
   { kind: 'modloader-event', re: /\b(BaseMod|BaseModMp|ModLoader|onTickInGame)\b/ },
+  { kind: 'paper-event', re: /\b(EventHandler|JavaPlugin|CommandExecutor|BukkitScheduler|FileConfiguration|EntityTameEvent|PlayerArmorStandManipulateEvent|EntityChangeBlockEvent|PlayerInteractEvent|EntityInteractEvent|PlayerJoinEvent|PlayerQuitEvent|BlockBreakEvent|BlockPlaceEvent|AsyncPlayerChatEvent)\b/ },
+  { kind: 'sponge-event', re: /\b(Listener|ServerLifecycleEvent|ConstructPluginEvent|StartingEngineEvent|RegisterCommandEvent|Sponge)\b/ },
 ];
 
 const BYTECODE_RISK_PATTERNS = [
   { kind: 'coremod-asm', re: /(?:^|[/$.])(org\/objectweb\/asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|cpw\/mods\/modlauncher|IFMLLoadingPlugin|ITransformationService|FMLCorePlugin)(?:[/$.;]|$)/ },
   { kind: 'jni-native', re: /(?:java\/lang\/System\.loadLibrary|java\/lang\/System\.load|JNIEnv|com\/sun\/jna|Native\.load)/ },
-  { kind: 'jvm-internals', re: /(?:sun\/misc\/Unsafe|java\/lang\/instrument|URLClassLoader|defineClass)/ },
+  { kind: 'jvm-internals', re: /(?:sun\/misc\/Unsafe|java\/lang\/instrument|URLClassLoader|defineClass|net\/minecraft\/server\/v1_|org\/bukkit\/craftbukkit)/ },
   { kind: 'reflection', re: /(?:java\/lang\/reflect|java\/lang\/Class\.forName|getDeclaredField|setAccessible)/ },
 ];
 
@@ -1024,12 +1026,14 @@ const EVENT_PATTERNS = [
   { kind: 'liteloader-event', re: /\b(LiteMod|RenderListener|HUDRenderListener|ChatFilter|PluginChannelListener|InitCompleteListener)\b/ },
   { kind: 'rift-event', re: /\b(BlockAdder|ItemAdder|CommandAdder|ClientTickable|MinecraftStartListener)\b/ },
   { kind: 'modloader-event', re: /\b(BaseMod|BaseModMp|ModLoader|onTickInGame)\b/ },
+  { kind: 'paper-event', re: /\b(EventHandler|JavaPlugin|CommandExecutor|BukkitScheduler|FileConfiguration|EntityTameEvent|PlayerArmorStandManipulateEvent|EntityChangeBlockEvent|PlayerInteractEvent|EntityInteractEvent|PlayerJoinEvent|PlayerQuitEvent|BlockBreakEvent|BlockPlaceEvent|AsyncPlayerChatEvent)\b/ },
+  { kind: 'sponge-event', re: /\b(ServerLifecycleEvent|ConstructPluginEvent|StartingEngineEvent|RegisterCommandEvent)\b/ },
 ];
 
 const RISK_PATTERNS = [
   { kind: 'coremod-asm', re: /\b(org\.objectweb\.asm|IClassTransformer|ILaunchPluginService|IExtensionPoint|ModLauncher|CoreMod|cpw\.mods\.modlauncher|IFMLLoadingPlugin|ITransformationService|FMLCorePlugin)\b/ },
   { kind: 'jni-native', re: /\b(System\.loadLibrary|System\.load\(|JNIEnv|com\.sun\.jna|Native\.load)\b/ },
-  { kind: 'jvm-internals', re: /\b(sun\.misc\.Unsafe|java\.lang\.instrument|URLClassLoader|defineClass)\b/ },
+  { kind: 'jvm-internals', re: /\b(sun\.misc\.Unsafe|java\.lang\.instrument|URLClassLoader|defineClass|net\.minecraft\.server\.v1_[0-9_]+|org\.bukkit\.craftbukkit)\b/ },
   { kind: 'reflection', re: /\b(java\.lang\.reflect|Class\.forName|getDeclaredField|setAccessible)\b/ },
 ];
 

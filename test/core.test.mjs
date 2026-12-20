@@ -818,6 +818,75 @@ test('legacy loaders map, classify and lower with replace-eol policy and target 
   assert.ok(beLower.portingNotes.some((n) => n.includes('clean-room')));
 });
 
+test('Bukkit, Paper and Sponge plugins map verified paper counterparts, flag NMS and emit side=server (#249)', (t) => {
+  // Bukkit plugin with verified Paper counterpart event, scheduler, config, command and Vault dep
+  const bukkitDir = tempDir(t);
+  writeFile(bukkitDir, 'plugin.yml', [
+    'name: ServerDemo',
+    'version: "1.0.0"',
+    'main: com.example.ServerDemo',
+    'api-version: "1.20"',
+    'depend: [Vault]',
+    'commands:',
+    '  demo:',
+    '    description: Demo command',
+  ].join('\n'));
+  writeFile(bukkitDir, 'src/main/java/com/example/ServerDemo.java', [
+    'import org.bukkit.plugin.java.JavaPlugin;',
+    'import org.bukkit.event.EventHandler;',
+    'import org.bukkit.event.entity.EntityTameEvent;',
+    'import org.bukkit.scheduler.BukkitScheduler;',
+    'import org.bukkit.configuration.file.FileConfiguration;',
+    'public class ServerDemo extends JavaPlugin {',
+    '  @EventHandler public void onTame(EntityTameEvent e) {}',
+    '  public void setup(BukkitScheduler s) { FileConfiguration cfg = getConfig(); }',
+    '}',
+  ].join('\n'));
+  const bkIns = inspectMod(bukkitDir);
+  const bkMap = mapJavaToHorizon(bkIns);
+  const bkEntry = bkMap.mappings.find((m) => m.id === 'bukkit-paper-events');
+  assert.ok(bkEntry);
+  assert.ok((bkEntry.hookMatches ?? []).some((h) => h.name === 'animal_tame'));
+  const bkSrc = fs.readFileSync(path.join(bukkitDir, 'src/main/java/com/example/ServerDemo.java'), 'utf8');
+  const bkLower = lowerLegacyLoaderMod(bkIns, [bkSrc]);
+  assert.ok(bkLower.files['horizon-mod.toml'].includes('side = "server"'));
+  assert.ok(bkLower.emittedTargets.includes('#[command]'));
+  assert.ok(bkLower.emittedTargets.includes('delayed-tasks'));
+  assert.ok(bkLower.emittedTargets.includes('register_configs'));
+  assert.ok(bkLower.paperHookMatches.some((h) => h.name === 'animal_tame'));
+  assert.ok(bkLower.portingNotes.some((n) => n.includes('Vault/LuckPerms')));
+
+  // Paper plugin accessing CraftBukkit / NMS flags jvm-internals blocker
+  const nmsDir = tempDir(t);
+  writeFile(nmsDir, 'paper-plugin.yml', [
+    'name: NmsDemo',
+    'version: "2.0.0"',
+    'main: com.example.NmsDemo',
+    'api-version: "1.21"',
+  ].join('\n'));
+  writeFile(nmsDir, 'src/main/java/com/example/NmsDemo.java', [
+    'import net.minecraft.server.v1_20_R3.EntityPlayer;',
+    'import org.bukkit.craftbukkit.v1_20_R3.entity.CraftPlayer;',
+    'public class NmsDemo {}',
+  ].join('\n'));
+  const nmsIns = inspectMod(nmsDir);
+  const nmsMap = mapJavaToHorizon(nmsIns);
+  assert.ok(nmsMap.mappings.some((m) => m.id === 'jvm-internals' && m.blocking));
+  assert.equal(classifyInspection(nmsIns, nmsMap).classification, "Doesn't-run");
+
+  // Sponge plugin maps to sponge-events and lowers to side = "server"
+  const spDir = tempDir(t);
+  writeFile(spDir, 'META-INF/sponge_plugins.json', JSON.stringify({
+    license: 'MIT',
+    plugins: [{ id: 'spdemo', name: 'Sponge Demo', version: '1.0.0', entrypoint: 'com.example.SpDemo' }],
+  }));
+  const spIns = inspectMod(spDir);
+  assert.ok(mapJavaToHorizon(spIns).mappings.some((m) => m.id === 'sponge-events'));
+  assert.equal(classifyInspection(spIns).classification, 'Partly');
+  const spLower = lowerLegacyLoaderMod(spIns, []);
+  assert.ok(spLower.files['horizon-mod.toml'].includes('side = "server"'));
+});
+
 test('readModMetadata merges every manifest in a hybrid jar', () => {
   const hybrid = inspectMod(path.join(LOADERS, 'hybrid-fabric-forge-mod')).metadata;
   assert.equal(hybrid.loader, 'fabric');

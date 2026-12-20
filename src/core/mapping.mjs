@@ -75,6 +75,8 @@ const MAPPING_SOURCES = {
   'rift-api': ['FABRICATED-RIFT', 'HORIZON-PARTS', 'HORIZON-HOOKS'],
   'risugami-modloader-api': ['HORIZON-CONTENT', 'HORIZON-PARTS', 'HORIZON-HOOKS'],
   'base-edit-jar': ['HORIZON-HOOKS'],
+  'bukkit-paper-events': ['PAPER-PLUGINS', 'HORIZON-PAPER-PARITY', 'HORIZON-HOOKS'],
+  'sponge-events': ['SPONGE-DOCS', 'HORIZON-HOOKS'],
   'jni-native': ['HORIZON-NATIVE'],
   'jvm-internals': ['HORIZON-NATIVE'],
   'content-assets': ['HORIZON-CONTENT'],
@@ -672,6 +674,52 @@ const API_MAP = [
     },
   },
   {
+    id: 'bukkit-paper-events',
+    category: 'events',
+    java: 'Bukkit/Spigot/Paper plugin API (JavaPlugin, @EventHandler, CommandExecutor, BukkitScheduler, FileConfiguration)',
+    horizon: 'Scrap EOL Bukkit/Paper abstractions; emit side = "server" Horizon Hooks (verified paper counterparts), #[command], delayed-tasks and register_configs',
+    status: 'partial',
+    blocking: false,
+    requirement: 'Rewrite server plugin handlers to Horizon server Hooks using verified paper counterparts where available.',
+    verification: 'Verify server-side event, command and config parity rows.',
+    notes: 'Vault/LuckPerms permissions, Bungee/Velocity proxy channels and CraftBukkit NMS hacks have no 1:1 counterpart and must be redesigned.',
+    detect: (ins) => {
+      const events = eventList(ins, 'paper-event');
+      const imports = importMatches(ins, /^(org\.bukkit\.|io\.papermc\.paper\.)/);
+      const isLoader = ins.metadata?.loader === 'bukkit' || ins.metadata?.loader === 'paper';
+      const evidence = [
+        ...(isLoader ? [`metadata loader=${ins.metadata.loader}`] : []),
+        ...eventEvidence(events),
+        ...importEvidence(imports),
+      ];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
+    id: 'sponge-events',
+    category: 'events',
+    java: 'Sponge API 7/8 plugin (sponge_plugins.json, org.spongepowered.api.*)',
+    horizon: 'Scrap EOL Sponge abstractions; emit side = "server" Horizon Hooks, #[command] and register_configs',
+    status: 'partial',
+    blocking: false,
+    requirement: 'Rewrite Sponge lifecycle and event listeners to Horizon server Hooks.',
+    verification: 'Verify server-side event and command parity rows.',
+    notes: 'Legacy Sponge API 7 mcmod.info plugins require the same EOL shim drop as Forge 1.12.2.',
+    detect: (ins) => {
+      const events = eventList(ins, 'sponge-event');
+      const imports = importMatches(ins, /^org\.spongepowered\.api\./);
+      const isLoader = ins.metadata?.loader === 'sponge';
+      const evidence = [
+        ...(isLoader ? ['metadata loader=sponge'] : []),
+        ...eventEvidence(events),
+        ...importEvidence(imports),
+      ];
+      if (!evidence.length) return null;
+      return { count: evidence.length, evidence };
+    },
+  },
+  {
     id: 'jni-native',
     category: 'blocker',
     java: 'JNI / native library loading',
@@ -866,7 +914,13 @@ function eventCandidatesFromText(text) {
 
 function extractEventCandidates(inspection, mappingId) {
   const candidates = new Set();
-  const kind = mappingId === 'fabric-events' ? 'fabric-event' : mappingId === 'neoforge-events' ? 'neoforge-event' : null;
+  const kind = mappingId === 'fabric-events'
+    ? 'fabric-event'
+    : mappingId === 'neoforge-events'
+      ? 'neoforge-event'
+      : mappingId === 'bukkit-paper-events'
+        ? 'paper-event'
+        : null;
   if (!kind) return [];
   for (const event of eventList(inspection, kind)) {
     for (const token of eventCandidatesFromText(event.match)) candidates.add(token);
@@ -877,6 +931,12 @@ function extractEventCandidates(inspection, mappingId) {
       const last = parts[parts.length - 1];
       if (last) candidates.add(last);
       if (parts.length >= 2) candidates.add(`${parts[parts.length - 2]}.${last}`);
+    }
+  } else if (mappingId === 'bukkit-paper-events') {
+    for (const name of importMatches(inspection, /\b(org\.bukkit\.event|io\.papermc\.paper\.event)\b/)) {
+      const parts = String(name).split('.');
+      const last = parts[parts.length - 1];
+      if (last) candidates.add(last);
     }
   }
   return [...candidates];
@@ -909,7 +969,13 @@ export function mapJavaToHorizon(inspection) {
     const detected = entry.detect(inspection);
     if (!detected) continue;
     const evidence = [...new Set(detected.evidence ?? [])].sort();
-    const loader = entry.id === 'fabric-events' ? 'fabric' : entry.id === 'neoforge-events' ? 'neoforge' : null;
+    const loader = entry.id === 'fabric-events'
+      ? 'fabric'
+      : entry.id === 'neoforge-events'
+        ? 'neoforge'
+        : entry.id === 'bukkit-paper-events'
+          ? 'paper'
+          : null;
     const hookMatches = loader ? matchHooksByCounterpart(extractEventCandidates(inspection, entry.id), { loader }) : [];
     mappings.push({
       ...publicMappingDescriptor(entry),
