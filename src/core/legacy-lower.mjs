@@ -6,15 +6,18 @@
 
 import { resolveTargetVersion } from './mc-version.mjs';
 import { upgradeOreDictToTag } from './mc-upgrade-ids.mjs';
+import { matchHooksByCounterpart } from './mapping.mjs';
 import { comparePaths } from './shared.mjs';
 
 export const LEGACY_LOWER_SCHEMA_VERSION = 1;
+export const SERVER_PLUGIN_LOADERS = Object.freeze(['bukkit', 'paper', 'sponge']);
 export const LEGACY_LOADERS = Object.freeze([
   'forge-legacy',
   'liteloader',
   'rift',
   'risugami-modloader',
   'base-edit-jar',
+  ...SERVER_PLUGIN_LOADERS,
 ]);
 
 function sanitizeIdPart(raw, fallback = 'entry') {
@@ -58,6 +61,9 @@ const LEGACY_SHIM_DROPS = Object.freeze({
     'ModLoader.addSmelting',
     'ModLoader.addName',
   ],
+  bukkit: ['org.bukkit.plugin.java.JavaPlugin', 'org.bukkit.command.CommandExecutor', 'org.bukkit.scheduler.BukkitScheduler'],
+  paper: ['io.papermc.paper.plugin.bootstrap.PluginBootstrap', 'org.bukkit.plugin.java.JavaPlugin'],
+  sponge: ['org.spongepowered.plugin.builtin.jvm.Plugin', 'org.spongepowered.api.event.Listener'],
   'base-edit-jar': [],
 });
 
@@ -115,11 +121,34 @@ export function lowerLegacyLoaderMod(inspection, sourceTexts = [], options = {})
   if (/\b(?:GameRegistry\.registerBlock|BlockAdder|registerBlock)\b/.test(combined)) emittedTargets.add('Parts');
   if (/\b(?:GameRegistry\.addRecipe|ModLoader\.addRecipe|addShapelessRecipe|addSmelting)\b/.test(combined)) emittedTargets.add('data/<id>/horizon/');
   if (/\b(?:SimpleNetworkWrapper|PluginChannelListener)\b/.test(combined)) emittedTargets.add('PayloadCodec');
-  if (/\b(?:CommandBase|ICommand|CommandAdder)\b/.test(combined)) emittedTargets.add('#[command]');
-  if (/\b(?:Configuration|config\.yml|ConfigManager)\b/.test(combined)) emittedTargets.add('register_configs');
-  if (/\b(?:Tickable|ClientTickable|RenderListener|HUDRenderListener|ChatFilter|onTickInGame|InitCompleteListener|MinecraftStartListener|FMLInitializationEvent|FMLCommonHandler)\b/.test(combined)) {
+  if (/\b(?:CommandBase|ICommand|CommandAdder|CommandExecutor|RegisterCommandEvent)\b/.test(combined) || (meta.pluginCommands ?? []).length) {
+    emittedTargets.add('#[command]');
+  }
+  if (/\b(?:Configuration|config\.yml|ConfigManager|FileConfiguration|getConfig)\b/.test(combined)) emittedTargets.add('register_configs');
+  if (/\b(?:BukkitScheduler|runTaskLater|runTaskTimer)\b/.test(combined)) emittedTargets.add('delayed-tasks');
+  if (/\b(?:Tickable|ClientTickable|RenderListener|HUDRenderListener|ChatFilter|onTickInGame|InitCompleteListener|MinecraftStartListener|FMLInitializationEvent|FMLCommonHandler|EventHandler)\b/.test(combined)) {
     emittedTargets.add('Hooks');
   }
+
+  let paperHookMatches = [];
+  if (SERVER_PLUGIN_LOADERS.includes(loader)) {
+    if (/\b(?:Vault|LuckPerms)\b/.test(combined) || meta.depends?.Vault || meta.depends?.LuckPerms) {
+      portingNotes.push('Permission/economy plugin integration (Vault/LuckPerms) has no 1:1 Horizon counterpart and requires manual redesign.');
+    }
+    if (/\b(?:BungeeCord|bungeecord:main|Velocity)\b/i.test(combined)) {
+      portingNotes.push('Proxy messaging channel (BungeeCord/Velocity) has no 1:1 Horizon counterpart and requires manual redesign.');
+    }
+    if (/net\.minecraft\.server\.v1_|org\.bukkit\.craftbukkit/.test(combined)) {
+      portingNotes.push('CraftBukkit/NMS internal access flagged as jvm-internals; rewrite against Horizon server APIs.');
+    }
+    const candidates = [...new Set((combined.match(/\b[A-Z][A-Za-z0-9_]*Event\b/g) ?? []))].sort(comparePaths);
+    if (candidates.length) {
+      paperHookMatches = matchHooksByCounterpart(candidates, { loader: 'paper' });
+      if (paperHookMatches.length) emittedTargets.add('Hooks');
+    }
+  }
+
+  const side = SERVER_PLUGIN_LOADERS.includes(loader) ? 'server' : (meta.side ?? 'both');
 
   // Always emit a clean target-version Horizon manifest skeleton for recognized non-base-edit loaders.
   if (loader && loader !== 'base-edit-jar') {
@@ -128,7 +157,7 @@ export function lowerLegacyLoaderMod(inspection, sourceTexts = [], options = {})
       `name = "${String(meta.name ?? modId).replace(/"/g, '\\"')}"`,
       `version = "${String(meta.version ?? '0.1.0').replace(/"/g, '\\"')}"`,
       `api = "0.2"`,
-      `side = "${meta.side ?? 'both'}"`,
+      `side = "${side}"`,
       `horizon = "${target.target}"`,
       '',
     ].join('\n');
@@ -149,6 +178,7 @@ export function lowerLegacyLoaderMod(inspection, sourceTexts = [], options = {})
     targetReason: target.reason,
     droppedShims,
     emittedTargets: [...emittedTargets].sort(comparePaths),
+    paperHookMatches,
     generatedIds: generatedIds.sort((a, b) => a.numericId - b.numericId || comparePaths(a.generatedId, b.generatedId)),
     portingNotes: [...new Set(portingNotes)].sort(comparePaths),
     files,
