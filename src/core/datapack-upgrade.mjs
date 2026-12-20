@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { materialize, resolveArchiveLimits } from './archive.mjs';
-import { DATAPACK_TARGET_PACK_FORMAT, inspectDataPack } from './datapack.mjs';
+import { DATAPACK_PLURAL_RENAMES, DATAPACK_TAG_PLURAL_RENAMES, DATAPACK_TARGET_PACK_FORMAT, inspectDataPack } from './datapack.mjs';
 import { evaluateTranspileGate } from './transpile.mjs';
 import { comparePaths, exists, readText, relative, walkFiles } from './shared.mjs';
 
@@ -15,6 +15,25 @@ export const DATAPACK_UPGRADE_SCHEMA_VERSION = 1;
 export const DATAPACK_UPGRADE_KIND = 'horizon-port-datapack-upgrade';
 
 export const MAX_NORMAL_NOISE_OCTAVES = 32;
+
+export const COMPOSED_REMOVED_FEATURE_TYPES = Object.freeze([
+  'minecraft:bamboo',
+  'minecraft:basalt_columns',
+  'minecraft:blue_ice',
+  'minecraft:chorus_plant',
+  'minecraft:coral_claw',
+  'minecraft:coral_mushroom',
+  'minecraft:coral_tree',
+  'minecraft:glowstone_blob',
+  'minecraft:kelp',
+  'minecraft:nether_forest_vegetation',
+  'minecraft:sea_pickle',
+  'minecraft:seagrass',
+  'minecraft:twisting_vines',
+  'minecraft:vines',
+  'minecraft:weeping_vines',
+]);
+const COMPOSED_FEATURE_SET = new Set(COMPOSED_REMOVED_FEATURE_TYPES);
 
 const Y_DEPENDENT_TYPES = new Set([
   'minecraft:y_clamped_gradient',
@@ -573,6 +592,377 @@ function stableJson(value) {
 }
 
 /**
+ * Upgrade a 26.2 block state object ({ Name, Properties }) to 26.3 format
+ * ({ id, properties } or bare string id when no properties are present).
+ */
+export function upgradeBlockStateJson(value) {
+  if (value === null || typeof value !== 'object') {
+    return makeVerdict('leftAsIs', value);
+  }
+  let changed = false;
+  function walk(node) {
+    if (node === null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(walk);
+    if (typeof node.Name === 'string' && !Object.prototype.hasOwnProperty.call(node, 'id')) {
+      const keys = Object.keys(node);
+      if (keys.every((k) => k === 'Name' || k === 'Properties')) {
+        changed = true;
+        const props = node.Properties && typeof node.Properties === 'object' && !Array.isArray(node.Properties)
+          ? node.Properties
+          : null;
+        if (props && Object.keys(props).length > 0) {
+          return { id: node.Name, properties: { ...props } };
+        }
+        return node.Name;
+      }
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(node)) {
+      out[k] = walk(v);
+    }
+    return out;
+  }
+  const upgraded = walk(value);
+  return makeVerdict(changed ? 'rewritten' : 'leftAsIs', upgraded);
+}
+
+/**
+ * Upgrade a 26.2 configured_carver JSON object to 26.3 carver schema.
+ */
+export function upgradeCarverJson(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return makeVerdict('leftAsIs', json, { leftAsIs: ['carver is not a JSON object'] });
+  }
+  const notFaithful = [];
+  const notes = [];
+  let changed = false;
+
+  const rawType = normalizeTypeId(json.type);
+  const cfg = json.config && typeof json.config === 'object' && !Array.isArray(json.config)
+    ? { ...json.config }
+    : cloneExcept(json, ['type']);
+  if (json.config) changed = true;
+
+  let nextType = rawType || json.type;
+  if (rawType === 'minecraft:nether_cave') {
+    nextType = 'minecraft:cave';
+    changed = true;
+    notes.push('Renamed minecraft:nether_cave to minecraft:cave');
+  }
+
+  for (const field of ['lava_level', 'replaceable', 'debug_settings']) {
+    if (Object.prototype.hasOwnProperty.call(cfg, field)) {
+      delete cfg[field];
+      changed = true;
+      notFaithful.push(`dropped custom carver field "${field}" which cannot be faithfully represented in 26.3`);
+    }
+  }
+
+  if (nextType === 'minecraft:cave') {
+    if (cfg.horizontal_radius_multiplier === undefined) {
+      cfg.horizontal_radius_multiplier = 1.0;
+      changed = true;
+    }
+    if (cfg.vertical_radius_multiplier === undefined) {
+      cfg.vertical_radius_multiplier = 1.0;
+      changed = true;
+    }
+    if (cfg.floor_level === undefined) {
+      cfg.floor_level = -0.7;
+      changed = true;
+    }
+    if (cfg.room_scale === undefined) {
+      cfg.room_scale = 1.0;
+      changed = true;
+    }
+    if (cfg.thickness === undefined) {
+      cfg.thickness = 1.0;
+      changed = true;
+    }
+  }
+
+  if (nextType === 'minecraft:canyon' && Object.prototype.hasOwnProperty.call(cfg, 'yScale')) {
+    const shape = cfg.shape && typeof cfg.shape === 'object' && !Array.isArray(cfg.shape)
+      ? { ...cfg.shape }
+      : {};
+    shape.y_scale = cfg.yScale;
+    delete cfg.yScale;
+    cfg.shape = shape;
+    changed = true;
+    notes.push('Moved canyon yScale into shape.y_scale');
+  }
+
+  const out = { type: nextType, ...cfg };
+  const status = notFaithful.length > 0 ? 'notFaithful' : (changed ? 'rewritten' : 'leftAsIs');
+  return makeVerdict(status, out, { notFaithful, notes });
+}
+
+function rewriteFeatureProviders(node, state) {
+  if (node === null || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((item) => rewriteFeatureProviders(item, state));
+  const rawType = normalizeTypeId(node.type);
+  if (rawType === 'minecraft:simple_state_provider' && node.state !== undefined) {
+    state.changed = true;
+    const bs = upgradeBlockStateJson(node.state);
+    return bs.value;
+  }
+  if (typeof node.Name === 'string' && !Object.prototype.hasOwnProperty.call(node, 'id')) {
+    const bs = upgradeBlockStateJson(node);
+    if (bs.status === 'rewritten') {
+      state.changed = true;
+      return bs.value;
+    }
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    out[k] = rewriteFeatureProviders(v, state);
+  }
+  return out;
+}
+
+/**
+ * Upgrade a 26.2 configured_feature JSON object to 26.3 feature schema.
+ */
+export function upgradeFeatureJson(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return makeVerdict('leftAsIs', json, { leftAsIs: ['feature is not a JSON object'] });
+  }
+  const notFaithful = [];
+  const notes = [];
+  const state = { changed: false };
+
+  const rawType = normalizeTypeId(json.type);
+  if (COMPOSED_FEATURE_SET.has(rawType)) {
+    notFaithful.push(`composed or removed feature type "${rawType}" cannot be faithfully upgraded to 26.3`);
+  }
+
+  const cfg = json.config && typeof json.config === 'object' && !Array.isArray(json.config)
+    ? json.config
+    : cloneExcept(json, ['type']);
+  if (json.config) {
+    state.changed = true;
+    notes.push('Unwrapped feature config');
+  }
+
+  const upgradedCfg = rewriteFeatureProviders(cfg, state);
+  const out = { type: json.type, ...upgradedCfg };
+  const status = notFaithful.length > 0 ? 'notFaithful' : (state.changed ? 'rewritten' : 'leftAsIs');
+  return makeVerdict(status, out, { notFaithful, notes });
+}
+
+/**
+ * Upgrade a 26.2 placed_feature JSON object to 26.3 schema.
+ */
+export function upgradePlacedFeatureJson(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return makeVerdict('leftAsIs', json, { leftAsIs: ['placed_feature is not a JSON object'] });
+  }
+  let changed = false;
+  const notes = [];
+  const out = { ...json };
+  if (Array.isArray(out.placement)) {
+    out.placement = out.placement.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      if (normalizeTypeId(entry.type) === 'minecraft:random_offset') {
+        changed = true;
+        notes.push('Renamed minecraft:random_offset placement modifier to minecraft:offset');
+        const xz = entry.xz_spread ?? 0;
+        const y = entry.y_spread ?? 0;
+        return {
+          type: 'minecraft:offset',
+          x: entry.x ?? xz,
+          y: entry.y ?? y,
+          z: entry.z ?? xz,
+        };
+      }
+      return entry;
+    });
+  }
+  return makeVerdict(changed ? 'rewritten' : 'leftAsIs', out, { notes });
+}
+
+/**
+ * Upgrade a 26.2 biome JSON object to 26.3 schema.
+ * Preserves empty spawner categories so dimension defaults do not leak in.
+ */
+export function upgradeBiomeJson(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return makeVerdict('leftAsIs', json, { leftAsIs: ['biome is not a JSON object'] });
+  }
+  let changed = false;
+  const notes = [];
+  const out = { ...json };
+  const attrs = out.attributes && typeof out.attributes === 'object' && !Array.isArray(out.attributes)
+    ? { ...out.attributes }
+    : null;
+
+  const hasSpawners = Object.prototype.hasOwnProperty.call(out, 'spawners');
+  const hasCosts = Object.prototype.hasOwnProperty.call(out, 'spawn_costs');
+  const hasProb = Object.prototype.hasOwnProperty.call(out, 'creature_spawn_probability');
+
+  if (hasSpawners || hasCosts || hasProb) {
+    const nextAttrs = attrs ?? {};
+    if (hasSpawners || hasCosts) {
+      const natural = {
+        ...(nextAttrs['minecraft:gameplay/natural_mob_spawns'] ?? {}),
+      };
+      if (hasSpawners) {
+        // Deep-copy preserving empty arrays for every category.
+        const spawners = {};
+        if (out.spawners && typeof out.spawners === 'object' && !Array.isArray(out.spawners)) {
+          for (const key of Object.keys(out.spawners).sort(comparePaths)) {
+            spawners[key] = Array.isArray(out.spawners[key]) ? [...out.spawners[key]] : out.spawners[key];
+          }
+        }
+        natural.spawners = spawners;
+        delete out.spawners;
+      }
+      if (hasCosts) {
+        natural.spawn_costs = out.spawn_costs;
+        delete out.spawn_costs;
+      }
+      nextAttrs['minecraft:gameplay/natural_mob_spawns'] = natural;
+      changed = true;
+      notes.push('Moved spawners/spawn_costs into minecraft:gameplay/natural_mob_spawns');
+    }
+    if (hasProb) {
+      const prob = out.creature_spawn_probability;
+      delete out.creature_spawn_probability;
+      changed = true;
+      if (prob !== 0.1) {
+        nextAttrs['minecraft:gameplay/creature_world_gen_spawn_probability'] = prob;
+        notes.push('Moved non-default creature_spawn_probability into attributes');
+      } else {
+        notes.push('Omitted default creature_spawn_probability (0.1)');
+      }
+    }
+    if (Object.keys(nextAttrs).length > 0) {
+      out.attributes = nextAttrs;
+    }
+  }
+  return makeVerdict(changed ? 'rewritten' : 'leftAsIs', out, { notes });
+}
+
+/**
+ * Upgrade a 26.2 structure JSON object to 26.3 schema.
+ */
+export function upgradeStructureJson(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return makeVerdict('leftAsIs', json, { leftAsIs: ['structure is not a JSON object'] });
+  }
+  let changed = false;
+  const notes = [];
+  const out = { ...json };
+  if (out.spawn_overrides && typeof out.spawn_overrides === 'object' && !Array.isArray(out.spawn_overrides)) {
+    const overrides = {};
+    for (const key of Object.keys(out.spawn_overrides).sort(comparePaths)) {
+      const entry = out.spawn_overrides[key];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !Array.isArray(entry.spawns)) {
+        overrides[key] = entry;
+        continue;
+      }
+      const nextSpawns = entry.spawns.map((s) => {
+        if (!s || typeof s !== 'object' || Array.isArray(s)) return s;
+        if (Object.prototype.hasOwnProperty.call(s, 'minCount') || Object.prototype.hasOwnProperty.call(s, 'maxCount')) {
+          changed = true;
+          const next = cloneExcept(s, ['minCount', 'maxCount']);
+          next.count = [s.minCount ?? 1, s.maxCount ?? s.minCount ?? 1];
+          return next;
+        }
+        return s;
+      });
+      overrides[key] = { ...entry, spawns: nextSpawns };
+    }
+    out.spawn_overrides = overrides;
+    if (changed) notes.push('Converted spawn_overrides minCount/maxCount to count range');
+  }
+  return makeVerdict(changed ? 'rewritten' : 'leftAsIs', out, { notes });
+}
+
+/**
+ * Upgrade a 26.2 dimension_type JSON object to 26.3 schema.
+ */
+export function upgradeDimensionTypeJson(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) {
+    return makeVerdict('leftAsIs', json, { leftAsIs: ['dimension_type is not a JSON object'] });
+  }
+  let changed = false;
+  const notes = [];
+  const out = { ...json };
+  if (out.bed_rule && typeof out.bed_rule === 'object' && !Array.isArray(out.bed_rule)) {
+    if (Object.prototype.hasOwnProperty.call(out.bed_rule, 'explodes')) {
+      const nextBed = cloneExcept(out.bed_rule, ['explodes']);
+      nextBed.destroy_on_use = out.bed_rule.explodes;
+      out.bed_rule = nextBed;
+      changed = true;
+      notes.push('Renamed bed_rule.explodes to bed_rule.destroy_on_use');
+    }
+  }
+  return makeVerdict(changed ? 'rewritten' : 'leftAsIs', out, { notes });
+}
+
+/**
+ * Render a deterministic DATAPACK_UPGRADE.md summary report.
+ */
+export function renderDatapackUpgradeMarkdown(result) {
+  const lines = [
+    '# Data pack 26.2 to 26.3 upgrade report',
+    '',
+    `Status: \`${result.status}\``,
+    `Target pack_format: \`${result.targetPackFormat}\``,
+    '',
+    `Summary: total=${result.summary.total}, rewritten=${result.summary.rewritten}, notFaithful=${result.summary.notFaithful}, leftAsIs=${result.summary.leftAsIs}, unsupported=${result.summary.unsupported}`,
+  ];
+  if (result.rewritten?.length) {
+    lines.push('', '## Rewritten', '');
+    for (const item of result.rewritten) {
+      lines.push(`- \`${item.from}\` -> \`${item.to}\` (${item.notes?.join('; ') || 'upgraded'})`);
+    }
+  }
+  if (result.notFaithful?.length) {
+    lines.push('', '## Not faithful (review required)', '');
+    for (const item of result.notFaithful) {
+      lines.push(`- \`${item.from}\` -> \`${item.to}\`: ${item.reasons?.join('; ') || 'manual review required'}`);
+    }
+  }
+  if (result.unsupported?.length) {
+    lines.push('', '## Unsupported (not copied)', '');
+    for (const item of result.unsupported) {
+      lines.push(`- \`${item.path}\`: ${item.reason}`);
+    }
+  }
+  if (result.leftAsIs?.length) {
+    lines.push('', '## Left as is', '');
+    for (const item of result.leftAsIs) {
+      const suffix = item.reasons?.length ? `: ${item.reasons.join('; ')}` : '';
+      lines.push(`- \`${item.path}\`${suffix}`);
+    }
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function mapPluralDataPath(relPath) {
+  const parts = relPath.split('/');
+  if (parts[0] !== 'data' || parts.length < 4) return relPath;
+  const ns = parts[1];
+  const category = parts[2];
+  const rest = parts.slice(3);
+  if (category === 'tags' && rest.length >= 2) {
+    const tagCat = rest[0] === 'worldgen' && rest.length >= 3 ? `worldgen/${rest[1]}` : rest[0];
+    const mapped = DATAPACK_TAG_PLURAL_RENAMES[tagCat];
+    if (mapped) {
+      const tail = rest[0] === 'worldgen' && rest.length >= 3 ? rest.slice(2) : rest.slice(1);
+      return ['data', ns, 'tags', ...mapped.split('/'), ...tail].join('/');
+    }
+  }
+  const renamed = DATAPACK_PLURAL_RENAMES[category];
+  if (renamed) {
+    return ['data', ns, renamed, ...rest].join('/');
+  }
+  return relPath;
+}
+
+/**
  * Upgrade a standalone 26.2 data pack directory or zip into an external outDir.
  * Enforces the fail-closed licence gate for restrictive/unknown licences.
  */
@@ -644,12 +1034,12 @@ export function upgradeDataPack(input, outDir, options = {}) {
         continue;
       }
 
-      let targetRel = entry.rel;
+      let targetRel = mapPluralDataPath(entry.rel);
       let outBytes = rawBytes;
-      let status = 'leftAsIs';
+      let status = targetRel !== entry.rel ? 'rewritten' : 'leftAsIs';
       let nfReasons = [];
       let laiReasons = [];
-      let notes = [];
+      let notes = targetRel !== entry.rel ? ['Renamed legacy plural directory to singular 26.3 path'] : [];
 
       if (entry.rel === 'pack.mcmeta') {
         try {
@@ -666,14 +1056,41 @@ export function upgradeDataPack(input, outDir, options = {}) {
       } else if (entry.rel.toLowerCase().endsWith('.json')) {
         const wgMatch = entry.rel.match(/^data\/([^/]+)\/worldgen\/([^/]+)\/(.+)$/);
         if (wgMatch) {
+          const wgNs = wgMatch[1];
           const wgCategory = wgMatch[2];
+          const wgTail = wgMatch[3];
           try {
             const parsed = JSON.parse(rawBytes.toString('utf8'));
             let verdict = null;
-            if (wgCategory === 'noise') verdict = upgradeNoiseJson(parsed);
-            else if (wgCategory === 'density_function') verdict = upgradeDensityFunctionJson(parsed);
-            else if (wgCategory === 'noise_settings') verdict = upgradeNoiseSettingsJson(parsed);
-            else {
+            if (wgCategory === 'noise') {
+              verdict = upgradeNoiseJson(parsed);
+            } else if (wgCategory === 'density_function') {
+              verdict = upgradeDensityFunctionJson(parsed);
+            } else if (wgCategory === 'noise_settings') {
+              verdict = upgradeNoiseSettingsJson(parsed);
+            } else if (wgCategory === 'configured_carver' || wgCategory === 'carver') {
+              verdict = upgradeCarverJson(parsed);
+              if (wgCategory === 'configured_carver') {
+                targetRel = `data/${wgNs}/worldgen/carver/${wgTail}`;
+                if (verdict.status === 'leftAsIs') verdict.status = 'rewritten';
+                verdict.notes = [...(verdict.notes ?? []), 'Renamed configured_carver/ to carver/'];
+              }
+            } else if (wgCategory === 'configured_feature' || wgCategory === 'feature') {
+              verdict = upgradeFeatureJson(parsed);
+              if (wgCategory === 'configured_feature') {
+                targetRel = `data/${wgNs}/worldgen/feature/${wgTail}`;
+                if (verdict.status === 'leftAsIs') verdict.status = 'rewritten';
+                verdict.notes = [...(verdict.notes ?? []), 'Renamed configured_feature/ to feature/'];
+              }
+            } else if (wgCategory === 'placed_feature') {
+              verdict = upgradePlacedFeatureJson(parsed);
+            } else if (wgCategory === 'biome') {
+              verdict = upgradeBiomeJson(parsed);
+            } else if (wgCategory === 'structure') {
+              verdict = upgradeStructureJson(parsed);
+            } else if (wgCategory === 'dimension_type') {
+              verdict = upgradeDimensionTypeJson(parsed);
+            } else {
               for (const upgrader of hookResults) {
                 verdict = upgrader(entry.rel, parsed, wgMatch);
                 if (verdict) break;
@@ -714,7 +1131,7 @@ export function upgradeDataPack(input, outDir, options = {}) {
       fs.writeFileSync(dest, w.bytes);
     }
 
-    return {
+    const result = {
       schemaVersion: DATAPACK_UPGRADE_SCHEMA_VERSION,
       kind: DATAPACK_UPGRADE_KIND,
       status: 'upgraded',
@@ -732,6 +1149,8 @@ export function upgradeDataPack(input, outDir, options = {}) {
       leftAsIs,
       unsupported,
     };
+    fs.writeFileSync(path.join(outAbs, 'DATAPACK_UPGRADE.md'), renderDatapackUpgradeMarkdown(result), 'utf8');
+    return result;
   } finally {
     mat.cleanup();
   }
