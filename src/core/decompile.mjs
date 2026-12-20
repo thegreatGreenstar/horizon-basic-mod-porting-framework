@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { materialize, resolveArchiveLimits } from './archive.mjs';
+import { parseClassMetadata } from './classfile.mjs';
 import { VINEFLOWER_MIN_JAVA_MAJOR, parseJavaVersion } from './env.mjs';
 import { portablePathProblem } from './extract.mjs';
 import { inspectMod, isLibraryPackage } from './inspect.mjs';
@@ -428,6 +429,63 @@ function splitJavapBatchOutput(stdout, batch) {
   return null;
 }
 
+function buildClassfileFallbackEntries(selectedClasses) {
+  const entries = [];
+  const errors = [];
+  for (const item of [...selectedClasses].sort((a, b) => comparePaths(a.rel, b.rel))) {
+    try {
+      const meta = parseClassMetadata(item.stagedPath);
+      const annotations = (meta.annotations ?? []).map((ann) => ann.type).filter(Boolean).sort(comparePaths);
+      const referencedClasses = [...new Set((meta.classes ?? []).filter(Boolean))].sort(comparePaths).slice(0, 64);
+      entries.push({
+        file: item.rel,
+        thisClass: meta.thisClass ?? item.rel.replace(/\.class$/i, ''),
+        superClass: meta.superClass ?? null,
+        majorVersion: meta.majorVersion,
+        minorVersion: meta.minorVersion,
+        constantPoolCount: meta.constantPoolCount,
+        annotations,
+        referencedClasses,
+        methodBodiesRecovered: false,
+      });
+    } catch (err) {
+      errors.push(`${item.rel}: ${err.message}`);
+    }
+  }
+  return {
+    mode: 'classfile-metadata',
+    coverage: 'metadata-only',
+    methodBodiesRecovered: false,
+    classCount: entries.length,
+    errorCount: errors.length,
+    entries,
+    errors,
+  };
+}
+
+function renderClassfileFallbackText(entry, { privateUseOnly = false } = {}) {
+  const lines = [];
+  if (privateUseOnly) {
+    lines.push(privateSourceHeader().trimEnd(), '');
+  }
+  lines.push(
+    `// Classfile metadata fallback (pure-JS; no JVM or decompiler required)`,
+    `// Coverage: metadata-only`,
+    `// Method bodies: NOT RECOVERED (manual or AI handoff required)`,
+    `class ${entry.thisClass}${entry.superClass ? ` extends ${entry.superClass}` : ''}`,
+    `bytecode-version: ${entry.majorVersion}.${entry.minorVersion}`,
+    `constant-pool-count: ${entry.constantPoolCount}`,
+  );
+  if (entry.annotations.length > 0) {
+    lines.push(`annotations: ${entry.annotations.join(', ')}`);
+  }
+  if (entry.referencedClasses.length > 0) {
+    lines.push('referenced-classes:');
+    for (const ref of entry.referencedClasses) lines.push(`- ${ref}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 function buildReportObject({
   status,
   backend,
@@ -444,8 +502,9 @@ function buildReportObject({
   errors,
   hints,
   remapping = null,
+  classfileFallback = null,
 }) {
-  return {
+  const report = {
     schemaVersion: DECOMPILE_SCHEMA_VERSION,
     kind: DECOMPILE_KIND,
     status,
@@ -485,6 +544,10 @@ function buildReportObject({
     errors,
     hints,
   };
+  if (classfileFallback) {
+    report.classfileFallback = classfileFallback;
+  }
+  return report;
 }
 
 function makeNonDecompiledResult({
@@ -502,6 +565,7 @@ function makeNonDecompiledResult({
   errors = [],
   hints = [],
   remapping = null,
+  classfileFallback = null,
 }) {
   const privateUseOnly = Boolean(gate.privateOnlyMarker);
   const reportObj = buildReportObject({
@@ -520,6 +584,7 @@ function makeNonDecompiledResult({
     errors,
     hints,
     remapping,
+    classfileFallback,
   });
   return {
     ...reportObj,
@@ -846,6 +911,58 @@ export function decompileMod(inputPath, outDir, options = {}) {
       javaMajor,
     });
     if (!selection.backend) {
+      const fallback = buildClassfileFallbackEntries(selectedClasses);
+      const fallbackHints = [
+        ...(selection.hints ?? []),
+        ...extraHints,
+        'Pure-JS classfile metadata fallback ran without a JVM; method bodies were not recovered and require a decompiler or manual/AI handoff.',
+      ];
+      if (options.classfileFallback === true) {
+        for (const entry of fallback.entries) {
+          const destRel = `${entry.file.replace(/\.class$/i, '')}.classmeta.txt`;
+          const dest = path.join(stagingOut, ...destRel.split('/'));
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, renderClassfileFallbackText(entry, { privateUseOnly }), 'utf8');
+        }
+        fs.writeFileSync(
+          path.join(stagingOut, 'classfile-summary.json'),
+          `${JSON.stringify(fallback, null, 2)}\n`,
+          'utf8',
+        );
+        if (privateUseOnly) {
+          fs.writeFileSync(path.join(stagingOut, 'PRIVATE-USE-ONLY.txt'), buildPrivateNotice(metadata, gate), 'utf8');
+        }
+        const records = validateAndCollectOutput(stagingOut, { roots, privateUseOnly, limits });
+        const reportObj = buildReportObject({
+          status: 'partial',
+          backend: 'classfile-metadata',
+          backendVersion: 'pure-js',
+          javaMajor,
+          maxClassMajorVersion,
+          includeLibraries,
+          privateUseOnly,
+          metadata,
+          gate,
+          classes: { ...baseClasses, failed: fallback.errorCount },
+          exitCode: null,
+          records,
+          errors: [selection.error, ...fallback.errors],
+          hints: [...new Set(fallbackHints)].sort(comparePaths),
+          remapping: remappingSummary,
+          classfileFallback: fallback,
+        });
+        const reportJson = `${JSON.stringify(reportObj, null, 2)}\n`;
+        fs.writeFileSync(path.join(stagingOut, 'decompile-report.json'), reportJson, 'utf8');
+        if (fs.existsSync(outAbs)) fs.rmSync(outAbs, { recursive: true, force: true });
+        fs.renameSync(stagingOut, outAbs);
+        staged = false;
+        return {
+          ...reportObj,
+          outDir: outAbs,
+          reportPath: path.join(outAbs, 'decompile-report.json'),
+          report: reportJson,
+        };
+      }
       return makeNonDecompiledResult({
         status: 'blocked',
         outAbs,
@@ -856,7 +973,9 @@ export function decompileMod(inputPath, outDir, options = {}) {
         includeLibraries,
         classes: baseClasses,
         errors: [selection.error],
-        hints: selection.hints ?? [],
+        hints: [...new Set(fallbackHints)].sort(comparePaths),
+        remapping: remappingSummary,
+        classfileFallback: fallback,
       });
     }
 
@@ -1125,11 +1244,15 @@ export function decompileToText(result) {
     lines.push('Hints:');
     for (const hint of result.hints) lines.push(`- ${hint}`);
   }
+  if (result.classfileFallback) {
+    const fb = result.classfileFallback;
+    lines.push(`Fallback: mode=${fb.mode}, coverage=${fb.coverage}, classes=${fb.classCount}, methodBodiesRecovered=${fb.methodBodiesRecovered ? 'yes' : 'no'}`);
+  }
   if (result.errors?.length) {
     lines.push('Errors:');
     for (const err of result.errors) lines.push(`- ${err}`);
   }
-  if (result.status !== 'decompiled') {
+  if (result.status !== 'decompiled' && result.status !== 'partial') {
     if (result.gate.disclaimer) lines.push(`Disclaimer: ${result.gate.disclaimer}`);
     return `${lines.join('\n')}\n`;
   }
