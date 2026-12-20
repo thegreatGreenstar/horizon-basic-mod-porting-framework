@@ -24,6 +24,10 @@ import {
   convertLegacySchematicToStructureNbt,
   extractCraftTweakerRecipes,
   extractKubeJsRecipes,
+  detectLegacyShaderPack,
+  modernizeLegacyGlsl120,
+  upgradeLegacyBlockProperties,
+  upgradeLegacyShaderPack,
 } from '../src/core.mjs';
 
 function makeTempDir(prefix = 'hp-legacy-packs-') {
@@ -479,4 +483,70 @@ test('extractCraftTweakerRecipes and extractKubeJsRecipes parse declaratively wi
   assert.deepEqual(kjsRes.removals, ['minecraft:bread']);
   assert.equal(kjsRes.tags.length, 1);
   assert.equal(kjsRes.imperative.length, 1);
+});
+
+test('legacy-shaderpack modernizes GLSL 120, block.properties, and retired API 0.1 manifests (#260)', () => {
+  const vsh = [
+    '#version 120',
+    'attribute vec4 mc_Entity;',
+    'varying vec2 texcoord;',
+    'void main() {',
+    '  texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;',
+    '  gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;',
+    '}',
+  ].join('\n');
+  const vRes = modernizeLegacyGlsl120(vsh, 'vertex');
+  assert.match(vRes.source, /^#version 330 core/m);
+  assert.match(vRes.source, /\bin vec4 mc_Entity;/);
+  assert.match(vRes.source, /\bout vec2 texcoord;/);
+  assert.match(vRes.source, /gbufferProjection/);
+  assert.doesNotMatch(vRes.source, /@group|@binding|horizon_/);
+
+  const fsh = [
+    '#version 120',
+    '/* DRAWBUFFERS:01 */',
+    'const int shadowMapResolution = 2048;',
+    'uniform sampler2D texture;',
+    'varying vec2 texcoord;',
+    'void main() {',
+    '  gl_FragData[0] = texture2D(texture, texcoord);',
+    '  gl_FragData[1] = vec4(gl_Fog.density);',
+    '}',
+  ].join('\n');
+  const fRes = modernizeLegacyGlsl120(fsh, 'fragment');
+  assert.equal(fRes.directives.drawBuffers, '01');
+  assert.equal(fRes.directives.shadowMapResolution, 2048);
+  assert.match(fRes.source, /layout\(location = 0\) out vec4 outColor0;/);
+  assert.match(fRes.source, /texture\(/);
+  assert.equal(fRes.advisories.length >= 1, true);
+
+  const bp = upgradeLegacyBlockProperties('block.10008 = 1 35:14\n');
+  assert.match(bp.text, /minecraft:stone/);
+  assert.match(bp.text, /minecraft:red_wool/);
+
+  const dir = makeTempDir();
+  try {
+    const spDir = path.join(dir, 'shader-01');
+    fs.mkdirSync(path.join(spDir, 'shaders'), { recursive: true });
+    fs.writeFileSync(path.join(spDir, 'horizon-shaders.toml'), 'id = "legacy_sp"\napi = "0.1"\n');
+    fs.writeFileSync(path.join(spDir, 'shaders/gbuffers_terrain.vsh'), vsh);
+    fs.writeFileSync(path.join(spDir, 'shaders/gbuffers_terrain.fsh'), fsh);
+    fs.writeFileSync(path.join(spDir, 'shaders/block.properties'), 'block.10008 = 1 35:14\n');
+
+    const det = detectLegacyShaderPack(spDir);
+    assert.equal(det.isLegacyShaderPack, true);
+    assert.equal(det.hasGlsl120, true);
+    assert.equal(det.hasApi01, true);
+
+    assert.equal(upgradeLegacyShaderPack(spDir, path.join(dir, 'blocked')).status, 'blocked');
+
+    const outDir = path.join(dir, 'out-sp');
+    const res = upgradeLegacyShaderPack(spDir, outDir, { license: 'MIT' });
+    assert.equal(res.status, 'upgraded');
+    assert.deepEqual(res.upgradedManifests, ['horizon-shaders.toml']);
+    assert.match(fs.readFileSync(path.join(outDir, 'horizon-shaders.toml'), 'utf8'), /api = "0\.2"/);
+    assert.equal(fs.existsSync(path.join(outDir, 'SHADER_UPGRADE.md')), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

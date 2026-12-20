@@ -62,3 +62,4 @@ export { LEGACY_RESOURCEPACK_SCHEMA_VERSION, LEGACY_RESOURCEPACK_KIND, upgradeLe
 export { LEGACY_DATAPACK_SCHEMA_VERSION, LEGACY_DATAPACK_KIND, upgradeLegacyMcfunctionLine, upgradeLegacyDataPack } from './core/legacy-datapack.mjs';
 export { NBT_SCHEMA_VERSION, DEFAULT_MAX_NBT_BYTES, DEFAULT_MAX_NBT_DEPTH, NBT_TAG, parseNbt, serializeNbt, nbt } from './core/nbt.mjs';
 export { LEGACY_AUX_SCHEMA_VERSION, LEGACY_AUX_KIND, convertLegacySchematicToStructureNbt, extractCraftTweakerRecipes, extractKubeJsRecipes } from './core/legacy-aux-packs.mjs';
+export { LEGACY_SHADERPACK_SCHEMA_VERSION, LEGACY_SHADERPACK_KIND, detectLegacyShaderPack, modernizeLegacyGlsl120, upgradeLegacyBlockProperties, upgradeLegacyShaderPack } from './core/legacy-shaderpack.mjs';
