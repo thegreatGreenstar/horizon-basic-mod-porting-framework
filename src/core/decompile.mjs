@@ -13,11 +13,13 @@ import { inspectMod, isLibraryPackage } from './inspect.mjs';
 import { detectObfuscationNamespace, remapModJar } from './remap.mjs';
 import {
   comparePaths,
+  discoverDecompilerJar,
   executableOnPath,
   exists,
   formatBytes,
   probeVersion,
   relative,
+  resolveJdkExecutable,
   sha256File,
   textField,
   toPosix,
@@ -247,12 +249,16 @@ function inferDecompilerBackend(filePath) {
   return 'decompiler';
 }
 
+const JDK_TOOLS = new Set(['java', 'javac', 'javap']);
+
 function resolveExecutable(explicit, name, env) {
   if (explicit !== undefined && explicit !== null && String(explicit).trim() !== '') {
     const abs = path.resolve(String(explicit));
     return exists(abs) ? abs : null;
   }
-  return executableOnPath(name, env);
+  return JDK_TOOLS.has(name)
+    ? resolveJdkExecutable(name, env)
+    : executableOnPath(name, env);
 }
 
 function resolveDecompilerJars(options, env) {
@@ -265,15 +271,17 @@ function resolveDecompilerJars(options, env) {
   const vfExplicit = existingOrNull(vineflowerRaw);
   const cfrExplicit = existingOrNull(cfrRaw);
   const generic = existingOrNull(decompilerRaw);
+  const vfDiscovered = vfExplicit ? null : existingOrNull(discoverDecompilerJar('vineflower', env));
+  const cfrDiscovered = cfrExplicit ? null : existingOrNull(discoverDecompilerJar('cfr', env));
 
   return {
-    vineflower: vfExplicit ?? (generic && genericBackend === 'vineflower' ? generic : null),
-    vineflowerFallback: vfExplicit ?? (generic && genericBackend !== 'cfr' ? generic : null),
-    cfr: cfrExplicit ?? (generic && genericBackend === 'cfr' ? generic : null),
-    cfrFallback: cfrExplicit ?? (generic && genericBackend !== 'vineflower' ? generic : null),
+    vineflower: vfExplicit ?? (generic && genericBackend === 'vineflower' ? generic : null) ?? vfDiscovered,
+    vineflowerFallback: vfExplicit ?? (generic && genericBackend !== 'cfr' ? generic : null) ?? vfDiscovered,
+    cfr: cfrExplicit ?? (generic && genericBackend === 'cfr' ? generic : null) ?? cfrDiscovered,
+    cfrFallback: cfrExplicit ?? (generic && genericBackend !== 'vineflower' ? generic : null) ?? cfrDiscovered,
     configured: {
-      vineflower: Boolean(vineflowerRaw),
-      cfr: Boolean(cfrRaw),
+      vineflower: Boolean(vineflowerRaw || vfDiscovered),
+      cfr: Boolean(cfrRaw || cfrDiscovered),
       decompiler: Boolean(decompilerRaw),
     },
   };
