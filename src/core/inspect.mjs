@@ -7,6 +7,7 @@ import { NESTED_ARCHIVE_MAX_DEPTH, extractArchiveToTemp, materialize, resolveArc
 import { INSPECTION_KIND, RESULT_SCHEMA_VERSION, comparePaths, exists, readJson, readText, relative, sortedObjectEntries, walkFiles } from './shared.mjs';
 import { parseClassConstantPool, parseClassMetadata } from './classfile.mjs';
 import { parseTomlLite } from './toml.mjs';
+import { parseYamlLite } from './yaml-lite.mjs';
 
 export function resourceRoot(root) {
   for (const candidate of ['src/main/resources', 'src/client/resources', 'src/main/resource', 'resources']) {
@@ -151,7 +152,8 @@ function flagUnresolvedPlaceholder(warnings, relPath, field, value) {
 
 // Manifest files the toolkit recognizes. Modern loaders win primary selection
 // first (Horizon, Fabric, Quilt, NeoForge, Forge), followed by legacy loaders
-// (Legacy Forge, Rift, LiteLoader). See docs/upstream.md.
+// (Legacy Forge, Rift, LiteLoader) and server plugin formats (Sponge, Paper,
+// Bukkit). See docs/upstream.md.
 export const MANIFEST_FILES = [
   { loader: 'horizon', path: 'horizon-mod.toml' },
   { loader: 'fabric', path: 'fabric.mod.json' },
@@ -161,11 +163,15 @@ export const MANIFEST_FILES = [
   { loader: 'forge-legacy', path: 'mcmod.info' },
   { loader: 'rift', path: 'riftmod.json' },
   { loader: 'liteloader', path: 'litemod.json' },
+  { loader: 'sponge', path: 'META-INF/sponge_plugins.json' },
+  { loader: 'paper', path: 'paper-plugin.yml' },
+  { loader: 'bukkit', path: 'plugin.yml' },
 ];
 
 function emptyModMetadata() {
   return {
     loader: null,
+    subFlavor: null,
     id: null,
     name: null,
     version: null,
@@ -190,7 +196,25 @@ function emptyModMetadata() {
     accessTransformer: null,
     coreMods: [],
     capabilities: [],
+    pluginCommands: [],
+    pluginPermissions: [],
   };
+}
+
+function detectFabricSubFlavor(json) {
+  const deps = json?.depends && typeof json.depends === 'object' ? json.depends : {};
+  const depKeys = Object.keys(deps).map((k) => k.toLowerCase());
+  const mcRaw = asText(deps.minecraft) ?? '';
+  if (depKeys.includes('babric') || depKeys.includes('stationapi') || depKeys.includes('fabric-loader-babric') || /\bb1\.\d/i.test(mcRaw)) {
+    return 'babric';
+  }
+  if (depKeys.includes('osl') || depKeys.includes('ornithe-standard-libraries') || depKeys.includes('ornithe') || Boolean(json?.custom?.ornithe)) {
+    return 'ornithe';
+  }
+  if (depKeys.includes('legacy-fabric-api') || /\b(?:a1|b1)\.\d|\b1\.(?:[0-9]|1[0-3])(?:\.|\b)/.test(mcRaw)) {
+    return 'legacy-fabric';
+  }
+  return null;
 }
 
 function readOneManifest(resRoot, candidate) {
@@ -228,6 +252,7 @@ function readOneManifest(resRoot, candidate) {
     meta.accessWidener = accessWidenerText(json.accessWidener);
     meta.mixinConfigs = mixinConfigs(json.mixins);
     meta.loaderVersion = json.depends?.fabricloader ?? null;
+    meta.subFlavor = detectFabricSubFlavor(json);
   } else if (candidate.loader === 'quilt') {
     const json = readJson(meta.manifestPath) || {};
     const loader = json.quilt_loader ?? {};
@@ -303,6 +328,78 @@ function readOneManifest(resRoot, candidate) {
         ? json.classTransformerClasses.map(asText).filter(Boolean).sort(comparePaths)
         : [];
       addLoaderDependencies(meta, json.dependsOn);
+    }
+  } else if (candidate.loader === 'sponge') {
+    const parsed = readJsonStrict(meta.manifestPath, candidate.path);
+    if (!parsed.ok) {
+      meta.manifestErrors.push(parsed.error);
+    } else {
+      const json = parsed.value && typeof parsed.value === 'object' ? parsed.value : {};
+      const plugins = Array.isArray(json.plugins) ? json.plugins : [];
+      const first = plugins[0] && typeof plugins[0] === 'object' ? plugins[0] : {};
+      meta.id = asText(first.id);
+      meta.name = asText(first.name);
+      meta.version = asText(first.version);
+      meta.license = asLicense(json.license ?? json.licence ?? first.license ?? first.licence);
+      meta.environment = 'server';
+      meta.side = 'server';
+      meta.loaderVersion = asText(json.loader?.version);
+      if (first.entrypoint) meta.entrypoints = { sponge: [asText(first.entrypoint)].filter(Boolean) };
+      addLoaderDependencies(meta, first.dependencies, { optionalToRecommends: true });
+    }
+  } else if (candidate.loader === 'paper') {
+    const text = readText(meta.manifestPath);
+    if (text == null) {
+      meta.manifestErrors.push(`Unreadable YAML manifest: ${candidate.path}`);
+    } else {
+      const { data, warnings } = parseYamlLite(text);
+      meta.manifestWarnings.push(...warnings.map((w) => `${candidate.path}: ${w}`));
+      meta.id = asText(data.name) ? asText(data.name).toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') : null;
+      meta.name = asText(data.name);
+      meta.version = asText(data.version);
+      meta.environment = 'server';
+      meta.side = 'server';
+      meta.api = asText(data['api-version']);
+      const entry = {};
+      if (data.main) entry.main = [asText(data.main)].filter(Boolean);
+      if (data.bootstrapper) entry.bootstrapper = [asText(data.bootstrapper)].filter(Boolean);
+      if (data.loader) entry.loader = [asText(data.loader)].filter(Boolean);
+      meta.entrypoints = entry;
+      const deps = data.dependencies && typeof data.dependencies === 'object' ? data.dependencies : {};
+      for (const section of ['server', 'bootstrap']) {
+        const group = deps[section];
+        if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
+        for (const [depId, cfg] of Object.entries(group)) {
+          const required = cfg && typeof cfg === 'object' ? Boolean(cfg.required) : false;
+          if (required) meta.depends[depId] = '*';
+          else meta.recommends[depId] = '*';
+        }
+      }
+      if (data['api-version']) meta.depends.minecraft = asText(data['api-version']);
+    }
+  } else if (candidate.loader === 'bukkit') {
+    const text = readText(meta.manifestPath);
+    if (text == null) {
+      meta.manifestErrors.push(`Unreadable YAML manifest: ${candidate.path}`);
+    } else {
+      const { data, warnings } = parseYamlLite(text);
+      meta.manifestWarnings.push(...warnings.map((w) => `${candidate.path}: ${w}`));
+      meta.id = asText(data.name) ? asText(data.name).toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') : null;
+      meta.name = asText(data.name);
+      meta.version = asText(data.version);
+      meta.environment = 'server';
+      meta.side = 'server';
+      meta.api = asText(data['api-version']);
+      if (data.main) meta.entrypoints = { main: [asText(data.main)].filter(Boolean) };
+      addLoaderDependencies(meta, data.depend);
+      addLoaderDependencies(meta, data.softdepend, { target: 'recommends' });
+      if (data['api-version']) meta.depends.minecraft = asText(data['api-version']);
+      if (data.commands && typeof data.commands === 'object' && !Array.isArray(data.commands)) {
+        meta.pluginCommands = Object.keys(data.commands).sort(comparePaths);
+      }
+      if (data.permissions && typeof data.permissions === 'object' && !Array.isArray(data.permissions)) {
+        meta.pluginPermissions = Object.keys(data.permissions).sort(comparePaths);
+      }
     }
   } else {
     const toml = parseTomlLite(readText(meta.manifestPath) || '');
@@ -392,6 +489,57 @@ function mergeIdentityField(parsed, resRoot, field, conflicts) {
   }
 }
 
+const BASEMOD_SUPERCLASSES = new Set([
+  'BaseMod',
+  'BaseModMp',
+  'net/minecraft/src/BaseMod',
+  'net/minecraft/src/BaseModMp',
+]);
+
+function detectRisugamiModLoader(resRoot) {
+  const entries = fs.existsSync(resRoot) ? fs.readdirSync(resRoot) : [];
+  const rootClasses = entries
+    .filter((name) => /^mod_.*\.class$/i.test(name))
+    .sort(comparePaths);
+  for (const name of rootClasses) {
+    const file = path.join(resRoot, name);
+    let parsed;
+    try {
+      parsed = parseClassMetadata(file);
+    } catch {
+      continue;
+    }
+    if (!parsed.superClass || !BASEMOD_SUPERCLASSES.has(parsed.superClass)) continue;
+    const baseName = name.replace(/\.class$/i, '');
+    const meta = emptyModMetadata();
+    meta.loader = 'risugami-modloader';
+    meta.manifestPath = file;
+    meta.id = baseName.toLowerCase();
+    meta.name = baseName;
+    meta.entrypoints = { modloader: [parsed.thisClass ?? baseName] };
+    meta.manifestWarnings.push('Risugami ModLoader (Alpha to 1.5.2) mod detected; requires clean-room or historical API lowering.');
+    return meta;
+  }
+  return null;
+}
+
+function detectBaseEditJar(resRoot) {
+  const entries = fs.existsSync(resRoot) ? fs.readdirSync(resRoot) : [];
+  const obfuscatedRoot = entries
+    .filter((name) => /^[a-z]{1,3}\.class$/.test(name))
+    .sort(comparePaths);
+  const hasVanillaClient = exists(path.join(resRoot, 'net/minecraft/client/Minecraft.class'));
+  const hasVanillaServer = exists(path.join(resRoot, 'net/minecraft/server/MinecraftServer.class'));
+  if (!obfuscatedRoot.length && !hasVanillaClient && !hasVanillaServer) return null;
+  const meta = emptyModMetadata();
+  meta.loader = 'base-edit-jar';
+  meta.manifestPath = null;
+  meta.manifestWarnings.push(
+    'Direct base-class overwrite jar mod detected (no manifest). Requires clean-room black-box analysis or a user-supplied vanilla JAR diff.',
+  );
+  return meta;
+}
+
 export function readModMetadata(resRoot) {
   const parsed = MANIFEST_FILES
     .filter((candidate) => exists(path.join(resRoot, candidate.path)))
@@ -399,6 +547,14 @@ export function readModMetadata(resRoot) {
   if (!parsed.length) {
     const annotated = detectLegacyForgeModAnnotation(resRoot);
     if (annotated) parsed.push(annotated);
+    else {
+      const modLoader = detectRisugamiModLoader(resRoot);
+      if (modLoader) parsed.push(modLoader);
+      else {
+        const baseEdit = detectBaseEditJar(resRoot);
+        if (baseEdit) parsed.push(baseEdit);
+      }
+    }
   }
   const primary = parsed[0] ?? null;
   const meta = primary ? { ...emptyModMetadata(), ...primary } : emptyModMetadata();
@@ -414,6 +570,8 @@ export function readModMetadata(resRoot) {
   meta.coreMods = [...new Set(parsed.flatMap((entry) => entry.coreMods ?? []))].sort();
   meta.manifestErrors = [...new Set(parsed.flatMap((entry) => entry.manifestErrors ?? []))].sort();
   meta.manifestWarnings = [...new Set(parsed.flatMap((entry) => entry.manifestWarnings ?? []))].sort();
+  meta.pluginCommands = [...new Set(parsed.flatMap((entry) => entry.pluginCommands ?? []))].sort();
+  meta.pluginPermissions = [...new Set(parsed.flatMap((entry) => entry.pluginPermissions ?? []))].sort();
   meta.accessTransformer = parsed.map((entry) => entry.accessTransformer).find(Boolean) ?? null;
   meta.manifests = parsed.map((entry) => ({
     loader: entry.loader,
