@@ -5,14 +5,39 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   probeHorizonEnv,
+  resolveHorizonCtl,
   resolveHorizonLauncher,
   resolveToolExecutable,
 } from '../src/core.mjs';
 
-test('resolveHorizonLauncher and resolveToolExecutable respect empty and hermetic PATH', () => {
+test('resolveHorizonLauncher, resolveHorizonCtl, and resolveToolExecutable respect empty and hermetic PATH', () => {
   assert.equal(resolveHorizonLauncher({ PATH: '' }), null);
   assert.equal(resolveHorizonLauncher({ PATH: '/tmp/nonexistent-mock-bin' }), null);
+  assert.equal(resolveHorizonCtl({ PATH: '' }), null);
+  assert.equal(resolveHorizonCtl({ PATH: '/tmp/nonexistent-mock-bin' }), null);
   assert.equal(resolveToolExecutable('cargo', { PATH: '' }), null);
+});
+
+test('resolveHorizonCtl discovers newest version inside XDG_DATA_HOME horizon-launcher/versions', { skip: process.platform === 'win32' }, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hpk-horizon-ctl-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const v1 = path.join(tmp, 'horizon-launcher', 'versions', 'nightly-2026-10-01');
+  const v2 = path.join(tmp, 'horizon-launcher', 'versions', 'nightly-2026-12-20');
+  fs.mkdirSync(v1, { recursive: true });
+  fs.mkdirSync(v2, { recursive: true });
+  for (const dir of [v1, v2]) {
+    const bin = path.join(dir, 'horizon-ctl');
+    fs.writeFileSync(bin, '#!/bin/sh\necho "horizon-ctl 0.1.0"\n', 'utf8');
+    fs.chmodSync(bin, 0o755);
+  }
+
+  const found = resolveHorizonCtl({
+    PATH: '/usr/bin:/bin',
+    HOME: tmp,
+    XDG_DATA_HOME: tmp,
+  });
+  assert.equal(found, path.join(v2, 'horizon-ctl'));
 });
 
 test('resolveHorizonLauncher prefers explicit executable on PATH over bundle fallback', { skip: process.platform === 'win32' }, (t) => {

@@ -350,10 +350,48 @@ export function resolveHorizonLauncher(env = process.env) {
   return null;
 }
 
-// Discover Horizon/Rust CLI tools (horizon-launcher, cargo, rustc) including
-// standard install bundles when PATH contains system directories.
+// Discover horizon-ctl inside installed Horizon launcher version directories
+// when it is not on PATH. Respects hermetic/custom PATH values.
+export function resolveHorizonCtl(env = process.env) {
+  const onPath = executableOnPath('horizon-ctl', env);
+  if (onPath) return onPath;
+  if (!pathAllowsSystemDiscovery(env)) return null;
+
+  const home = env.HOME || env.USERPROFILE || '';
+  if (!home) return null;
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const binName = `horizon-ctl${ext}`;
+
+  const launcherHomes = [
+    path.join(home, 'Library', 'Application Support', 'horizon-launcher', 'versions'),
+    path.join(home, '.local', 'share', 'horizon-launcher', 'versions'),
+  ];
+  const xdgData = textField(env.XDG_DATA_HOME);
+  if (xdgData) launcherHomes.unshift(path.join(xdgData, 'horizon-launcher', 'versions'));
+
+  for (const versionsDir of launcherHomes) {
+    try {
+      const versions = fs.readdirSync(versionsDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort(comparePaths)
+        .reverse();
+      for (const ver of versions) {
+        const candidate = path.join(versionsDir, ver, binName);
+        if (isExecutableFile(candidate)) return candidate;
+      }
+    } catch {
+      // Directory absent on hosts without Horizon launcher versions.
+    }
+  }
+  return null;
+}
+
+// Discover Horizon/Rust CLI tools (horizon-launcher, horizon-ctl, cargo, rustc)
+// including standard install bundles when PATH contains system directories.
 export function resolveToolExecutable(name, env = process.env) {
   if (name === 'horizon-launcher') return resolveHorizonLauncher(env);
+  if (name === 'horizon-ctl') return resolveHorizonCtl(env);
   const onPath = executableOnPath(name, env);
   if (onPath) return onPath;
   if (!pathAllowsSystemDiscovery(env)) return null;
