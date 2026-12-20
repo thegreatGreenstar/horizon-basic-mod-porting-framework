@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, remapModJar, runHorizonShaderCommand, runOptionalNagaBackend, runTreeSitterAdapter, transpileMod } from '../src/core.mjs';
+import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, remapModJar, runHorizonDatapackUpgrade, runHorizonLauncherCommand, runHorizonModCommand, runHorizonShaderCommand, runOptionalNagaBackend, runTreeSitterAdapter, searchRegistry, transpileMod, validateResourcePackBudgets } from '../src/core.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'src', 'cli.mjs');
@@ -393,4 +393,39 @@ test('AST and shader helpers return structured static-only fallbacks when option
   const mcpRes = runMcpCalls([{ name: 'shader', arguments: { action: 'check', input: home } }], env);
   const mcpJson = JSON.parse(mcpRes.find((m) => m.id === 1).result.content[0].text);
   assert.deepEqual(mcpJson, cliJson);
+});
+
+test('pack, build, launcher, and search degrade cleanly without Horizon toolchain, ffprobe, or network (#304)', (t) => {
+  const home = tempDir(t);
+  const outRoot = tempDir(t);
+  const env = zeroToolEnv(home);
+
+  const dpRes = runHorizonDatapackUpgrade(SAMPLE_MOD, path.join(outRoot, 'dp-out'), { env });
+  assert.equal(dpRes.status, 'blocked');
+  assert.equal(dpRes.fallback.mode, 'builtin-upgrader');
+  assert.equal(dpRes.fallback.missingTool, 'horizon-port-pack-cli');
+
+  const buildRes = runHorizonModCommand('check', { env, modPath: SAMPLE_MOD });
+  assert.equal(buildRes.status, 'blocked');
+  assert.match(buildRes.blockedReason, /cargo/);
+
+  const launchRes = runHorizonLauncherCommand('versions', { env });
+  assert.equal(launchRes.status, 'blocked');
+  assert.match(launchRes.blockedReason, /horizon-launcher/);
+
+  const searchRes = searchRegistry('block', { roots: [SAMPLE_MOD], env });
+  assert.equal(searchRes.launcher, null);
+  assert.equal(searchRes.online, null);
+  assert.ok(searchRes.summary.total > 0);
+
+  // Minimal synthetic resource pack dir validates budgets without ffprobe.
+  const rpDir = path.join(outRoot, 'rp');
+  fs.mkdirSync(path.join(rpDir, 'assets', 'sample', 'textures'), { recursive: true });
+  fs.writeFileSync(
+    path.join(rpDir, 'pack.mcmeta'),
+    JSON.stringify({ pack: { pack_format: 34, description: 'Synthetic test pack' } }),
+    'utf8',
+  );
+  const budget = validateResourcePackBudgets(rpDir, { env, useFfprobe: true });
+  assert.equal(typeof budget.summary, 'object');
 });

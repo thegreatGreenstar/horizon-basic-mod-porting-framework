@@ -566,6 +566,10 @@ export function runHorizonDatapackUpgrade(input, outDir, options = {}) {
       detail: 'horizon-port-pack-cli not found on PATH or via HORIZON_PORT_PACK_CLI_BIN. Use the built-in pure-JS upgrader instead.',
       stdout: '',
       stderr: '',
+      fallback: {
+        mode: 'builtin-upgrader',
+        missingTool: 'horizon-port-pack-cli',
+      },
     };
   }
 
