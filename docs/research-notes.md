@@ -521,3 +521,72 @@ Stack summary (targeting Horizon 26.3 resource pack compatibility pinned to
 - Subsector 3C (#212 / #318): #213 (#317) CLI, MCP, parity plan, skills,
   synthetic fixtures, `triageModpack()` `resourcepacks/` support, 5-minute
   test timeout and fail-fast `startServer(t)` guard.
+
+## Data Pack Subsector 4A (#215)
+
+Completed in #321 (#216), #322 (#217), and #323 (#218), pinned to
+`horizon-rust/horizon@73a9de5` [HORIZON-DATAPACK-UPGRADE][HORIZON-MODPACKS-DOC]:
+
+- Added `[HORIZON-DATAPACK-UPGRADE]` to `docs/refs.md` and extended
+  `probeHorizonEnv()` (`docs/env-probe.md`) with optional
+  `datapackTools.horizonPortPackCli`.
+- Pure-JS `inspectDataPack()` and `classifyDataPack()` support standalone
+  folder and `.zip` data packs (`pack.mcmeta` + `data/`), detect conservative
+  licences (defaulting to `unknown`), flag `world_preset` as unsupported, and
+  report 26.2-to-26.3 worldgen upgrades and plural directory renames.
+- Optional `runHorizonDatapackUpgrade()` wraps
+  `horizon-port-pack-cli upgrade-datapack` and returns `blocked` cleanly when
+  absent.
+- Pure-JS `src/core/datapack-upgrade.mjs` upgrades `pack.mcmeta` (format
+  `121`), `worldgen/noise` (`NormalNoise.createParity`), `density_function`,
+  `noise_settings`/router (`final_density`+`beardifier`, `aquifers`,
+  `chunk_surface_level`, `ore_vein`, `material_rule`, `spawn_target`), block
+  states, carvers, features, placed features, biomes (preserving empty spawner
+  categories), structures, dimension types, plural directory renames, and emits
+  deterministic `DATAPACK_UPGRADE.md`.
+- Open gap: pack-specific custom density-function types stay `leftAsIs`,
+  composed/removed feature types (`seagrass`, `kelp`, `basalt_columns`, etc.)
+  and custom carver `lava_level`/`replaceable`/`debug_settings` are flagged
+  `notFaithful`, and full worldgen block-for-block fidelity requires vanilla
+  26.2 and 26.3 dedicated servers outside CI.
+
+## Data Pack Subsector 4B (#219)
+
+Completed in #325 (#220) and #326 (#221):
+
+- `src/core/mcfunction.mjs` parses `.mcfunction` comments, trailing-`\` line
+  continuations, `$()` macro lines, `execute` chains, target selectors, and
+  `function`/`#tag` references (detecting dangling calls within pack-defined
+  namespaces), migrates `functions/` to `function/`, rewrites unambiguous
+  legacy item NBT (`CustomModelData`, `Unbreakable`, `Damage`), and flags
+  dynamic macros and ambiguous NBT as manual-review items.
+- `datapack <inspect|upgrade|package|parity>` is wired identically in
+  `src/cli.mjs` and `src/mcp.mjs` onto `src/core.mjs` (supporting
+  `--backend builtin|horizon-cli|auto`).
+- `packageDataPackAsHmod()` generates validated `horizon-mod.toml` (`api = "0.2"`,
+  `side = "server"`, `ported_from`) and passes `validateHmodLayout()`, while
+  enforcing `evaluateTranspileGate()`.
+- `triageModpack()` detects and summarizes bundled `datapacks/` and
+  `overrides/datapacks/` entries deterministically.
+- Synthetic 26.2 data pack fixture lives under
+  `test/fixtures/datapacks/legacy-26-2/`.
+- Open gap: dynamic `$()` macro expansion at runtime and vanilla 26.2 vs 26.3
+  dedicated-server chunk fidelity remain outside static CI verification; the
+  `dp-server-fidelity` parity row stays `unsupported`/blocked until run
+  externally.
+
+## Data Pack Epic (#214)
+
+Stack summary (standalone data pack porting, 26.2 to 26.3 worldgen upgrade,
+and `.mcfunction` migration pinned to `horizon-rust/horizon@73a9de5`):
+
+- Subsector 4A (#215 / #324): #216 (#321) refs, `probeHorizonEnv()` CLI probe,
+  inspector, classifier, and optional `horizon-port-pack-cli` wrapper; #217
+  (#322) pure-JS `NormalNoise.createParity`, density function, and noise-router
+  upgrader; #218 (#323) block states, carvers, features, placed features,
+  biomes, structures, dimension types, plural renames, and
+  `DATAPACK_UPGRADE.md`.
+- Subsector 4B (#219 / #327): #220 (#325) deterministic `.mcfunction` parser,
+  syntax migrator, and in-pack call-graph auditor; #221 (#326) CLI, MCP,
+  `.hmod` packaging, schema-1 parity plan, `triageModpack()` `datapacks/`
+  support, synthetic 26.2 fixture, docs, and skills.

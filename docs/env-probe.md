@@ -59,12 +59,13 @@ on those platforms.
 | `schemaVersion` | integer | Contract version, currently `1`. |
 | `kind` | string | Always `horizon-port-env-probe`. |
 | `platform` | object | `os` (`process.platform`), `arch` (`process.arch`) and `node` (`process.version`). |
-| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`, `javac`, `tree-sitter`, `horizon-shader`, `naga`, `glslangValidator`, `spirv-cross`. |
+| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`, `javac`, `tree-sitter`, `horizon-shader`, `naga`, `glslangValidator`, `spirv-cross`, `horizon-port-pack-cli`. |
 | `cargoHorizonMod` | object | Result of `cargo horizon-mod --help`. |
 | `horizon` | object | `launcher` and `rust` probe results. |
 | `decompile` | object | Optional Java runtime major version, `javap` fallback status, and configured decompiler/remapper JAR probes. |
 | `parsers` | object | Optional `tree-sitter` and `javac` parser adapter availability with redacted paths. |
 | `shaderTools` | object | Optional `horizonShader`, `naga`, `glslangValidator` and `spirvCross` availability with redacted paths. |
+| `datapackTools` | object | Optional `horizonPortPackCli` availability with redacted path. |
 | `paths` | object | Resolved directories and the SDK base. |
 | `readiness` | object | `inspect`, `build` and `launch` readiness with missing items. |
 | `summary` | object | Boolean readiness copies and installed mod entry counts. |

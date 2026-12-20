@@ -7,6 +7,7 @@ import { extractArchiveToTemp, resolveArchiveLimits } from './archive.mjs';
 import { inspectMod } from './inspect.mjs';
 import { classifyInspection } from './mapping.mjs';
 import { classifyResourcePack, inspectResourcePack } from './resourcepack.mjs';
+import { classifyDataPack, inspectDataPack } from './datapack.mjs';
 import { comparePaths, exists, readJson, relative, toPosix } from './shared.mjs';
 
 export const MODPACK_TRIAGE_SCHEMA_VERSION = 1;
@@ -302,7 +303,12 @@ export function triageModpack(input, limitOverrides = {}) {
         : isCurseForgeManifest(json)
           ? collectFromCurseForge(path.dirname(abs), json, limitOverrides)
           : (() => { throw new Error(`Unrecognized modpack manifest: ${sourceName}`); })();
-      return buildModpackResult(sourceName, collected, scanBundledResourcePacks(path.dirname(abs), limitOverrides));
+      return buildModpackResult(
+        sourceName,
+        collected,
+        scanBundledResourcePacks(path.dirname(abs), limitOverrides),
+        scanBundledDataPacks(path.dirname(abs), limitOverrides),
+      );
     }
     const limits = resolveArchiveLimits(limitOverrides);
     root = extractArchiveToTemp(abs, limits);
@@ -311,7 +317,12 @@ export function triageModpack(input, limitOverrides = {}) {
 
   try {
     const collected = collectModpack(root, limitOverrides);
-    return buildModpackResult(sourceName, collected, scanBundledResourcePacks(root, limitOverrides));
+    return buildModpackResult(
+      sourceName,
+      collected,
+      scanBundledResourcePacks(root, limitOverrides),
+      scanBundledDataPacks(root, limitOverrides),
+    );
   } finally {
     cleanup();
   }
@@ -355,7 +366,58 @@ function scanBundledResourcePacks(root, limitOverrides) {
   return results.sort((a, b) => comparePaths(a.path, b.path));
 }
 
-function buildModpackResult(sourceName, collected, resourcepacks = []) {
+function scanBundledDataPacks(root, limitOverrides) {
+  const results = [];
+  for (const candidateRel of ['datapacks', 'overrides/datapacks']) {
+    const dir = path.join(root, candidateRel);
+    if (!exists(dir)) continue;
+    let items = [];
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => comparePaths(a.name, b.name));
+    } catch {
+      continue;
+    }
+    for (const item of items) {
+      const full = path.join(dir, item.name);
+      const rel = `${candidateRel}/${item.name}`;
+      if ((item.isDirectory() && exists(path.join(full, 'pack.mcmeta'))) || (item.isFile() && item.name.toLowerCase().endsWith('.zip'))) {
+        const sourceType = item.isDirectory() ? 'directory' : 'archive';
+        try {
+          const inspection = inspectDataPack(full, { limits: limitOverrides });
+          const classification = classifyDataPack(inspection);
+          results.push({
+            path: rel,
+            name: item.name,
+            sourceType,
+            status: 'inspected',
+            packFormat: inspection.packMcmeta.packFormat,
+            schemaEra: inspection.schemaEra,
+            needsWorldgenUpgrade: inspection.needsWorldgenUpgrade,
+            verdict: classification.label,
+            score: classification.score,
+            error: null,
+          });
+        } catch (error) {
+          results.push({
+            path: rel,
+            name: item.name,
+            sourceType,
+            status: 'error',
+            packFormat: null,
+            schemaEra: 'unknown',
+            needsWorldgenUpgrade: false,
+            verdict: "Doesn't-run",
+            score: 0,
+            error: error.message,
+          });
+        }
+      }
+    }
+  }
+  return results.sort((a, b) => comparePaths(a.path, b.path));
+}
+
+function buildModpackResult(sourceName, collected, resourcepacks = [], datapacks = []) {
   const { entries, deduplicated } = deduplicateEntries(collected.rawEntries);
   entries.sort(compareEntries);
 
@@ -394,6 +456,7 @@ function buildModpackResult(sourceName, collected, resourcepacks = []) {
     deduplicated,
     nestedLibraryIds,
     resourcepacks,
+    datapacks,
   };
 }
 
