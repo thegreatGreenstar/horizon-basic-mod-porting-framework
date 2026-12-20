@@ -35,10 +35,29 @@ test('resolveJdkExecutable skips failing PATH stubs and selects working JAVA_HOM
   fs.chmodSync(realJava, 0o755);
 
   const resolved = resolveJdkExecutable('java', {
-    PATH: stubDir,
+    PATH: `${stubDir}${path.delimiter}/usr/bin`,
     JAVA_HOME: path.join(tmp, 'fake-jdk'),
   });
   assert.equal(resolved, realJava);
+});
+
+test('resolveJdkExecutable ignores inherited JAVA_HOME when PATH is hermetic', { skip: process.platform === 'win32' }, (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hpk-jdk-hermetic-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const emptyBin = path.join(tmp, 'empty-bin');
+  const jdkBin = path.join(tmp, 'fake-jdk', 'bin');
+  fs.mkdirSync(emptyBin, { recursive: true });
+  fs.mkdirSync(jdkBin, { recursive: true });
+
+  const realJava = path.join(jdkBin, 'java');
+  fs.writeFileSync(realJava, '#!/bin/sh\necho "openjdk version \\"21.0.1\\" 2026-01-01" >&2\nexit 0\n', 'utf8');
+  fs.chmodSync(realJava, 0o755);
+
+  assert.equal(resolveJdkExecutable('java', {
+    PATH: emptyBin,
+    JAVA_HOME: path.join(tmp, 'fake-jdk'),
+  }), null);
 });
 
 test('probeHorizonEnv auto-discovers Homebrew OpenJDK and Vineflower when installed', (t) => {

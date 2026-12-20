@@ -250,10 +250,10 @@ export function resolveJdkExecutable(name, env = process.env, { probeTimeoutMs =
 
   add(executableOnPath(name, env));
 
-  const javaHome = textField(env.JAVA_HOME);
-  if (javaHome) add(path.join(javaHome, 'bin', binName));
-
   if (pathAllowsSystemDiscovery(env)) {
+    const javaHome = textField(env.JAVA_HOME);
+    if (javaHome) add(path.join(javaHome, 'bin', binName));
+
     // Homebrew keg-only OpenJDK (Apple Silicon & Intel macOS, plus Linuxbrew).
     for (const optRoot of ['/opt/homebrew/opt', '/usr/local/opt']) {
       add(path.join(optRoot, 'openjdk', 'bin', binName));
