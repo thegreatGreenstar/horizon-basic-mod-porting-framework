@@ -62,6 +62,14 @@ import {
   upgradeNoiseJson,
   upgradeDensityFunctionJson,
   upgradeNoiseSettingsJson,
+  upgradeBlockStateJson,
+  upgradeCarverJson,
+  upgradeFeatureJson,
+  upgradePlacedFeatureJson,
+  upgradeBiomeJson,
+  upgradeStructureJson,
+  upgradeDimensionTypeJson,
+  renderDatapackUpgradeMarkdown,
   upgradeDataPack,
   resolveDataHome,
   runHorizonModCommand,
@@ -7333,6 +7341,110 @@ test('upgradeNoiseSettingsJson and upgradeDataPack upgrade router, aquifers, ore
   const blocked = upgradeDataPack(arrIn, path.join(dir, 'arr-out'));
   assert.equal(blocked.status, 'blocked');
   assert.equal(blocked.gate.allowed, false);
+});
+
+test('worldgen feature, carver, placed_feature, biome, structure, dimension_type, and block-state upgraders (#218)', (t) => {
+  // Block states
+  assert.deepEqual(
+    upgradeBlockStateJson({ Name: 'minecraft:stone', Properties: { snowy: 'false' } }).value,
+    { id: 'minecraft:stone', properties: { snowy: 'false' } },
+  );
+  assert.equal(upgradeBlockStateJson({ Name: 'minecraft:dirt' }).value, 'minecraft:dirt');
+
+  // Carver: nether_cave -> cave + defaults + custom field warning
+  const cave = upgradeCarverJson({
+    type: 'minecraft:nether_cave',
+    config: { lava_level: { above_bottom: 10 }, replaceable: '#minecraft:stone' },
+  });
+  assert.equal(cave.status, 'notFaithful');
+  assert.equal(cave.value.type, 'minecraft:cave');
+  assert.equal(cave.value.room_scale, 1.0);
+  assert.equal(cave.value.thickness, 1.0);
+  assert.ok(!('lava_level' in cave.value));
+  assert.ok(!('replaceable' in cave.value));
+
+  const canyon = upgradeCarverJson({ type: 'minecraft:canyon', config: { yScale: 0.5 } });
+  assert.equal(canyon.status, 'rewritten');
+  assert.equal(canyon.value.shape.y_scale, 0.5);
+  assert.ok(!('yScale' in canyon.value));
+
+  // Feature: simple_state_provider + composed feature notFaithful
+  const feat = upgradeFeatureJson({
+    type: 'minecraft:simple_block',
+    config: { to_set: { type: 'minecraft:simple_state_provider', state: { Name: 'minecraft:oak_log', Properties: { axis: 'y' } } } },
+  });
+  assert.equal(feat.status, 'rewritten');
+  assert.deepEqual(feat.value.to_set, { id: 'minecraft:oak_log', properties: { axis: 'y' } });
+
+  const composed = upgradeFeatureJson({ type: 'minecraft:seagrass', config: { probability: 0.3 } });
+  assert.equal(composed.status, 'notFaithful');
+  assert.ok(composed.notFaithful.some((m) => m.includes('seagrass')));
+
+  // Placed feature: random_offset -> offset
+  const placed = upgradePlacedFeatureJson({
+    feature: 'minecraft:oak',
+    placement: [{ type: 'minecraft:random_offset', xz_spread: 2, y_spread: 1 }],
+  });
+  assert.equal(placed.status, 'rewritten');
+  assert.deepEqual(placed.value.placement[0], { type: 'minecraft:offset', x: 2, y: 1, z: 2 });
+
+  // Biome: empty spawner category preserved, default probability omitted
+  const biomeDefault = upgradeBiomeJson({
+    spawners: { monster: [], creature: [{ type: 'minecraft:sheep', weight: 12 }] },
+    spawn_costs: {},
+    creature_spawn_probability: 0.1,
+  });
+  assert.equal(biomeDefault.status, 'rewritten');
+  assert.deepEqual(biomeDefault.value.attributes['minecraft:gameplay/natural_mob_spawns'].spawners.monster, []);
+  assert.equal('creature_world_gen_spawn_probability' in biomeDefault.value.attributes, false);
+  assert.ok(!('spawners' in biomeDefault.value));
+
+  const biomeCustom = upgradeBiomeJson({ creature_spawn_probability: 0.25 });
+  assert.equal(biomeCustom.value.attributes['minecraft:gameplay/creature_world_gen_spawn_probability'], 0.25);
+
+  // Structure: minCount/maxCount -> count
+  const structure = upgradeStructureJson({
+    spawn_overrides: { monster: { bounding_box: 'piece', spawns: [{ type: 'minecraft:zombie', minCount: 1, maxCount: 3 }] } },
+  });
+  assert.equal(structure.status, 'rewritten');
+  assert.deepEqual(structure.value.spawn_overrides.monster.spawns[0].count, [1, 3]);
+
+  // Dimension type: bed_rule.explodes -> bed_rule.destroy_on_use
+  const dimType = upgradeDimensionTypeJson({ bed_rule: { explodes: true } });
+  assert.equal(dimType.status, 'rewritten');
+  assert.equal(dimType.value.bed_rule.destroy_on_use, true);
+  assert.ok(!('explodes' in dimType.value.bed_rule));
+
+  // Full upgradeDataPack integration + DATAPACK_UPGRADE.md + plural renames
+  const dir = tempDir(t);
+  const dpIn = path.join(dir, 'full-dp');
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_feature'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_carver'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'world_preset'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'recipes'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'tags', 'blocks'), { recursive: true });
+  fs.writeFileSync(path.join(dpIn, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61 } }));
+  fs.writeFileSync(path.join(dpIn, 'LICENSE'), 'MIT License');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_feature', 'kelp.json'), JSON.stringify({ type: 'minecraft:kelp', config: {} }));
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_carver', 'c.json'), JSON.stringify({ type: 'minecraft:canyon', config: { yScale: 0.4 } }));
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'world_preset', 'wp.json'), '{}');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'recipes', 'r.json'), '{}');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'tags', 'blocks', 'b.json'), '{"values":[]}');
+
+  const outDir = path.join(dir, 'full-out');
+  const res = upgradeDataPack(dpIn, outDir);
+  assert.equal(res.status, 'upgraded');
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'worldgen', 'feature', 'kelp.json')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'worldgen', 'carver', 'c.json')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'recipe', 'r.json')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'tags', 'block', 'b.json')));
+  assert.ok(!fs.existsSync(path.join(outDir, 'data', 'ex', 'worldgen', 'world_preset', 'wp.json')));
+  assert.equal(res.summary.unsupported, 1);
+  assert.equal(res.summary.notFaithful, 1);
+  const md = fs.readFileSync(path.join(outDir, 'DATAPACK_UPGRADE.md'), 'utf8');
+  assert.equal(md, renderDatapackUpgradeMarkdown(res));
+  assert.ok(md.includes('world_preset'));
+  assert.ok(md.includes('kelp'));
 });
 
 
