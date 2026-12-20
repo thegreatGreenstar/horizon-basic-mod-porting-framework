@@ -575,3 +575,21 @@ Completed in #337 (#232) and #338 (#262):
 - Added `src/core/mc-upgrade-handoff.mjs` producing token-budgeted
   `UPGRADE_HANDOFF.json` bundles and deterministic gap-closure evaluation,
   wired via `--emit-handoff` / `emitHandoff`.
+
+## Multi-Version Historical Porting Epic (#223)
+
+Stack summary (multi-hop pre-1.21 upgrade pipeline targeting resolved Horizon
+versions, currently 26.3):
+
+- Subsector 1A (#224 / #332): #225 (#330) refs, `docs/upstream.md`, bytecode
+  `classfileVersion` min/max, `mc-version.mjs` era detector, shared target
+  resolver, and hop planner; #226 (#331) pure-JS `.srg`/`.tsrg`/`Tiny v1/v2`/
+  `ProGuard`/MCP CSV parsers, collision diagnostics, and `SpecialSource`
+  adapter.
+- Subsector 1B (#227 / #336): #228 (#333) pre-1.13 Flattening tables,
+  1.13-1.20.6 renames, and `OreDictionary` tag mapping; #229 (#334) NBT to Data
+  Components, recipes, loot tables, and `.lang` -> `.json`; #230 (#335) legacy
+  Java API rewriter and era-delta reporting.
+- Subsector 1C (#231 / #339): #232 (#337) `upgrade-mc` CLI, `upgrade_mc` MCP,
+  `era-delta` parity rows, and skill updates; #262 (#338) token-budgeted
+  `UPGRADE_HANDOFF.json` and gap-closure evaluation.
