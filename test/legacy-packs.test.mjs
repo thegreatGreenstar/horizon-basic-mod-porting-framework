@@ -15,6 +15,8 @@ import {
   detectLegacyTexturePack,
   convertLegacyTexturePack,
   upgradeLegacyResourcePack,
+  upgradeLegacyMcfunctionLine,
+  upgradeLegacyDataPack,
 } from '../src/core.mjs';
 
 function makeTempDir(prefix = 'hp-legacy-packs-') {
@@ -327,6 +329,60 @@ test('upgradeLegacyResourcePack slices 1.13 paintings and 1.20.1 widgets atlases
     assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/gui/sprites/widget/button.png')), true);
     assert.equal(fs.existsSync(path.join(outDir, 'assets/minecraft/textures/gui/widgets.png')), false);
     assert.equal(res.advisories.length >= 1, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upgradeLegacyMcfunctionLine and upgradeLegacyDataPack handle pre-1.13 and 1.13-1.20.4 packs (#257)', () => {
+  // Pre-1.13 commands
+  assert.equal(
+    upgradeLegacyMcfunctionLine('/execute @a ~ ~ ~ detect ~ ~-1 ~ 35 14 say hi', '1.6-1.12.2').line,
+    '/execute as @a at @s if block ~ ~-1 ~ minecraft:red_wool run say hi',
+  );
+  assert.equal(
+    upgradeLegacyMcfunctionLine('testfor @e[type=zombie]', '1.6-1.12.2').line,
+    'execute if entity @e[type=zombie]',
+  );
+  assert.equal(
+    upgradeLegacyMcfunctionLine('replaceitem entity @p slot.weapon.mainhand diamond_sword', '1.6-1.12.2').line,
+    'item replace entity @p slot.weapon.mainhand diamond_sword',
+  );
+  const statsRes = upgradeLegacyMcfunctionLine('stats entity @p set AffectedBlocks @p count', '1.6-1.12.2');
+  assert.match(statsRes.line, /^# \[UNSUPPORTED \/stats\]/);
+  assert.equal(statsRes.warnings.length, 1);
+
+  // 1.13-1.20.4 item{NBT} -> components + grass -> short_grass
+  const nbtLine = upgradeLegacyMcfunctionLine('give @p minecraft:diamond_sword{Enchantments:[{id:"sharpness",lvl:1}]}', '1.17-1.20.4');
+  assert.match(nbtLine.line, /minecraft:diamond_sword\[/);
+  assert.equal(
+    upgradeLegacyMcfunctionLine('setblock 0 0 0 minecraft:grass', '1.17-1.20.4').line,
+    'setblock 0 0 0 minecraft:short_grass',
+  );
+
+  const dir = makeTempDir();
+  try {
+    // 1.12.2 world data format
+    const worldDir = path.join(dir, 'world-1-12');
+    fs.mkdirSync(path.join(worldDir, 'data/functions/sample'), { recursive: true });
+    fs.mkdirSync(path.join(worldDir, 'data/loot_tables/sample'), { recursive: true });
+    fs.writeFileSync(path.join(worldDir, 'data/functions/sample/tick.mcfunction'), 'execute @a ~ ~ ~ say ok\nstats entity @a clear AffectedBlocks\n');
+    fs.writeFileSync(path.join(worldDir, 'data/loot_tables/sample/chest.json'), JSON.stringify({
+      pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:stone', functions: [{ function: 'minecraft:set_nbt', tag: '{k:1}' }] }] }],
+    }));
+
+    assert.equal(upgradeLegacyDataPack(worldDir, path.join(dir, 'blocked')).status, 'blocked');
+
+    const outWorld = path.join(dir, 'out-world');
+    const res = upgradeLegacyDataPack(worldDir, outWorld, { license: 'MIT' });
+    assert.equal(res.status, 'upgraded');
+    assert.equal(res.sourceFormat, 'pre-1.13-world-data');
+    assert.equal(fs.existsSync(path.join(outWorld, 'pack.mcmeta')), true);
+    assert.equal(fs.existsSync(path.join(outWorld, 'data/sample/function/tick.mcfunction')), true);
+    assert.equal(fs.existsSync(path.join(outWorld, 'data/functions/sample/tick.mcfunction')), false);
+    const loot = JSON.parse(fs.readFileSync(path.join(outWorld, 'data/sample/loot_table/chest.json'), 'utf8'));
+    assert.equal(loot.pools[0].entries[0].functions[0].function, 'minecraft:set_components');
+    assert.equal(res.warnings.length >= 1, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
