@@ -46,6 +46,13 @@ import {
   autoPortMod,
   autoPortModpack,
   autoPortToText,
+  inspectShaderPack,
+  classifyShaderPack,
+  validateHshaderLayout,
+  hshaderLayoutToText,
+  runHorizonShaderCommand,
+  convertShaderPack,
+  createShaderParityPlan,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -113,6 +120,10 @@ Commands:
       optional pre-decompile bytecode remapping for 1.21.x obfuscated JARs.
       Follows the fail-closed personal-vs-public licence gate for restrictive
       or unknown licences.
+  shader <inspect|validate|convert|check|parity> <path> [--out <dir>] [--id <id>]
+         [--usage personal|public] [--accept-responsibility] [--naga <path>] [--json]
+      Inspect, validate, convert, compile-check, or build a parity plan for an
+      Iris/OptiFine GLSL shader pack or Horizon .hshader package.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
             [--decompile] [--backend auto|vineflower|cfr|javap]
             [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
@@ -663,6 +674,60 @@ async function run(argv) {
     else process.stdout.write(autoPortToText(result));
     if (result.status === 'blocked') process.exitCode = 1;
     return;
+  }
+
+  if (command === 'shader') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'id', 'usage', 'naga', 'horizon-shader'],
+      boolean: ['accept-responsibility', 'json'],
+    });
+    const sub = positional[0];
+    const target = positional[1];
+    if (!sub) throw new UsageError('shader: missing subcommand (inspect|validate|convert|check|parity)');
+    if (!target) throw new UsageError(`shader ${sub}: missing <path>`);
+    if (sub === 'inspect') {
+      const inspection = inspectShaderPack(target);
+      const classification = classifyShaderPack(inspection);
+      const result = { inspection, classification };
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`Shader pack: ${inspection.format} (${classification.label}, score=${classification.score})\n`);
+      return;
+    }
+    if (sub === 'validate') {
+      const result = validateHshaderLayout(target);
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(hshaderLayoutToText(result));
+      if (!result.valid) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'check') {
+      const result = runHorizonShaderCommand('check', target, { horizonShaderBin: values['horizon-shader'] ?? null });
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`horizon-shader check: ${result.status} (${result.detail})\n`);
+      if (result.status !== 'passed') process.exitCode = 1;
+      return;
+    }
+    if (sub === 'convert') {
+      if (!values.out) throw new UsageError('shader convert: missing --out <dir>');
+      const result = convertShaderPack(target, values.out, {
+        id: values.id ?? undefined,
+        usage: values.usage ?? null,
+        acceptResponsibility: flags.has('accept-responsibility'),
+        nagaBin: values.naga ?? null,
+      });
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`Shader convert: ${result.status} (${result.conversionStatus})\n`);
+      if (result.status === 'blocked') process.exitCode = 1;
+      return;
+    }
+    if (sub === 'parity') {
+      const inspection = inspectShaderPack(target);
+      const plan = createShaderParityPlan(inspection, null);
+      if (flags.has('json')) emitJson(plan);
+      else process.stdout.write(parityPlanToText(plan));
+      return;
+    }
+    throw new UsageError(`shader: unknown subcommand "${sub}"`);
   }
 
   throw new UsageError(`unknown command: ${command}`);

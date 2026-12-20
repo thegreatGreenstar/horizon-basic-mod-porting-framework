@@ -1,0 +1,3 @@
+option.FOG_SCALE=Fog Scale
+option.FOG_SCALE.comment=Scales synthetic horizon fog.
+screen.ATMOSPHERE=Atmosphere

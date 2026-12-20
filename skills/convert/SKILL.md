@@ -151,3 +151,13 @@ sha256 e1386dc06b28cd12b6ca7d27aae24cd040522d09ad6e256b6ec8399e28db848c  samplec
 
 The out directory is a workspace path and never appears in the report.
 
+## Shader packs
+
+To convert an Iris/OptiFine GLSL shader pack into a Horizon Shader API 0.2
+`.hshader` workspace outside this repository, run
+`horizon-port shader convert <path> --out <workspace-dir> --json` (or MCP
+`shader` with `action: "convert"`). Target `api = "0.2"` (linear light), never
+retired `0.1`. Verify generated `SHADER_PORTING.md` for linear-light caveats,
+Iris `profile.*` presets, unmapped uniforms and deferred `colortex`/`depthtex`
+buffers, then run `horizon-port shader validate <workspace-dir>`.
+

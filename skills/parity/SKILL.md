@@ -144,3 +144,12 @@ Rows: total=23 pass=2 fail=0 blocked=0 missing=21 invalid=0 pending=0 unplanned=
 Two passing rows are not parity. The result stays `NOT ACHIEVED` until every
 row passes with evidence.
 
+## Shader pack visual parity
+
+For shader packs, generate the plan with `horizon-port shader parity <path> --json`
+(or MCP `shader` with `action: "parity"`). Compare evidence with the same
+fail-closed `horizon-port parity compare <plan.json> <evidence.txt>` command.
+Keep `SHADER-CHK-001` (`horizon-shader check --json`) and `SHADER-VIS-001`
+(`HORIZON_STILL=1` + `horizon-ctl screenshot-sequence`) as `BLOCKED` or
+`PENDING` until the real check or visual capture runs [HORIZON-SHADERS].
+

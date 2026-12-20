@@ -79,3 +79,30 @@ test('CLI and MCP parity compare agree for achieved and every weak evidence case
     assert.ok(text.stdout.includes(`Result: ${achieved ? 'PARITY ACHIEVED' : 'NOT ACHIEVED'}`), name);
   }
 });
+
+test('shader parity plan validates and fails closed when visual evidence is missing or blocked', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-shader-parity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const irisFixture = path.join(ROOT, 'test', 'fixtures', 'shaders', 'iris-sample');
+  const planCli = runCli(['shader', 'parity', irisFixture, '--json']);
+  assert.equal(planCli.status, 0, planCli.stderr);
+  const plan = JSON.parse(planCli.stdout);
+  const planPath = path.join(dir, 'shader-plan.json');
+  fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+
+  const ids = plan.rows.map((r) => r.id);
+  const allPass = ids.map((id) => `PASS ${id} | verified`).join('\n');
+  const visualBlocked = ids.map((id) => (id === 'SHADER-VIS-001' ? `BLOCKED ${id} | no GPU in CI` : `PASS ${id} | verified`)).join('\n');
+
+  const passPath = path.join(dir, 'pass.txt');
+  fs.writeFileSync(passPath, `${allPass}\n`, 'utf8');
+  const passRes = JSON.parse(runCli(['parity', 'compare', planPath, passPath, '--json']).stdout);
+  assert.equal(passRes.achieved, true);
+  assert.equal(passRes.result, 'PARITY ACHIEVED');
+
+  const blockPath = path.join(dir, 'blocked.txt');
+  fs.writeFileSync(blockPath, `${visualBlocked}\n`, 'utf8');
+  const blockRes = JSON.parse(runCli(['parity', 'compare', planPath, blockPath, '--json']).stdout);
+  assert.equal(blockRes.achieved, false);
+  assert.equal(blockRes.result, 'NOT ACHIEVED');
+});

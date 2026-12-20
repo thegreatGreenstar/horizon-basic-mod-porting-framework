@@ -185,3 +185,13 @@ Counts: supported=3, partial=10, unsupported=0, blocking=0, total=13
 Reason: Manual rewrite required for: commands, config, entrypoint, fabric-events, java-source, keybind, mixin, networking, registry, render.
 ```
 
+## Shader packs
+
+For an Iris/OptiFine `shaders/` pack or a Horizon `.hshader` package, run
+`horizon-port shader inspect <path> --json` (or MCP `shader` with
+`action: "inspect"`). Check the reported licence tier, `#include` depth/cycle
+diagnostics, Tier E features (compute/tessellation/geometry/`dimension.properties`)
+and ignored out-of-scope mod files (`dh*`, `voxy.json`, `colorwheel.properties`)
+[HORIZON-SHADER-SPEC]. Treat unknown or All Rights Reserved shader packs as
+restrictive until confirmed.
+

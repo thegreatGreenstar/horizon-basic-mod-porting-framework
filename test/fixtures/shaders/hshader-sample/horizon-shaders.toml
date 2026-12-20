@@ -1,0 +1,12 @@
+schema = 1
+id = "synthetic_sky"
+name = "Synthetic Sky"
+version = "1.0.0"
+api = "0.2"
+license = "MIT"
+
+[sky]
+file = "sky.wgsl"
+
+[[materials]]
+id = 1

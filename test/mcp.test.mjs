@@ -230,7 +230,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -823,4 +823,47 @@ test('CLI --json and MCP tool results are deep-equal', async (t) => {
   assert.equal(exitCode, 0);
   assert.equal(server.stderr, '');
   assertJsonRpcOnly(server);
+});
+
+test('mcp shader tool matches CLI --json output across all actions', async (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-mcp-shader-'));
+  const irisFixture = path.join(ROOT, 'test', 'fixtures', 'shaders', 'iris-sample');
+  const hshaderFixture = path.join(ROOT, 'test', 'fixtures', 'shaders', 'hshader-sample');
+  const server = startServer(t);
+  try {
+    await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const mcpJson = async (args) => {
+      const res = await server.request('tools/call', { name: 'shader', arguments: args });
+      assert.equal(res.error, undefined);
+      assert.equal(res.result.isError, false);
+      return JSON.parse(res.result.content[0].text);
+    };
+
+    assert.deepEqual(
+      await mcpJson({ action: 'inspect', input: irisFixture }),
+      runCliJson(['shader', 'inspect', irisFixture, '--json']),
+    );
+    assert.deepEqual(
+      await mcpJson({ action: 'validate', input: hshaderFixture }),
+      runCliJson(['shader', 'validate', hshaderFixture, '--json']),
+    );
+    assert.deepEqual(
+      await mcpJson({ action: 'parity', input: irisFixture }),
+      runCliJson(['shader', 'parity', irisFixture, '--json']),
+    );
+
+    const outMcp = path.join(temp, 'out-mcp');
+    const outCli = path.join(temp, 'out-cli');
+    assert.deepEqual(
+      await mcpJson({ action: 'convert', input: irisFixture, out: outMcp, id: 'iris_sample' }),
+      runCliJson(['shader', 'convert', irisFixture, '--out', outCli, '--id', 'iris_sample', '--json']),
+    );
+
+    const exitCode = await server.close();
+    assert.equal(exitCode, 0);
+    assert.equal(server.stderr, '');
+    assertJsonRpcOnly(server);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

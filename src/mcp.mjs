@@ -32,6 +32,12 @@ import {
   decompileMod,
   autoPortMod,
   autoPortModpack,
+  inspectShaderPack,
+  classifyShaderPack,
+  validateHshaderLayout,
+  runHorizonShaderCommand,
+  convertShaderPack,
+  createShaderParityPlan,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -342,6 +348,25 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'shader',
+    description: 'Inspect, validate, convert, compile-check, or build a fail-closed parity plan for an Iris/OptiFine shader pack or Horizon .hshader package.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['inspect', 'validate', 'convert', 'check', 'parity'], description: 'Shader pack action to execute.' },
+        input: { type: 'string', description: 'Path to a shader pack directory, .zip or .hshader archive.' },
+        out: { type: 'string', description: 'Output directory (required for convert).' },
+        id: { type: 'string', description: 'Optional Horizon shader pack id override for convert.' },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit acknowledgement for personal use of restrictive packs.' },
+        nagaBin: { type: 'string', description: 'Optional naga binary path for convert.' },
+        horizonShaderBin: { type: 'string', description: 'Optional horizon-shader binary path for check.' },
+      },
+      required: ['action', 'input'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -569,6 +594,36 @@ async function callTool(name, args = {}) {
         mixinsCommit: typeof args.mixinsCommit === 'string' ? args.mixinsCommit : null,
       };
       return asText(args.modpack ? autoPortModpack(input, out, opts) : autoPortMod(input, out, opts));
+    }
+    case 'shader': {
+      const action = requireString(args, 'action');
+      const input = requireString(args, 'input');
+      if (action === 'inspect') {
+        const inspection = inspectShaderPack(input);
+        const classification = classifyShaderPack(inspection);
+        return asText({ inspection, classification });
+      }
+      if (action === 'validate') {
+        return asText(validateHshaderLayout(input));
+      }
+      if (action === 'check') {
+        return asText(runHorizonShaderCommand('check', input, {
+          horizonShaderBin: typeof args.horizonShaderBin === 'string' ? args.horizonShaderBin : null,
+        }));
+      }
+      if (action === 'convert') {
+        const out = requireString(args, 'out');
+        return asText(convertShaderPack(input, out, {
+          id: typeof args.id === 'string' ? args.id : undefined,
+          usage: args.usage ?? null,
+          acceptResponsibility: Boolean(args.acceptResponsibility),
+          nagaBin: typeof args.nagaBin === 'string' ? args.nagaBin : null,
+        }));
+      }
+      if (action === 'parity') {
+        return asText(createShaderParityPlan(inspectShaderPack(input), null));
+      }
+      throw new Error(`Unsupported shader action: ${action}`);
     }
     default:
       throw new Error(`Unknown tool: ${name}`);

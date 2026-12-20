@@ -843,3 +843,35 @@ test('CLI decompile enforces fail-closed gate, runs cleanly on MIT fixtures, and
   assert.equal(runCli(['decompile', mitMod, '--out', mitOut, '--backend', 'bogus']).status, 2);
   assert.equal(runCli(['decompile', mitMod, '--out', mitOut, '--usage', 'bogus']).status, 2);
 });
+
+test('cli shader subcommands inspect, validate, convert, check, and plan parity', (t) => {
+  const dir = tempDir(t);
+  const irisFixture = path.join(ROOT, 'test', 'fixtures', 'shaders', 'iris-sample');
+  const hshaderFixture = path.join(ROOT, 'test', 'fixtures', 'shaders', 'hshader-sample');
+
+  const ins = runJson(['shader', 'inspect', irisFixture, '--json']);
+  assert.equal(ins.inspection.format, 'iris-optifine');
+  assert.equal(ins.classification.label, 'Partly');
+
+  const val = runJson(['shader', 'validate', hshaderFixture, '--json']);
+  assert.equal(val.valid, true);
+  assert.equal(val.api, '0.2');
+
+  const outDir = path.join(dir, 'converted');
+  const conv = runJson(['shader', 'convert', irisFixture, '--out', outDir, '--id', 'iris_sample', '--json']);
+  assert.equal(conv.status, 'converted');
+  assert.equal(conv.layout.valid, true);
+
+  const plan = runJson(['shader', 'parity', irisFixture, '--json']);
+  assert.equal(plan.kind, 'horizon-port-parity-plan');
+  assert.ok(plan.rows.some((r) => r.id === 'SHADER-VIS-001'));
+  assert.ok(plan.rows.some((r) => r.id === 'SHADER-CHK-001'));
+
+  const blockedCheck = runCli(['shader', 'check', hshaderFixture, '--json'], { env: { ...process.env, PATH: '' } });
+  assert.equal(blockedCheck.status, 1);
+  assert.equal(JSON.parse(blockedCheck.stdout).status, 'blocked');
+
+  assert.equal(runCli(['shader']).status, 2);
+  assert.equal(runCli(['shader', 'bogus', irisFixture]).status, 2);
+  assert.equal(runCli(['shader', 'convert', irisFixture]).status, 2);
+});
