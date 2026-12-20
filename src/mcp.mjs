@@ -58,6 +58,7 @@ import {
   evaluateLegacyLoaderHandoffProgress,
   upgradeLegacyPack,
   evaluateLegacyPackHandoffProgress,
+  evaluateLegacyShaderHandoffProgress,
   compareModProfiles,
   readJson,
 } from './core.mjs';
@@ -538,6 +539,19 @@ const TOOLS = [
     },
   },
   {
+    name: 'shader_handoff_status',
+    description: 'Evaluate progress against a LEGACY_SHADER_HANDOFF.json bundle for a legacy shader workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handoffPath: { type: 'string', description: 'Path to LEGACY_SHADER_HANDOFF.json file.' },
+        workspaceDir: { type: 'string', description: 'Path to legacy shader workspace directory.' },
+      },
+      required: ['handoffPath', 'workspaceDir'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'pack_handoff_status',
     description: 'Evaluate progress against a LEGACY_PACK_HANDOFF.json bundle for a legacy pack workspace.',
     inputSchema: {
@@ -971,6 +985,11 @@ async function callTool(name, args = {}) {
       const handoffPath = requireString(args, 'handoffPath');
       const workspaceDir = requireString(args, 'workspaceDir');
       return asText(evaluateLegacyLoaderHandoffProgress(handoffPath, workspaceDir));
+    }
+    case 'shader_handoff_status': {
+      const handoffPath = requireString(args, 'handoffPath');
+      const workspaceDir = requireString(args, 'workspaceDir');
+      return asText(evaluateLegacyShaderHandoffProgress(handoffPath, workspaceDir));
     }
     case 'pack_handoff_status': {
       const handoffPath = requireString(args, 'handoffPath');
