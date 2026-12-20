@@ -74,6 +74,9 @@ import {
   buildHmodModernizeHandoff,
   evaluateHmodModernizeProgress,
   evaluateLegacyLoaderHandoffProgress,
+  upgradeLegacyPack,
+  evaluateLegacyPackHandoffProgress,
+  evaluateLegacyShaderHandoffProgress,
   compareModProfiles,
   modProfileCompareToText,
   readJson,
@@ -174,6 +177,9 @@ Commands:
       Compare two Horizon /modprofile Marker Table JSON files.
   modernize-handoff-status <handoff.json> <workspace-dir> [--json]
   legacy-loader-handoff-status <handoff.json> <workspace-dir> [--json]
+  pack-handoff-status <handoff.json> <workspace-dir> [--json]
+  shader-handoff-status <handoff.json> <workspace-dir> [--json]
+  upgrade-legacy-pack <input> --out <dir> [--kind auto|texturepack|resourcepack|datapack|shaderpack|schematic|crafttweaker|kubejs] [--target-horizon <ver>] [--license <spdx>] [--usage personal|public] [--accept-responsibility] [--force] [--json]
       Evaluate progress against a MODERNIZE_HANDOFF.json bundle.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
             [--decompile] [--backend auto|vineflower|cfr|javap]
@@ -1038,6 +1044,52 @@ async function run(argv) {
     else {
       process.stdout.write(`legacy-loader-handoff-status: layoutValid=${result.layoutValid} remaining=${result.remainingItemsCount} parityAchieved=${result.parityAchieved}\n`);
     }
+    return;
+  }
+
+  if (command === 'pack-handoff-status') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    if (positional.length !== 2) throw new UsageError('pack-handoff-status: expected <handoff.json> <workspace-dir>');
+    const result = evaluateLegacyPackHandoffProgress(positional[0], positional[1]);
+    if (flags.has('json')) emitJson(result);
+    else {
+      process.stdout.write(`pack-handoff-status: remaining=${result.remainingItemsCount} parityAchieved=${result.parityAchieved}\n`);
+    }
+    return;
+  }
+
+  if (command === 'shader-handoff-status') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    if (positional.length !== 2) throw new UsageError('shader-handoff-status: expected <handoff.json> <workspace-dir>');
+    const result = evaluateLegacyShaderHandoffProgress(positional[0], positional[1]);
+    if (flags.has('json')) emitJson(result);
+    else {
+      process.stdout.write(`shader-handoff-status: remaining=${result.remainingItemsCount} parityAchieved=${result.parityAchieved}\n`);
+    }
+    return;
+  }
+
+  if (command === 'upgrade-legacy-pack') {
+    const { positional, flags, values } = parseOptions(rest, {
+      boolean: ['json', 'accept-responsibility', 'force'],
+      value: ['out', 'kind', 'target-horizon', 'license', 'usage', 'written-permission'],
+    });
+    if (positional.length !== 1) throw new UsageError('upgrade-legacy-pack: expected <input>');
+    if (!values.out) throw new UsageError('upgrade-legacy-pack: missing --out <dir>');
+    const result = upgradeLegacyPack(positional[0], values.out, {
+      kind: values.kind ?? 'auto',
+      targetHorizon: values['target-horizon'] ?? undefined,
+      license: values.license ?? undefined,
+      usage: values.usage ?? undefined,
+      acceptResponsibility: flags.has('accept-responsibility'),
+      writtenPermission: values['written-permission'] ?? undefined,
+      force: flags.has('force'),
+    });
+    if (flags.has('json')) emitJson(result);
+    else {
+      process.stdout.write(`upgrade-legacy-pack: kind=${result.packKind} status=${result.status}\n`);
+    }
+    if (result.status === 'blocked') process.exitCode = 1;
     return;
   }
 

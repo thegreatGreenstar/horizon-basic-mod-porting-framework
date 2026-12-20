@@ -56,3 +56,13 @@ export { MODPROFILE_COMPARE_SCHEMA_VERSION, MODPROFILE_COMPARE_KIND, MODPROFILE_
 export { HMOD_UPGRADE_HANDOFF_SCHEMA_VERSION, HMOD_UPGRADE_HANDOFF_KIND, DEFAULT_MODERNIZE_HANDOFF_BYTE_BUDGET, buildHmodModernizeHandoff, evaluateHmodModernizeProgress } from './core/hmod-upgrade-handoff.mjs';
 export { LEGACY_LOWER_SCHEMA_VERSION, LEGACY_LOADERS, SERVER_PLUGIN_LOADERS, lowerLegacyLoaderMod } from './core/legacy-lower.mjs';
 export { LEGACY_LOADER_HANDOFF_SCHEMA_VERSION, LEGACY_LOADER_HANDOFF_KIND, DEFAULT_LEGACY_HANDOFF_BYTE_BUDGET, buildLegacyLoaderHandoff, evaluateLegacyLoaderHandoffProgress } from './core/legacy-loader-handoff.mjs';
+export { PNG_SLICE_SCHEMA_VERSION, crc32, decodePng, encodePngRgba, cropRgba, isFullyTransparent, sliceAtlasGrid } from './core/png-slice.mjs';
+export { LEGACY_TEXTUREPACK_SCHEMA_VERSION, LEGACY_TEXTUREPACK_KIND, TERRAIN_TILE_MAP, ITEMS_TILE_MAP, detectLegacyTexturePack, convertLegacyTexturePack } from './core/legacy-texturepack.mjs';
+export { LEGACY_RESOURCEPACK_SCHEMA_VERSION, LEGACY_RESOURCEPACK_KIND, upgradeLegacyResourcePack } from './core/legacy-resourcepack.mjs';
+export { LEGACY_DATAPACK_SCHEMA_VERSION, LEGACY_DATAPACK_KIND, upgradeLegacyMcfunctionLine, upgradeLegacyDataPack } from './core/legacy-datapack.mjs';
+export { NBT_SCHEMA_VERSION, DEFAULT_MAX_NBT_BYTES, DEFAULT_MAX_NBT_DEPTH, NBT_TAG, parseNbt, serializeNbt, nbt } from './core/nbt.mjs';
+export { LEGACY_AUX_SCHEMA_VERSION, LEGACY_AUX_KIND, convertLegacySchematicToStructureNbt, extractCraftTweakerRecipes, extractKubeJsRecipes } from './core/legacy-aux-packs.mjs';
+export { LEGACY_SHADERPACK_SCHEMA_VERSION, LEGACY_SHADERPACK_KIND, detectLegacyShaderPack, modernizeLegacyGlsl120, upgradeLegacyBlockProperties, upgradeLegacyShaderPack } from './core/legacy-shaderpack.mjs';
+export { LEGACY_PACK_DISPATCH_SCHEMA_VERSION, LEGACY_PACK_KINDS, detectLegacyPackKind, createLegacyPackParityPlan, upgradeLegacyPack } from './core/legacy-pack-dispatch.mjs';
+export { LEGACY_PACK_HANDOFF_SCHEMA_VERSION, LEGACY_PACK_HANDOFF_KIND, DEFAULT_LEGACY_PACK_HANDOFF_BYTE_BUDGET, buildLegacyPackHandoff, evaluateLegacyPackHandoffProgress } from './core/legacy-pack-handoff.mjs';
+export { LEGACY_SHADER_HANDOFF_SCHEMA_VERSION, LEGACY_SHADER_HANDOFF_KIND, DEFAULT_LEGACY_SHADER_HANDOFF_BYTE_BUDGET, buildLegacyShaderHandoff, evaluateLegacyShaderHandoffProgress } from './core/legacy-shader-handoff.mjs';

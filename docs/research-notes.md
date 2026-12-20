@@ -853,3 +853,111 @@ mod loaders and server plugins under the default `replace-eol` policy):
   CLI/MCP parity; #264 (#363) `buildLegacyLoaderHandoff()`,
   `evaluateLegacyLoaderHandoffProgress()`, `legacy-loader-handoff-status`
   CLI/MCP parity and four-bucket gap-closing playbook.
+
+## Legacy Texture Pack & Historical Resource Pack Upgrader (Subsector #253)
+
+Completed deterministic pre-1.6 texture pack and 1.6-1.20.6 resource pack
+upgraders under the default `replace-eol` policy and fail-closed
+`evaluateTranspileGate()` licence checks:
+
+- Leaf #254 (#367): `src/core/png-slice.mjs` pure-JS 8-bit non-interlaced PNG
+  decoder/cropper/slicer/encoder using `node:zlib` only (all five scanline
+  filters, indexed `PLTE`+`tRNS`, CRC-32 validation, fail-closed rejection of
+  interlaced and non-8-bit PNGs) and `src/core/legacy-texturepack.mjs`
+  (`detectLegacyTexturePack()`, `convertLegacyTexturePack()`). Converts
+  `pack.txt` to `pack.mcmeta`, slices `terrain.png` and `gui/items.png` at
+  dynamic `width / 16` tile sizes, relocates legacy directories, and omits
+  scrapped EOL monoliths by default.
+- Leaf #255 (#368): `src/core/legacy-resourcepack.mjs`
+  (`upgradeLegacyResourcePack()`) for 1.6-1.20.6 resource packs. Performs
+  Flattening texture/model/blockstate renames, converts `.lang` to `.json` via
+  `upgradeLegacyLangFile()`, relocates `mcpatcher/` to `optifine/` with numeric
+  ID upgrades in `.properties`, slices 1.14 painting and 1.20.2 widget atlases,
+  chains into `migrateResourcePack()`, and adds `[OPTIFINE-REPO]` to
+  `docs/refs.md`.
+
+### Open gaps
+
+- Interlaced (Adam7) and non-8-bit PNGs fail closed with explicit diagnostics.
+- 1.15 double-chest and shulker UV inversion and custom nine-slice
+  `.png.mcmeta` GUI metadata require in-game visual verification.
+
+## Historical Data Pack, Pre-1.13 Functions & Auxiliary Converters (Subsector #256)
+
+Completed deterministic data pack, NBT `.schematic`, and declarative script
+converters under the default `replace-eol` policy:
+
+- Leaf #257 (#370): `src/core/legacy-datapack.mjs`
+  (`upgradeLegacyMcfunctionLine()`, `upgradeLegacyDataPack()`) for pre-1.13
+  world data and 1.13-1.20.6 data packs. Rewrites `/execute`, `detect`,
+  `/testfor`, `/testforblock`, `/replaceitem`, numeric block/item IDs, and
+  `item{NBT}` / `grass` syntax, upgrades `set_nbt` loot functions to
+  `set_components`, moves plural folders to singular target layouts, comments
+  unsupported `/stats` commands with warnings, and flags pre-1.18
+  `noise_settings` lacking `noise_router`.
+- Leaf #258 (#371): `src/core/nbt.mjs` bounded pure-JS big-endian NBT codec
+  (Tags 0-12, optional gzip via `node:zlib` with `maxOutputLength` cap) and
+  `src/core/legacy-aux-packs.mjs` (`convertLegacySchematicToStructureNbt()`,
+  `extractCraftTweakerRecipes()`, `extractKubeJsRecipes()`). Converts legacy
+  `.schematic` arrays to modern structure `.nbt` palettes and extracts
+  declarative `.zs` and KubeJS recipes/tags strictly as static data without
+  executing script inputs.
+
+### Open gaps
+
+- Imperative `.zs`/KubeJS statements, pre-1.18 custom `noise_settings`,
+  `/stats` commands, and legacy `.schematic` `TileEntities` are flagged for
+  AI-agent gap-closing handoff in subsector #259.
+
+## Legacy Shader Pack Upgrader & Unified CLI/MCP Integration (Subsector #259)
+
+Completed deterministic legacy shader pre-modernization, unified CLI/MCP
+dispatch, and token-budgeted AI-agent gap-closing handoff bundles:
+
+- Leaf #260 (#373): `src/core/legacy-shaderpack.mjs`
+  (`detectLegacyShaderPack()`, `modernizeLegacyGlsl120()`,
+  `upgradeLegacyBlockProperties()`, `upgradeLegacyShaderPack()`) upgrades GLSL
+  120/130 syntax, extracts `/* DRAWBUFFERS */` and `shadowMapResolution`
+  directives, flattens numeric `block.properties` IDs, and upgrades retired
+  Horizon Shader API `0.1` manifests to `0.2` with sRGB-to-linear advisories.
+- Leaf #261 (#374): `src/core/legacy-pack-dispatch.mjs`
+  (`detectLegacyPackKind()`, `upgradeLegacyPack()`,
+  `createLegacyPackParityPlan()`) wired to `upgrade-legacy-pack` in
+  `src/cli.mjs` and `upgrade_legacy_pack` in `src/mcp.mjs` with deep-equal JSON
+  output.
+- Leaf #265 (#375): `src/core/legacy-pack-handoff.mjs`
+  (`buildLegacyPackHandoff()`, `evaluateLegacyPackHandoffProgress()`) wired to
+  `pack-handoff-status` / `pack_handoff_status`.
+- Leaf #266 (#376): `src/core/legacy-shader-handoff.mjs`
+  (`buildLegacyShaderHandoff()`, `evaluateLegacyShaderHandoffProgress()`) wired
+  to `shader-handoff-status` / `shader_handoff_status`.
+
+### Open gaps
+
+- In-game visual verification (`HORIZON_STILL=1` and `horizon-ctl
+  screenshot-sequence`) and live `horizon-shader check` runs remain external
+  parity steps outside unit tests.
+
+## Legacy Resource, Data, Shader & Auxiliary Formats Epic (#252)
+
+Stack summary (deterministic pre-1.6 texture packs, 1.6-1.20.6 resource packs,
+pre-1.13/1.13-1.20.6 data packs, `.schematic`/`.zs`/KubeJS converters, GLSL 120
+and Shader API 0.1 pre-modernizer, unified CLI/MCP dispatch, and handoffs):
+
+- Subsector 4A (#253 / #369): #254 (#367) pure-JS PNG atlas slicer and pre-1.6
+  texture pack converter; #255 (#368) 1.6-1.20.6 resource pack upgrader with
+  Flattening paths, `.lang` to `.json`, `mcpatcher/` to `optifine/`, painting
+  and widget atlas splits, and `[OPTIFINE-REPO]` ref.
+- Subsector 4B (#256 / #372): #257 (#370) pre-1.13 and 1.13-1.20.6 data pack
+  and `.mcfunction` upgrader; #258 (#371) bounded pure-JS NBT codec and static
+  `.schematic`/`.zs`/KubeJS converters.
+- Subsector 4C (#259 / #377): #260 (#373) GLSL 120 and Shader API 0.1
+  pre-modernizer; #261 (#374) unified `upgrade-legacy-pack` CLI/MCP dispatch
+  and parity plan; #265 (#375) `LEGACY_PACK_HANDOFF.json` and
+  `pack-handoff-status`; #266 (#376) `LEGACY_SHADER_HANDOFF.json` and
+  `shader-handoff-status`.
+
+All four epics under Phase 4 roadmap (#222) are now implemented across PR
+stacks: #223 (multi-version upgrades), #233 (future Horizon `.hmod` upgrades),
+#243 (legacy mod loaders), and #252 (legacy packs, shaders, and auxiliary
+formats).

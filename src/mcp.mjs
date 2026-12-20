@@ -56,6 +56,9 @@ import {
   buildHmodModernizeHandoff,
   evaluateHmodModernizeProgress,
   evaluateLegacyLoaderHandoffProgress,
+  upgradeLegacyPack,
+  evaluateLegacyPackHandoffProgress,
+  evaluateLegacyShaderHandoffProgress,
   compareModProfiles,
   readJson,
 } from './core.mjs';
@@ -535,6 +538,52 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'shader_handoff_status',
+    description: 'Evaluate progress against a LEGACY_SHADER_HANDOFF.json bundle for a legacy shader workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handoffPath: { type: 'string', description: 'Path to LEGACY_SHADER_HANDOFF.json file.' },
+        workspaceDir: { type: 'string', description: 'Path to legacy shader workspace directory.' },
+      },
+      required: ['handoffPath', 'workspaceDir'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'pack_handoff_status',
+    description: 'Evaluate progress against a LEGACY_PACK_HANDOFF.json bundle for a legacy pack workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handoffPath: { type: 'string', description: 'Path to LEGACY_PACK_HANDOFF.json file.' },
+        workspaceDir: { type: 'string', description: 'Path to legacy pack workspace directory.' },
+      },
+      required: ['handoffPath', 'workspaceDir'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upgrade_legacy_pack',
+    description: 'Deterministically upgrade legacy texture packs, resource packs, data packs, shader packs, .schematic files, or extract declarative .zs/KubeJS recipes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to legacy pack directory, archive, .schematic, .zs, or .js file.' },
+        outDir: { type: 'string', description: 'External output directory path.' },
+        kind: { type: 'string', description: 'auto|texturepack|resourcepack|datapack|shaderpack|schematic|crafttweaker|kubejs' },
+        targetHorizon: { type: 'string', description: 'Optional explicit target Horizon/Minecraft version.' },
+        license: { type: 'string', description: 'Optional SPDX licence identifier.' },
+        usage: { type: 'string', description: 'personal or public for restrictive licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Acknowledge operator responsibility for restrictive licences.' },
+        writtenPermission: { type: 'string', description: 'Reference to written permission for public redistribution.' },
+        force: { type: 'boolean', description: 'Overwrite non-empty output directory.' },
+      },
+      required: ['input', 'outDir'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -936,6 +985,29 @@ async function callTool(name, args = {}) {
       const handoffPath = requireString(args, 'handoffPath');
       const workspaceDir = requireString(args, 'workspaceDir');
       return asText(evaluateLegacyLoaderHandoffProgress(handoffPath, workspaceDir));
+    }
+    case 'shader_handoff_status': {
+      const handoffPath = requireString(args, 'handoffPath');
+      const workspaceDir = requireString(args, 'workspaceDir');
+      return asText(evaluateLegacyShaderHandoffProgress(handoffPath, workspaceDir));
+    }
+    case 'pack_handoff_status': {
+      const handoffPath = requireString(args, 'handoffPath');
+      const workspaceDir = requireString(args, 'workspaceDir');
+      return asText(evaluateLegacyPackHandoffProgress(handoffPath, workspaceDir));
+    }
+    case 'upgrade_legacy_pack': {
+      const input = requireString(args, 'input');
+      const outDir = requireString(args, 'outDir');
+      return asText(upgradeLegacyPack(input, outDir, {
+        kind: args.kind ?? 'auto',
+        targetHorizon: args.targetHorizon,
+        license: args.license,
+        usage: args.usage,
+        acceptResponsibility: Boolean(args.acceptResponsibility),
+        writtenPermission: args.writtenPermission,
+        force: Boolean(args.force),
+      }));
     }
     default:
       throw new Error(`Unknown tool: ${name}`);
