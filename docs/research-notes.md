@@ -961,3 +961,36 @@ All four epics under Phase 4 roadmap (#222) are now implemented across PR
 stacks: #223 (multi-version upgrades), #233 (future Horizon `.hmod` upgrades),
 #243 (legacy mod loaders), and #252 (legacy packs, shaders, and auxiliary
 formats).
+
+## Phase 5.1 Zero-Dependency Fallbacks and Graceful Degradation Epic (#296)
+
+Stack summary (minimal Node.js 20+ host fallbacks across every pipeline with
+explicit partial-coverage and fail-closed reporting):
+
+- #300 (#380): added `fallbackReadiness` to `probeHorizonEnv()` and
+  `probeHorizonEnvToText()`, documented the zero-external-tool readiness matrix
+  in `docs/env-probe.md`, and added `test/zero-tool.test.mjs` covering offline
+  CLI commands, blocked external commands, and MCP parity with an empty `PATH`.
+- #301 (#381): added pure-JS `.class` metadata fallback (`classfile-metadata`,
+  `methodBodiesRecovered: false`) in `src/core/decompile.mjs` using
+  `parseClassMetadata()`, opted `src/core/transpile.mjs` into
+  `classfileFallback: true`, and preserved `evaluateDecompileGate()` and
+  default `blocked` behaviour.
+- #302 (#382): attached structured `fallback` summaries
+  (`unremapped-passthrough`, `symbolsVerified: false`, `missingTool`,
+  `preservedClasses`) to `remapModJar()` skip results for missing mappings,
+  remapper JARs, and JVM.
+- #303 (#383): standardized structured `fallback` diagnostics in
+  `src/core/java-ast.mjs` (`tree-sitter`), `src/core/shader-convert.mjs`
+  (`naga`), and `src/core/hshader.mjs` (`horizon-shader`) with CLI/MCP parity
+  for `shader check`.
+- #304 (#384): attached `fallback` (`builtin-upgrader`) to
+  `runHorizonDatapackUpgrade()` when `horizon-port-pack-cli` is absent and
+  verified blocked/offline zero-tool paths across build, launcher, search, and
+  resource pack budget validation.
+
+Open gaps preserved:
+
+- Pure-JS method-body recovery, mapping parsers, expanded AST grammars, GLSL/WGSL
+  static validation, and external oracle comparisons remain scoped to Phase 5.2
+  (`#297`).
