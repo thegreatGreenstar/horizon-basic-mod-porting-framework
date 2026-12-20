@@ -444,3 +444,15 @@ Completed in #291 (#204):
 - Open gap: automated GPU image-diff execution comparing Java Iris screenshots
   against Horizon `HORIZON_STILL=1` + `horizon-ctl screenshot-sequence` PNGs
   requires a GPU and signed-in Horizon client outside CI [HORIZON-SHADERS].
+
+## Shader Pack Epic (#196)
+
+Stack summary (all targeting Horizon Shader API `0.2`, pinned to
+`horizon-rust/horizon@73a9de5`):
+
+- Subsector 2A (#197 / #287): #198 (#285) refs, env probe, and pack inspector;
+  #199 (#286) `.hshader` validator and `horizon-shader` wrapper.
+- Subsector 2B (#200 / #290): #201 (#288) preprocessor and properties-to-TOML
+  converter; #202 (#289) GLSL-to-WGSL transpiler and optional `naga` backend.
+- Subsector 2C (#203 / #292): #204 (#291) CLI, MCP, synthetic fixtures, skills,
+  and fail-closed visual parity plan.
