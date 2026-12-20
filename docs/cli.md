@@ -438,3 +438,34 @@ Horizon run.
 JSON output is the `horizon-port-data-migration` document with
 `schemaVersion: 1`, `note`, `summary`, `migrated`, `carried`, `unmapped`,
 `outDir`, `reportPath`, `reportJsonPath` and `report`.
+
+## `shader <inspect|validate|convert|check|parity>`
+
+```sh
+horizon-port shader inspect <path> [--json]
+horizon-port shader validate <path> [--json]
+horizon-port shader convert <path> --out <dir> [--id <id>] [--usage personal|public] [--accept-responsibility] [--naga <path>] [--json]
+horizon-port shader check <path> [--horizon-shader <path>] [--json]
+horizon-port shader parity <path> [--json]
+```
+
+Inspect, validate, convert, compile-check, or build a fail-closed parity plan
+for an Iris/OptiFine GLSL `shaders/` pack or a Horizon Shader API 0.2
+`.hshader` package [HORIZON-SHADERS][HORIZON-SHADERS-API][HORIZON-SHADERS-REF]
+[HORIZON-SHADER-SPEC]. Every subcommand calls the same `src/core.mjs` functions
+as the MCP `shader` tool and returns matching JSON when `--json` is passed.
+
+- `inspect`: returns `{ inspection, classification }`.
+- `validate`: validates `horizon-shaders.toml` schema 1 (`api = "0.2"`),
+  stage dependencies, `HSHADER_LIMITS` caps, archive safety and WGSL static
+  lint rules. Exits `1` when invalid.
+- `convert`: enforces the fail-closed licence gate (`--usage`,
+  `--accept-responsibility`), expands `#include` graphs, generates
+  `horizon-shaders.toml`, translates stages to Horizon API 0.2 WGSL, writes
+  `SHADER_PORTING.md` and runs `validateHshaderLayout()`. Optionally invokes
+  `naga` when `--naga` or `HORIZON_NAGA_BIN` is provided.
+- `check`: runs `horizon-shader check --json` and returns `status: "blocked"`
+  when the binary is unavailable or times out (never upgrading blocked to pass).
+- `parity`: builds a `horizon-port-parity-plan` schema 1 document compatible
+  with `parity compare`, including `SHADER-CHK-001` and `SHADER-VIS-001`
+  (`HORIZON_STILL=1` + `horizon-ctl screenshot-sequence`).

@@ -11,6 +11,7 @@ import { inspectShaderPack } from './shader-inspect.mjs';
 import { convertShaderPropertiesToManifest, expandShaderIncludes, sanitizeWgslOptionId } from './shader-preprocess.mjs';
 import { comparePaths, executableOnPath, exists, readText, toPosix, walkFiles } from './shared.mjs';
 import { evaluateTranspileGate } from './transpile.mjs';
+import { planDigest } from './parity.mjs';
 
 export const SHADER_CONVERT_SCHEMA_VERSION = 1;
 export const SHADER_CONVERT_KIND = 'horizon-port-shader-conversion';
@@ -502,4 +503,103 @@ export function convertShaderPack(input, outDir, options = {}) {
   } finally {
     mat.cleanup();
   }
+}
+
+// Build a fail-closed Horizon parity plan for a shader pack, compatible with
+// validateParityPlan() and compareParity().
+export function createShaderParityPlan(inspection, conversion = null) {
+  const ins = inspection ?? { format: 'unknown', license: { tier: 'unknown', license: null }, options: { count: 0 }, properties: { block: 0 } };
+  const rows = [];
+
+  const isRestrictive = ins.license?.tier === 'unknown' || ins.license?.tier === 'all-rights-reserved';
+  rows.push({
+    id: 'SHADER-LIC-001',
+    category: 'licence',
+    mappingStatus: isRestrictive ? 'partial' : 'supported',
+    requirement: `Respect source shader pack licence tier (${ins.license?.tier ?? 'unknown'}).`,
+    horizonTarget: 'horizon-shaders.toml license & SHADER_PORTING.md gate',
+    verification: 'Verify evaluateTranspileGate() decision and PRIVATE-USE-ONLY banner when restrictive.',
+    originalEvidence: [ins.license?.source ? `licence source: ${ins.license.source}` : 'licence source: none'],
+  });
+
+  const apiValid = conversion?.layout ? Boolean(conversion.layout.valid) : ins.format === 'horizon-hshader';
+  rows.push({
+    id: 'SHADER-API-001',
+    category: 'manifest',
+    mappingStatus: apiValid ? 'supported' : 'partial',
+    requirement: 'Validate horizon-shaders.toml schema = 1 and api = "0.2" with clean WGSL static lint.',
+    horizonTarget: 'horizon-shaders.toml',
+    verification: 'Run validateHshaderLayout() and confirm valid: true with zero errors.',
+    originalEvidence: [`format: ${ins.format ?? 'unknown'}`],
+  });
+
+  const optCount = ins.options?.count ?? 0;
+  if (optCount > 0) {
+    rows.push({
+      id: 'SHADER-OPT-001',
+      category: 'options',
+      mappingStatus: 'supported',
+      requirement: `Preserve ${optCount} shader pack option(s) as WGSL override constants and [[options]] entries.`,
+      horizonTarget: '[[options]] / [[pages]]',
+      verification: 'Confirm every option is represented in horizon-shaders.toml and stage WGSL overrides.',
+      originalEvidence: [`options: ${optCount}`],
+    });
+  }
+
+  const matCount = ins.properties?.block ?? 0;
+  if (matCount > 0) {
+    rows.push({
+      id: 'SHADER-MAT-001',
+      category: 'materials',
+      mappingStatus: 'supported',
+      requirement: `Carry ${matCount} block/material mapping(s) into [[materials]] and [[tags]].`,
+      horizonTarget: '[[materials]] / [[tags]]',
+      verification: 'Confirm block.properties entries appear under [[materials]] within HSHADER_LIMITS.',
+      originalEvidence: [`block properties: ${matCount}`],
+    });
+  }
+
+  rows.push({
+    id: 'SHADER-CHK-001',
+    category: 'compile',
+    mappingStatus: 'partial',
+    requirement: 'Compile-check the converted .hshader package with horizon-shader check --json.',
+    horizonTarget: 'horizon-shader check --json',
+    verification: 'Run `horizon-port shader check <dir> --json` and record parsed.ok: true.',
+    originalEvidence: ['Horizon Shader API 0.2 compiler check'],
+  });
+
+  rows.push({
+    id: 'SHADER-VIS-001',
+    category: 'visual',
+    mappingStatus: 'partial',
+    requirement: 'Verify deterministic visual frame parity against the original pack.',
+    horizonTarget: 'HORIZON_STILL=1 + horizon-ctl screenshot-sequence',
+    verification: 'Run `HORIZON_STILL=1` with `horizon-ctl screenshot-sequence <frames> <step_ms> <out.png>` and compare scenes.',
+    originalEvidence: ['docs/shaders.md deterministic screenshot-sequence'],
+  });
+
+  const byMappingStatus = { supported: 0, partial: 0, unsupported: 0 };
+  for (const row of rows) byMappingStatus[row.mappingStatus] += 1;
+
+  const plan = {
+    schemaVersion: 1,
+    kind: 'horizon-port-parity-plan',
+    mod: {
+      id: conversion?.manifest?.id ?? ins.id ?? null,
+      name: conversion?.manifest?.name ?? ins.name ?? null,
+      version: conversion?.manifest?.version ?? ins.version ?? null,
+      loader: ins.format ?? 'unknown',
+      license: ins.license?.license ?? null,
+      manifest: ins.format === 'horizon-hshader' ? 'horizon-shaders.toml' : (ins.format === 'iris-optifine' ? 'shaders/' : null),
+    },
+    classification: apiValid ? 'Works' : (ins.format === 'unknown' ? "Doesn't-run" : 'Partly'),
+    rows,
+    summary: {
+      total: rows.length,
+      byMappingStatus,
+    },
+  };
+  plan.planDigest = planDigest(plan);
+  return plan;
 }
