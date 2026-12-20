@@ -538,7 +538,8 @@
       "children": [
         59,
         62,
-        79
+        79,
+        151
       ]
     },
     "sub-9-1": {
@@ -715,6 +716,132 @@
       "title": "Task 9.3.2: Probe native-to-wasm feasibility and write the conversion brief",
       "kind": "leaf",
       "parentKey": "sub-9-3",
+      "children": []
+    },
+    "sub-9-4": {
+      "number": 151,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/151",
+      "title": "Subsector 9.4: Round-trip conversion proof (very late)",
+      "kind": "subsector",
+      "parentKey": "sector-9",
+      "children": [
+        152,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164
+      ]
+    },
+    "task-9-4-1": {
+      "number": 152,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/152",
+      "title": "Task 9.4.1: Fix the round-trip matrix and the deterministic equivalence oracle",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-2": {
+      "number": 153,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/153",
+      "title": "Task 9.4.2: Round trip a Java JAR via native Horizon and back to a Java JAR",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-3": {
+      "number": 154,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/154",
+      "title": "Task 9.4.3: Round trip a Java JAR via wasm Horizon and back to a Java JAR",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-4": {
+      "number": 155,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/155",
+      "title": "Task 9.4.4: Round trip a content-only .hmod via native Horizon and back to content-only",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-5": {
+      "number": 156,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/156",
+      "title": "Task 9.4.5: Round trip a content-only .hmod via wasm Horizon and back to content-only",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-6": {
+      "number": 157,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/157",
+      "title": "Task 9.4.6: Round trip a native .hmod via wasm Horizon and back to native",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-7": {
+      "number": 158,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/158",
+      "title": "Task 9.4.7: Round trip a wasm .hmod via native Horizon and back to wasm",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-8": {
+      "number": 159,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/159",
+      "title": "Task 9.4.8: Round trip native crate source via a wasm .hmod and back to crate source",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-9": {
+      "number": 160,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/160",
+      "title": "Task 9.4.9: Round trip mod.wasm via a native .hmod and back to mod.wasm",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-10": {
+      "number": 161,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/161",
+      "title": "Task 9.4.10: Round trip the P2 AppleSkin pilot past the first pilot",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-11": {
+      "number": 162,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/162",
+      "title": "Task 9.4.11: Round trip the P3 Comforts pilot past the first pilot",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-12": {
+      "number": 163,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/163",
+      "title": "Task 9.4.12: Round trip the P4 Farmer's Delight pilot past the first pilot",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
+      "children": []
+    },
+    "task-9-4-13": {
+      "number": 164,
+      "url": "https://github.com/thegreatGreenstar/horizon-basic-mod-porting-framework/issues/164",
+      "title": "Task 9.4.13: Consolidate the round-trip matrix into the final evidence record",
+      "kind": "leaf",
+      "parentKey": "sub-9-4",
       "children": []
     }
   }

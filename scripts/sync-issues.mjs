@@ -104,12 +104,17 @@ function gh(args, { allowFail = false, input } = {}) {
   return { ok: true, stdout: res.stdout, status: res.status };
 }
 
+export function parseRepoSlug(url) {
+  const match = String(url || '').trim().match(/(?:github\.com|github-read|github-write)[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?$/);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
 function repoSlug() {
   const res = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: ROOT, encoding: 'utf8' });
   const url = (res.stdout || '').trim();
-  const match = url.match(/github\.com[:/]([^/]+)\/([^/.]+)(?:\.git)?$/);
-  if (!match) throw new Error(`Could not derive owner/repo from remote: ${url}`);
-  return `${match[1]}/${match[2]}`;
+  const slug = parseRepoSlug(url);
+  if (!slug) throw new Error(`Could not derive owner/repo from remote: ${url}`);
+  return slug;
 }
 
 function parsePagedJson(text) {
