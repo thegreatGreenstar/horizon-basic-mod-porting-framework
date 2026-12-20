@@ -11,7 +11,11 @@ and `docs/upstream.md`. Use `horizon-port transpile` (default-on for permissive
 and copyleft mods, `--opt-out` for clean-room scaffolding only) to mechanically
 convert supported content, data packs, constants, enums, records, configs, pure
 helpers, registries, commands, networking and verified Horizon hook bindings,
-then finish any remaining items in `PORTING.md` against Horizon APIs.
+then finish any remaining items in `PORTING.md` against Horizon APIs. For
+single-command orchestration including bounded `cargo check` auto-fixing,
+`HANDOFF.json` and initial mechanical evidence (with runtime rows kept
+`PENDING`), run `horizon-port auto-port <path> --out <work-dir>` (or MCP
+`auto_port`).
 
 All files created by this skill belong to an external port workspace outside
 this framework repository. Never commit a ported mod, `.hmod`, extracted mod
