@@ -75,6 +75,7 @@ import {
   evaluateHmodModernizeProgress,
   evaluateLegacyLoaderHandoffProgress,
   upgradeLegacyPack,
+  evaluateLegacyPackHandoffProgress,
   compareModProfiles,
   modProfileCompareToText,
   readJson,
@@ -175,6 +176,7 @@ Commands:
       Compare two Horizon /modprofile Marker Table JSON files.
   modernize-handoff-status <handoff.json> <workspace-dir> [--json]
   legacy-loader-handoff-status <handoff.json> <workspace-dir> [--json]
+  pack-handoff-status <handoff.json> <workspace-dir> [--json]
   upgrade-legacy-pack <input> --out <dir> [--kind auto|texturepack|resourcepack|datapack|shaderpack|schematic|crafttweaker|kubejs] [--target-horizon <ver>] [--license <spdx>] [--usage personal|public] [--accept-responsibility] [--force] [--json]
       Evaluate progress against a MODERNIZE_HANDOFF.json bundle.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
@@ -1039,6 +1041,17 @@ async function run(argv) {
     if (flags.has('json')) emitJson(result);
     else {
       process.stdout.write(`legacy-loader-handoff-status: layoutValid=${result.layoutValid} remaining=${result.remainingItemsCount} parityAchieved=${result.parityAchieved}\n`);
+    }
+    return;
+  }
+
+  if (command === 'pack-handoff-status') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    if (positional.length !== 2) throw new UsageError('pack-handoff-status: expected <handoff.json> <workspace-dir>');
+    const result = evaluateLegacyPackHandoffProgress(positional[0], positional[1]);
+    if (flags.has('json')) emitJson(result);
+    else {
+      process.stdout.write(`pack-handoff-status: remaining=${result.remainingItemsCount} parityAchieved=${result.parityAchieved}\n`);
     }
     return;
   }

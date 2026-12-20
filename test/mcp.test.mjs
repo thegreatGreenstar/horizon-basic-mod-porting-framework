@@ -250,7 +250,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack', 'datapack', 'upgrade_mc', 'audit_hmod_upgrade', 'upgrade_hmod', 'compare_modprofile', 'modernize_handoff_status', 'legacy_loader_handoff_status', 'upgrade_legacy_pack']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack', 'datapack', 'upgrade_mc', 'audit_hmod_upgrade', 'upgrade_hmod', 'compare_modprofile', 'modernize_handoff_status', 'legacy_loader_handoff_status', 'pack_handoff_status', 'upgrade_legacy_pack']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);

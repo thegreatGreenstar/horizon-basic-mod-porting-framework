@@ -57,6 +57,7 @@ import {
   evaluateHmodModernizeProgress,
   evaluateLegacyLoaderHandoffProgress,
   upgradeLegacyPack,
+  evaluateLegacyPackHandoffProgress,
   compareModProfiles,
   readJson,
 } from './core.mjs';
@@ -537,6 +538,19 @@ const TOOLS = [
     },
   },
   {
+    name: 'pack_handoff_status',
+    description: 'Evaluate progress against a LEGACY_PACK_HANDOFF.json bundle for a legacy pack workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handoffPath: { type: 'string', description: 'Path to LEGACY_PACK_HANDOFF.json file.' },
+        workspaceDir: { type: 'string', description: 'Path to legacy pack workspace directory.' },
+      },
+      required: ['handoffPath', 'workspaceDir'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'upgrade_legacy_pack',
     description: 'Deterministically upgrade legacy texture packs, resource packs, data packs, shader packs, .schematic files, or extract declarative .zs/KubeJS recipes.',
     inputSchema: {
@@ -957,6 +971,11 @@ async function callTool(name, args = {}) {
       const handoffPath = requireString(args, 'handoffPath');
       const workspaceDir = requireString(args, 'workspaceDir');
       return asText(evaluateLegacyLoaderHandoffProgress(handoffPath, workspaceDir));
+    }
+    case 'pack_handoff_status': {
+      const handoffPath = requireString(args, 'handoffPath');
+      const workspaceDir = requireString(args, 'workspaceDir');
+      return asText(evaluateLegacyPackHandoffProgress(handoffPath, workspaceDir));
     }
     case 'upgrade_legacy_pack': {
       const input = requireString(args, 'input');
