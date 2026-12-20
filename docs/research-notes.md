@@ -475,3 +475,21 @@ Completed in #311 (#207) and #312 (#208), pinned to
   hints), the `96`-block emissive cap honoring `emissive.properties`,
   `*.png.mcmeta` checks, overlay format overlap detection, and optional `ffprobe`
   duration confirmation.
+
+## Resource Pack Subsector 3B (#209)
+
+Completed in #314 (#210) and #315 (#211):
+
+- `migrateResourcePack()` deterministically upgrades `pack.mcmeta`, converts
+  legacy `models/item/*.json` `overrides` into `assets/<ns>/items/*.json`
+  (`range_dispatch` / `condition`), migrates vanilla
+  `textures/models/armor/*_layer_{1,2}.png` into `equipment/` while keeping
+  `optifine/cit/` armor layer names intact, supports opt-in
+  `--auto-stream-sounds`, preserves Polytone/OptiFine files with diagnostics,
+  enforces `evaluateTranspileGate()`, and writes `RESOURCEPACK_PORTING.md`.
+- `auditResourcePackShaders()` inventories `shaders/core/`, `shaders/include/`,
+  `shaders/post/`, `post_effect/*.json` and `polytone/shader_modifiers/`,
+  resolves `#moj_import`/`#include` (including `polytone_globals.glsl`), flags
+  unsupported core shader targets and legacy GLSL 120 constructs, records OIT
+  and `blend = "linear"` caveats, and runs optional `naga`/`glslangValidator`
+  checks when available.
