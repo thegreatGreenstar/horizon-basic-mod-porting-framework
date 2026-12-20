@@ -211,3 +211,13 @@ compatibility verdict, hard audio/texture/emissive caps, `villager.hat` and GUI
 [HORIZON-RESOURCE-PACKS]. Modpack triage (`triageModpack()`) also summarizes
 bundled `resourcepacks/` and `overrides/resourcepacks/` entries.
 
+## Data packs
+
+For a standalone data pack directory or `.zip` archive (`pack.mcmeta` + `data/`
+without a mod manifest), run `horizon-port datapack inspect <path> --json` (or
+MCP `datapack` with `action: "inspect"`). Check the detected licence tier
+(defaulting conservatively to `unknown`), unsupported `world_preset` entries,
+plural directory renames, 26.2-era worldgen files, and `.mcfunction` paths
+[HORIZON-DATAPACK-UPGRADE]. Modpack triage (`triageModpack()`) also summarizes
+bundled `datapacks/` and `overrides/datapacks/` entries.
+

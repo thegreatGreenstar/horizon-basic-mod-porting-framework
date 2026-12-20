@@ -904,6 +904,41 @@ test('resourcepack CLI subcommands inspect, validate, migrate and build parity p
   assert.equal(runCli(['resourcepack', 'migrate', sampleFixture]).status, 2);
 });
 
+test('datapack CLI subcommands inspect, upgrade, package and build parity plans (#221)', (t) => {
+  const dir = tempDir(t);
+  const dpFixture = path.join(ROOT, 'test', 'fixtures', 'datapacks', 'legacy-26-2');
+
+  const ins = runJson(['datapack', 'inspect', dpFixture, '--json']);
+  assert.equal(ins.inspection.isStandaloneDataPack, true);
+  assert.equal(ins.classification.label, 'Partly');
+
+  const upDir = path.join(dir, 'upgraded');
+  const up = runJson(['datapack', 'upgrade', dpFixture, '--out', upDir, '--json']);
+  assert.equal(up.status, 'upgraded');
+  assert.ok(fs.existsSync(path.join(upDir, 'DATAPACK_UPGRADE.md')));
+  assert.ok(fs.existsSync(path.join(upDir, 'data', 'sample_dp', 'function', 'tick.mcfunction')));
+  assert.ok(fs.existsSync(path.join(upDir, 'data', 'sample_dp', 'recipe', 'stick.json')));
+
+  const pkgDir = path.join(dir, 'packaged');
+  const pkg = runJson(['datapack', 'package', upDir, '--out', pkgDir, '--json']);
+  assert.equal(pkg.status, 'packaged');
+  assert.equal(pkg.layout.valid, true);
+  assert.ok(fs.existsSync(path.join(pkgDir, 'horizon-mod.toml')));
+
+  const plan = runJson(['datapack', 'parity', dpFixture, '--json']);
+  assert.equal(plan.kind, 'horizon-port-parity-plan');
+  assert.ok(plan.rows.some((r) => r.id === 'dp-server-fidelity'));
+
+  const cliBlocked = runCli(['datapack', 'upgrade', dpFixture, '--out', path.join(dir, 'cli-out'), '--backend', 'horizon-cli', '--json'], {
+    env: { ...process.env, PATH: '' },
+  });
+  assert.equal(cliBlocked.status, 1);
+  assert.equal(JSON.parse(cliBlocked.stdout).status, 'blocked');
+
+  assert.equal(runCli(['datapack']).status, 2);
+  assert.equal(runCli(['datapack', 'bogus', dpFixture]).status, 2);
+  assert.equal(runCli(['datapack', 'upgrade', dpFixture]).status, 2);
+  assert.equal(runCli(['datapack', 'package', upDir]).status, 2);
 test('upgrade-mc CLI upgrades synthetic legacy mod, emits era-delta parity rows, and blocks restrictive licences (#232)', (t) => {
   const dir = tempDir(t);
   const legacyMod = path.join(dir, 'legacy-1-12-2');
