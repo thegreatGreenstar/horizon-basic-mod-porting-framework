@@ -144,6 +144,12 @@ import {
   SHADER_INCLUDE_MAX_DEPTH,
   inspectShaderPack,
   classifyShaderPack,
+  HSHADER_LAYOUT_SCHEMA_VERSION,
+  HSHADER_LAYOUT_KIND,
+  HSHADER_LIMITS,
+  validateHshaderLayout,
+  hshaderLayoutToText,
+  runHorizonShaderCommand,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -6293,6 +6299,119 @@ test('inspectShaderPack and classifyShaderPack handle Horizon .hshader and unkno
   const unkIns = inspectShaderPack(unknownDir);
   assert.equal(unkIns.format, 'unknown');
   assert.equal(classifyShaderPack(unkIns).label, "Doesn't-run");
+});
+
+test('validateHshaderLayout validates API 0.2 rules, limits, and WGSL static lint', (t) => {
+  const dir = tempDir(t);
+  const validDir = path.join(dir, 'valid');
+  fs.mkdirSync(validDir, { recursive: true });
+  fs.writeFileSync(path.join(validDir, 'horizon-shaders.toml'), [
+    'schema = 1',
+    'id = "valid_sky"',
+    'version = "1.0.0"',
+    'api = "0.2"',
+    '',
+    '[sky]',
+    'file = "sky.wgsl"',
+    '',
+    '[[materials]]',
+    'id = 1',
+  ].join('\n'));
+  fs.writeFileSync(path.join(validDir, 'sky.wgsl'), 'fn sky(input: SkyInput) -> vec3<f32> { return input.sky_color; }\n');
+
+  const ok = validateHshaderLayout(validDir);
+  assert.equal(ok.schemaVersion, HSHADER_LAYOUT_SCHEMA_VERSION);
+  assert.equal(ok.kind, HSHADER_LAYOUT_KIND);
+  assert.equal(ok.valid, true);
+  assert.equal(ok.errors.length, 0);
+  assert.equal(HSHADER_LIMITS.maxPostPasses, 40);
+  assert.equal(HSHADER_LIMITS.maxOptions, 128);
+  assert.match(hshaderLayoutToText(ok), /VALID/);
+
+  // Retired API 0.1 + missing stages + [vertex] without [material] + [frame] bt2020 without linear + WGSL violations
+  const badDir = path.join(dir, 'bad');
+  fs.mkdirSync(badDir, { recursive: true });
+  fs.writeFileSync(path.join(badDir, 'horizon-shaders.toml'), [
+    'schema = 1',
+    'id = "Bad-Id"',
+    'api = "0.1"',
+    '',
+    '[vertex]',
+    'file = "vert.wgsl"',
+    '',
+    '[frame]',
+    'primaries = "bt2020"',
+    'blend = "srgb"',
+    '',
+    '[[post]]',
+    'file = "post.wgsl"',
+    'output = "hdr"',
+    '',
+    '[[materials]]',
+    'id = 0',
+  ].join('\n'));
+  fs.writeFileSync(path.join(badDir, 'vert.wgsl'), '@group(0) @binding(0) var<uniform> u: f32;\n@vertex fn vs() -> vec4<f32> { let horizon_x = PostInput(0.0); return vec4<f32>(horizon_x); }\n');
+  fs.writeFileSync(path.join(badDir, 'post.wgsl'), 'fn post(p: PostInput) -> vec3<f32> { return p.color; }\n');
+
+  const bad = validateHshaderLayout(badDir);
+  assert.equal(bad.valid, false);
+  const codes = new Set(bad.errors.map((e) => e.code));
+  assert.ok(codes.has('invalid_id'));
+  assert.ok(codes.has('retired_api_version'));
+  assert.ok(codes.has('vertex_requires_material'));
+  assert.ok(codes.has('bt2020_requires_linear_blend'));
+  assert.ok(codes.has('post_last_output_forbidden'));
+  assert.ok(codes.has('invalid_material_id'));
+  assert.ok(codes.has('wgsl_forbidden_group'));
+  assert.ok(codes.has('wgsl_forbidden_binding'));
+  assert.ok(codes.has('wgsl_forbidden_entrypoint'));
+  assert.ok(codes.has('wgsl_reserved_prefix'));
+  assert.ok(codes.has('wgsl_engine_struct_ctor'));
+  assert.ok(bad.warnings.some((w) => w.code === 'bt2020_not_served'));
+
+  // Missing stages and cap overflow
+  const capDir = path.join(dir, 'cap');
+  fs.mkdirSync(capDir, { recursive: true });
+  const manyOptions = Array.from({ length: HSHADER_LIMITS.maxOptions + 1 }, (_, i) => `[[options]]\nname = "opt_${i}"`).join('\n');
+  fs.writeFileSync(path.join(capDir, 'horizon-shaders.toml'), `schema = 1\nid = "cap_test"\napi = "0.2"\n${manyOptions}\n`);
+  const capRes = validateHshaderLayout(capDir);
+  assert.equal(capRes.valid, false);
+  assert.ok(capRes.errors.some((e) => e.code === 'missing_stages'));
+  assert.ok(capRes.errors.some((e) => e.code === 'cap_exceeded_options'));
+});
+
+test('runHorizonShaderCommand handles passed, failed, and blocked mock horizon-shader', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('mock horizon-shader scripts use a POSIX shebang');
+    return;
+  }
+  const dir = tempDir(t);
+  const target = path.join(dir, 'pack');
+  fs.mkdirSync(target, { recursive: true });
+
+  // Blocked when missing
+  const blocked = runHorizonShaderCommand('check', target, { env: { PATH: '' } });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.parsed, null);
+
+  // Mock pass
+  const passBin = path.join(dir, 'horizon-shader-pass');
+  fs.writeFileSync(passBin, `#!/bin/sh\necho '{"ok":true,"id":"demo","version":"1.0.0","api":"0.2","sha256":"abc123","stages":["sky"],"problems":[]}'\n`, { mode: 0o755 });
+  const passed = runHorizonShaderCommand('check', target, { horizonShaderBin: passBin });
+  assert.equal(passed.status, 'passed');
+  assert.equal(passed.parsed?.ok, true);
+  assert.equal(passed.parsed?.id, 'demo');
+  assert.equal(passed.parsed?.sha256, 'abc123');
+
+  // Mock fail
+  const failBin = path.join(dir, 'horizon-shader-fail');
+  fs.writeFileSync(failBin, `#!/bin/sh\necho '{"ok":false,"id":"demo","version":"1.0.0","api":"0.2","sha256":null,"stages":[],"problems":[{"message":"syntax error"}]}'\nexit 1\n`, { mode: 0o755 });
+  const failed = runHorizonShaderCommand('check', target, { horizonShaderBin: failBin });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.parsed?.ok, false);
+  assert.equal(failed.parsed?.problems.length, 1);
+
+  assert.throws(() => runHorizonShaderCommand('bogus', target), /Unsupported horizon-shader action/);
 });
 
 
