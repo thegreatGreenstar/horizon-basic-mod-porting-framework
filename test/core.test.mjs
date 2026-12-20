@@ -147,9 +147,15 @@ import {
   RESOURCEPACK_SCHEMA_VERSION,
   RESOURCEPACK_INSPECTION_KIND,
   RESOURCEPACK_CLASSIFICATION_KIND,
+  RESOURCEPACK_BUDGET_KIND,
+  RESOURCEPACK_LIMITS,
   HORIZON_RESOURCEPACK_COMPATIBILITY,
   inspectResourcePack,
   classifyResourcePack,
+  checkResourcePackPath,
+  readPngDimensions,
+  readOggVorbisInfo,
+  validateResourcePackBudgets,
   HSHADER_LAYOUT_SCHEMA_VERSION,
   HSHADER_LAYOUT_KIND,
   HSHADER_LIMITS,
@@ -6729,6 +6735,141 @@ test('inspectResourcePack and classifyResourcePack handle vanilla 1.21/26.3, Pol
   assert.equal(badIns.mcmeta.valid, false);
   assert.match(badIns.mcmeta.error, /Malformed pack\.mcmeta JSON/);
   assert.equal(classifyResourcePack(badIns).verdict, "Doesn't-run");
+});
+
+function makeSyntheticPng(width, height) {
+  const buf = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  buf[24] = 8;
+  buf[25] = 6;
+  return buf;
+}
+
+function makeSyntheticOgg(channels, sampleRate, totalSamples, serial = 1) {
+  // Page 1: Vorbis identification header (30 bytes)
+  const id = Buffer.alloc(30);
+  id[0] = 0x01;
+  id.write('vorbis', 1, 'ascii');
+  id.writeUInt32LE(0, 7);
+  id[11] = channels;
+  id.writeUInt32LE(sampleRate, 12);
+  const page1 = Buffer.alloc(27 + 1 + id.length);
+  page1.write('OggS', 0, 'ascii');
+  page1[5] = 0x02; // BOS
+  page1.writeBigInt64LE(0n, 6);
+  page1.writeUInt32LE(serial, 14);
+  page1[26] = 1;
+  page1[27] = id.length;
+  id.copy(page1, 28);
+
+  // Page 2: EOS page with granule position
+  const page2 = Buffer.alloc(27 + 1 + 4);
+  page2.write('OggS', 0, 'ascii');
+  page2[5] = 0x04; // EOS
+  page2.writeBigInt64LE(BigInt(totalSamples), 6);
+  page2.writeUInt32LE(serial, 14);
+  page2[26] = 1;
+  page2[27] = 4;
+  return Buffer.concat([page1, page2]);
+}
+
+test('validateResourcePackBudgets enforces paths, PNG/Ogg limits, 96 emissives, mcmeta and overlays (#208)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-208-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const writeFile = (root, rel, content) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+
+  // Path safety helpers
+  assert.deepEqual(checkResourcePackPath('assets/minecraft/textures/block/stone.png'), []);
+  assert.ok(checkResourcePackPath('assets/minecraft/CON.png').some((m) => m.includes('Windows reserved')));
+  assert.ok(checkResourcePackPath('assets/minecraft/bad./file.png').some((m) => m.includes('trailing dot')));
+
+  // PNG and Ogg readers
+  const pngOk = readPngDimensions(makeSyntheticPng(1024, 512));
+  assert.equal(pngOk.ok, true);
+  assert.equal(pngOk.width, 1024);
+  assert.equal(pngOk.height, 512);
+  assert.equal(readPngDimensions(Buffer.from('nope')).ok, false);
+
+  const oggShort = makeSyntheticOgg(1, 44100, 44100 * 10);
+  const oggInfo = readOggVorbisInfo(oggShort);
+  assert.equal(oggInfo.ok, true);
+  assert.equal(oggInfo.durationSeconds, 10);
+  assert.equal(readOggVorbisInfo(Buffer.from('nope')).ok, false);
+
+  // Under-limit valid pack
+  const cleanDir = path.join(dir, 'clean');
+  writeFile(cleanDir, 'pack.mcmeta', JSON.stringify({ pack: { pack_format: 55, description: 'Clean pack' } }));
+  writeFile(cleanDir, 'pack.png', makeSyntheticPng(64, 64));
+  writeFile(cleanDir, 'assets/minecraft/textures/entity/equipment/humanoid/ruby.png', makeSyntheticPng(64, 32));
+  writeFile(cleanDir, 'assets/minecraft/sounds/click.ogg', oggShort);
+  const cleanRes = validateResourcePackBudgets(cleanDir);
+  assert.equal(cleanRes.kind, RESOURCEPACK_BUDGET_KIND);
+  assert.equal(cleanRes.status, 'passed');
+  assert.equal(cleanRes.valid, true);
+  assert.equal(cleanRes.errors.length, 0);
+  assert.equal(cleanRes.warnings.length, 0);
+
+  // Over-limit pack: >90s non-stream sound (with stream hint), >1024x512 armor PNG, 97 emissive textures,
+  // corrupt PNG, overlay overlap, villager.hat warning, Windows reserved name
+  const badDir = path.join(dir, 'bad');
+  writeFile(badDir, 'pack.mcmeta', JSON.stringify({
+    pack: { pack_format: 55, description: 'Over-limit pack' },
+    overlays: { entries: [
+      { directory: 'ov_a', formats: [50, 60] },
+      { directory: 'ov_b', formats: [55, 70] },
+    ] },
+  }));
+  writeFile(badDir, 'assets/minecraft/sounds.json', JSON.stringify({
+    'custom.music': { sounds: [{ name: 'minecraft:music/long' }] },
+  }));
+  writeFile(badDir, 'assets/minecraft/sounds/music/long.ogg', makeSyntheticOgg(1, 44100, 44100 * 120));
+  writeFile(badDir, 'assets/minecraft/textures/models/armor/giant_layer_1.png', makeSyntheticPng(2048, 1024));
+  writeFile(badDir, 'assets/minecraft/optifine/cem/bad.png', Buffer.from('not-a-png'));
+  writeFile(badDir, 'assets/minecraft/optifine/emissive.properties', 'suffix.emissive=_glow\n');
+  for (let i = 0; i < RESOURCEPACK_LIMITS.emissiveBlockMaxCount + 1; i += 1) {
+    writeFile(badDir, `assets/minecraft/textures/block/b${i}_glow.png`, 'x');
+  }
+  writeFile(badDir, 'assets/minecraft/textures/entity/villager.png.mcmeta', JSON.stringify({ villager: { hat: 'full' } }));
+  writeFile(badDir, 'assets/minecraft/AUX.txt', 'reserved');
+
+  const badRes1 = validateResourcePackBudgets(badDir);
+  const badRes2 = validateResourcePackBudgets(badDir);
+  assert.deepEqual(badRes1, badRes2);
+  assert.equal(badRes1.status, 'failed');
+  assert.equal(badRes1.valid, false);
+  assert.ok(badRes1.errors.some((e) => e.code === 'corrupt-png'));
+  assert.ok(badRes1.errors.some((e) => e.code === 'unsafe-path'));
+  assert.ok(badRes1.warnings.some((w) => w.code === 'sound-effect-budget-exceeded'));
+  assert.ok(badRes1.hints.some((h) => h.code === 'suggest-stream-true'));
+  assert.ok(badRes1.warnings.some((w) => w.code === 'armor-cem-texture-oversized'));
+  assert.ok(badRes1.warnings.some((w) => w.code === 'emissive-cap-exceeded'));
+  assert.ok(badRes1.warnings.some((w) => w.code === 'unsupported-villager-hat'));
+  assert.ok(badRes1.warnings.some((w) => w.code === 'overlay-format-overlap'));
+
+  // Optional ffprobe duration confirmation hook
+  if (process.platform !== 'win32') {
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const ffprobe = path.join(binDir, 'ffprobe');
+    fs.writeFileSync(ffprobe, '#!/bin/sh\necho 95.5\n');
+    fs.chmodSync(ffprobe, 0o755);
+    const probed = validateResourcePackBudgets(cleanDir, {
+      useFfprobe: true,
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ''}` },
+    });
+    assert.equal(probed.checkedSounds[0].durationSource, 'ffprobe');
+    assert.equal(probed.checkedSounds[0].durationSeconds, 95.5);
+    assert.ok(probed.warnings.some((w) => w.code === 'sound-effect-budget-exceeded'));
+  }
 });
 
 
