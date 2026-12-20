@@ -188,6 +188,15 @@ import {
   planVersionUpgradeHops,
   isStableVersion,
   compareMcVersions,
+  MAPPINGS_PARSER_SCHEMA_VERSION,
+  MAPPING_PROVENANCE_TAGS,
+  parseSrgMappings,
+  parseTsrgMappings,
+  parseTinyMappings,
+  parseProguardMappings,
+  parseMcpCsvMappings,
+  mergeSymbolIndexes,
+  remapSourceSymbols,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2542,10 +2551,10 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
     'available', 'configured', 'grammarDirConfigured', 'grammarDirExists', 'grammarDirLabel', 'label', 'version',
   ]);
   assert.deepEqual(Object.keys(probe.decompile).sort(), [
-    'availableBackends', 'jars', 'javaMajor', 'javaRaw', 'javapAvailable', 'remapperReady', 'vineflowerJavaOk',
+    'availableBackends', 'jars', 'javaMajor', 'javaRaw', 'javapAvailable', 'mappingsPath', 'remapperReady', 'vineflowerJavaOk',
   ]);
   assert.deepEqual(Object.keys(probe.decompile.jars).sort(), [
-    'cfr', 'decompiler', 'remapper', 'vineflower',
+    'cfr', 'decompiler', 'remapper', 'specialSource', 'vineflower',
   ]);
   for (const entry of Object.values(probe.decompile.jars)) {
     assert.deepEqual(Object.keys(entry).sort(), ['backend', 'configured', 'exists', 'label']);
@@ -5481,7 +5490,7 @@ test('remap exports keep documented values and immutability', () => {
   assert.equal(REMAP_SCHEMA_VERSION, 1);
   assert.equal(REMAP_KIND, 'horizon-port-remap');
   assert.ok(Object.isFrozen(REMAP_BACKENDS));
-  assert.deepEqual(REMAP_BACKENDS, ['auto', 'tiny-remapper', 'art']);
+  assert.deepEqual(REMAP_BACKENDS, ['auto', 'tiny-remapper', 'art', 'specialsource']);
   assert.ok(Object.isFrozen(REMAP_LIMITS));
   assert.ok(REMAP_LIMITS.timeoutMs > 0);
   assert.ok(REMAP_LIMITS.maxHeapMb > 0);
@@ -7172,6 +7181,112 @@ test('inspectMod records bytecode classfileVersion min/max on synthetic jar (#22
 
   const inspection = inspectMod(jarPath);
   assert.deepEqual(inspection.classes.bytecode.classfileVersion, { min: 51, max: 52 });
+});
+
+test('mappings-parser parses SRG, TSRG, Tiny v1/v2, ProGuard, and MCP CSV deterministically (#226)', () => {
+  assert.equal(MAPPINGS_PARSER_SCHEMA_VERSION, 1);
+
+  const srg = parseSrgMappings([
+    'CL: net/minecraft/block/Block net/minecraft/world/level/block/Block',
+    'FD: net/minecraft/block/Block/field_149758_A net/minecraft/block/Block/lightOpacity',
+    'MD: net/minecraft/block/Block/func_149688_o (Lnet/minecraft/state/IBlockState;)Lnet/minecraft/Material; net/minecraft/block/Block/getMaterial (Lnet/minecraft/state/IBlockState;)Lnet/minecraft/Material;',
+  ].join('\n'));
+  assert.equal(srg.provenance, MAPPING_PROVENANCE_TAGS.srg);
+  assert.equal(srg.classes['net/minecraft/block/Block'], 'net/minecraft/world/level/block/Block');
+  assert.equal(srg.fields.field_149758_A, 'lightOpacity');
+  assert.equal(srg.methods.func_149688_o, 'getMaterial');
+
+  const tsrg = parseTsrgMappings([
+    'abc net/minecraft/world/World',
+    '\tfield_100 ticks',
+    '\tfunc_200 ()V tickWorld',
+  ].join('\n'));
+  assert.equal(tsrg.provenance, MAPPING_PROVENANCE_TAGS.tsrg);
+  assert.equal(tsrg.classes.abc, 'net/minecraft/world/World');
+  assert.equal(tsrg.fields.field_100, 'ticks');
+  assert.equal(tsrg.methods.func_200, 'tickWorld');
+
+  const tiny2 = parseTinyMappings([
+    'tiny\t2\t0\tintermediary\tnamed',
+    'c\tnet/minecraft/class_1937\tnet/minecraft/world/World',
+    '\tf\tI\tfield_9236\tisClient',
+    '\tm\t()V\tmethod_8474\ttick',
+  ].join('\n'));
+  assert.equal(tiny2.provenance, MAPPING_PROVENANCE_TAGS.tiny);
+  assert.equal(tiny2.classes['net/minecraft/class_1937'], 'net/minecraft/world/World');
+  assert.equal(tiny2.fields.field_9236, 'isClient');
+  assert.equal(tiny2.methods.method_8474, 'tick');
+
+  const pg = parseProguardMappings([
+    'net.minecraft.world.World -> xyz:',
+    '    int tickCount -> a',
+    '    void tick() -> b',
+  ].join('\n'));
+  assert.equal(pg.provenance, MAPPING_PROVENANCE_TAGS.proguard);
+  assert.equal(pg.classes.xyz, 'net/minecraft/world/World');
+  assert.equal(pg.fields.a, 'tickCount');
+  assert.equal(pg.methods.b, 'tick');
+
+  const mcpMethods = parseMcpCsvMappings('searge,name,side,desc\nfunc_149688_o,getMaterial,2,Returns material', 'methods');
+  const mcpFields = parseMcpCsvMappings('searge,name,side,desc\nfield_149758_A,lightOpacity,2,Light opacity', 'fields');
+  const merged = mergeSymbolIndexes([mcpMethods, mcpFields]);
+  assert.equal(merged.provenance, MAPPING_PROVENANCE_TAGS.mcp);
+
+  const remapped = remapSourceSymbols('return this.func_149688_o(field_149758_A);', merged);
+  assert.equal(remapped.sourceText, 'return this.getMaterial(lightOpacity);');
+  assert.equal(remapped.replacements, 2);
+  assert.equal(remapped.diagnostics.length, 0);
+
+  // Ambiguous collision is reported rather than guessed
+  const colliding = mergeSymbolIndexes([
+    parseMcpCsvMappings('searge,name,side,desc\nfunc_dup,alpha,2,', 'methods'),
+    parseMcpCsvMappings('searge,name,side,desc\nfunc_dup,beta,2,', 'methods'),
+  ]);
+  assert.equal(colliding.collisions.length, 1);
+  const ambigRes = remapSourceSymbols('call(func_dup());', colliding);
+  assert.equal(ambigRes.sourceText, 'call(func_dup());');
+  assert.equal(ambigRes.diagnostics.length, 1);
+  assert.equal(ambigRes.diagnostics[0].kind, 'ambiguous-symbol');
+});
+
+test('remapModJar supports SpecialSource backend and probeHorizonEnv detects specialSource (#226)', (t) => {
+  assert.ok(REMAP_BACKENDS.includes('specialsource'));
+  const dir = tempDir(t, 'mv-226-ss-');
+  const jarPath = path.join(dir, 'mod.jar');
+  const outPath = path.join(dir, 'mod-remapped.jar');
+  const mapPath = path.join(dir, 'joined.srg');
+  const ssJar = path.join(dir, 'SpecialSource-1.11.4.jar');
+  const mockJava = path.join(dir, 'java');
+
+  makeZip(jarPath, [{ name: 'META-INF/mods.toml', data: Buffer.from('[[mods]]\nmodId="legacy"\nversion="1.0.0"\n') }]);
+  fs.writeFileSync(mapPath, 'CL: a b\n');
+  fs.writeFileSync(ssJar, 'stub');
+  fs.writeFileSync(mockJava, `#!/bin/sh
+OUT=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--out-jar" ]; then OUT="$2"; shift 2; else shift; fi
+done
+if [ -n "$OUT" ]; then cp "${jarPath}" "$OUT"; fi
+exit 0
+`);
+  fs.chmodSync(mockJava, 0o755);
+
+  const probe = probeHorizonEnv({
+    env: { ...process.env, HORIZON_SPECIALSOURCE_JAR: ssJar, HORIZON_MAPPINGS_PATH: mapPath },
+  });
+  assert.equal(probe.decompile.jars.specialSource.exists, true);
+  assert.equal(probe.decompile.jars.specialSource.backend, 'specialsource');
+  assert.equal(probe.decompile.mappingsPath.exists, true);
+
+  const res = remapModJar(jarPath, outPath, {
+    backend: 'specialsource',
+    specialSourceJar: ssJar,
+    mappings: mapPath,
+    javaPath: mockJava,
+  });
+  assert.equal(res.status, 'remapped');
+  assert.equal(res.backend, 'specialsource');
+  assert.equal(fs.existsSync(outPath), true);
 });
 
 

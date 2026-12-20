@@ -36,3 +36,4 @@ export { RESOURCEPACK_SCHEMA_VERSION, RESOURCEPACK_INSPECTION_KIND, RESOURCEPACK
 export { RESOURCEPACK_MIGRATION_SCHEMA_VERSION, RESOURCEPACK_MIGRATION_KIND, DEFAULT_TARGET_PACK_FORMAT, migrateResourcePack, resourcepackMigrationToText, createResourcePackParityPlan } from './core/resourcepack-migrate.mjs';
 export { RESOURCEPACK_SHADER_AUDIT_SCHEMA_VERSION, RESOURCEPACK_SHADER_AUDIT_KIND, auditResourcePackShaders } from './core/resourcepack-shaders.mjs';
 export { MC_ERA_SCHEMA_VERSION, MC_ERAS, DEFAULT_TARGET_HORIZON_VERSIONS, isStableVersion, parseMcVersion, compareMcVersions, eraForVersion, detectMinecraftEra, resolveTargetVersion, planVersionUpgradeHops } from './core/mc-version.mjs';
+export { MAPPINGS_PARSER_SCHEMA_VERSION, MAPPING_PROVENANCE_TAGS, parseSrgMappings, parseTsrgMappings, parseTinyMappings, parseProguardMappings, parseMcpCsvMappings, mergeSymbolIndexes, parseMappingsFile, remapSourceSymbols } from './core/mappings-parser.mjs';
