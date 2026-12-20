@@ -1276,7 +1276,16 @@ export function runTreeSitterAdapter(source, relPath, options = {}) {
   const configuredBin = options.treeSitterBin ?? process.env.HORIZON_TREE_SITTER_BIN ?? null;
   const bin = configuredBin && exists(configuredBin) ? configuredBin : executableOnPath('tree-sitter', options.env ?? process.env);
   if (!bin && typeof options.treeSitterRunner !== 'function') {
-    return { ok: false, cst: null, reason: 'tree-sitter binary not found', backend: 'builtin' };
+    return {
+      ok: false,
+      cst: null,
+      reason: 'tree-sitter binary not found',
+      backend: 'builtin',
+      fallback: {
+        mode: 'java-ast',
+        missingTool: 'tree-sitter',
+      },
+    };
   }
 
   if (typeof options.treeSitterRunner === 'function') {

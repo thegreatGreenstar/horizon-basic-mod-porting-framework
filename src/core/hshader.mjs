@@ -300,6 +300,12 @@ export function runHorizonShaderCommand(action, target, options = {}) {
       exitCode: null,
       detail: 'horizon-shader binary not found on PATH or via HORIZON_SHADER_BIN',
       parsed: null,
+      fallback: {
+        mode: 'pure-js-static',
+        compilerVerified: false,
+        missingTool: 'horizon-shader',
+        skippedChecks: [`horizon-shader-${action}`],
+      },
     };
   }
   const args = action === 'check' ? ['check', '--json', String(target)] : ['pack', String(target)];

@@ -233,6 +233,12 @@ export function runOptionalNagaBackend(targetPath, options = {}) {
       status: 'blocked',
       detail: 'naga binary not found on PATH or via HORIZON_NAGA_BIN',
       exitCode: null,
+      fallback: {
+        mode: 'pure-js-static',
+        compilerVerified: false,
+        missingTool: 'naga',
+        skippedChecks: ['naga-compile', 'wgsl-typecheck'],
+      },
     };
   }
   try {

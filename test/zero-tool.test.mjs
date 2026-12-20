@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, remapModJar, transpileMod } from '../src/core.mjs';
+import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, remapModJar, runHorizonShaderCommand, runOptionalNagaBackend, runTreeSitterAdapter, transpileMod } from '../src/core.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'src', 'cli.mjs');
@@ -357,4 +357,40 @@ test('remapModJar emits structured unremapped fallback for missing mappings, rem
   assert.equal(noJava1.fallback.missingTool, 'java');
   assert.equal(noJava1.fallback.symbolsVerified, false);
   assert.equal(noJava1.report, noJava2.report);
+});
+
+test('AST and shader helpers return structured static-only fallbacks when optional tools are absent (#303)', (t) => {
+  const home = tempDir(t);
+  const env = zeroToolEnv(home);
+
+  const ts = runTreeSitterAdapter('public class Foo {}', 'Foo.java', { env });
+  assert.equal(ts.ok, false);
+  assert.equal(ts.backend, 'builtin');
+  assert.equal(ts.fallback.mode, 'java-ast');
+  assert.equal(ts.fallback.missingTool, 'tree-sitter');
+
+  const naga = runOptionalNagaBackend(path.join(home, 'shader.wgsl'), { env });
+  assert.equal(naga.status, 'blocked');
+  assert.equal(naga.backend, 'builtin');
+  assert.equal(naga.fallback.mode, 'pure-js-static');
+  assert.equal(naga.fallback.compilerVerified, false);
+  assert.equal(naga.fallback.missingTool, 'naga');
+  assert.deepEqual(naga.fallback.skippedChecks, ['naga-compile', 'wgsl-typecheck']);
+
+  const hshader = runHorizonShaderCommand('check', home, { env });
+  assert.equal(hshader.status, 'blocked');
+  assert.equal(hshader.fallback.mode, 'pure-js-static');
+  assert.equal(hshader.fallback.compilerVerified, false);
+  assert.equal(hshader.fallback.missingTool, 'horizon-shader');
+  assert.deepEqual(hshader.fallback.skippedChecks, ['horizon-shader-check']);
+
+  // CLI and MCP shader check agree with empty PATH.
+  const cliRes = runCli(['shader', 'check', home, '--json'], env);
+  const cliJson = JSON.parse(cliRes.stdout);
+  assert.equal(cliJson.status, 'blocked');
+  assert.deepEqual(cliJson.fallback, hshader.fallback);
+
+  const mcpRes = runMcpCalls([{ name: 'shader', arguments: { action: 'check', input: home } }], env);
+  const mcpJson = JSON.parse(mcpRes.find((m) => m.id === 1).result.content[0].text);
+  assert.deepEqual(mcpJson, cliJson);
 });
