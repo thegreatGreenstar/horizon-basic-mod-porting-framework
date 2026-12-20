@@ -559,3 +559,19 @@ Completed in #333 (#228), #334 (#229), and #335 (#230):
   non-mechanical deltas (`opengl-immediate-mode`, `legacy-int-coords`,
   `null-itemstack`, `game-registry-call`, `registry-event`, `forge-config`,
   `fml-lifecycle`).
+
+## Multi-Version Subsector 1C (#231)
+
+Completed in #337 (#232) and #338 (#262):
+
+- Added `src/core/mc-upgrade.mjs` orchestrating era detection, target
+  resolution, licence gating, data upgrading, API rewriting, and era-delta
+  parity plans through one implementation shared by CLI (`upgrade-mc`) and MCP
+  (`upgrade_mc`).
+- Extended `createParityPlan()` in `src/core/parity.mjs` to emit `era-delta`
+  rows for every non-target upgrade hop.
+- Updated `skills/triage/SKILL.md` and `skills/convert/SKILL.md` with the
+  `upgrade-mc` / `upgrade_mc` workflow.
+- Added `src/core/mc-upgrade-handoff.mjs` producing token-budgeted
+  `UPGRADE_HANDOFF.json` bundles and deterministic gap-closure evaluation,
+  wired via `--emit-handoff` / `emitHandoff`.
