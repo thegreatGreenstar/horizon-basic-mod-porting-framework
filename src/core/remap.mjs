@@ -197,8 +197,9 @@ function buildRemapReport({
   exitCode,
   warnings,
   errors,
+  fallback = null,
 }) {
-  return {
+  const report = {
     schemaVersion: REMAP_SCHEMA_VERSION,
     kind: REMAP_KIND,
     status,
@@ -218,6 +219,10 @@ function buildRemapReport({
     warnings,
     errors,
   };
+  if (fallback) {
+    report.fallback = fallback;
+  }
+  return report;
 }
 
 export function remapModJar(inputJar, outJar, options = {}) {
@@ -252,6 +257,21 @@ export function remapModJar(inputJar, outJar, options = {}) {
   const maxOutputBytes = positiveIntOption(options.maxOutputBytes, REMAP_LIMITS.maxOutputBytes, 'maxOutputBytes');
 
   const makeSkipped = (reason, warnings = []) => {
+    const missingTool = reason === 'missing-java'
+      ? 'java'
+      : reason === 'missing-remapper'
+        ? 'remapper-jar'
+        : reason === 'missing-mappings'
+          ? 'mappings-file'
+          : null;
+    const fallback = missingTool
+      ? {
+          mode: 'unremapped-passthrough',
+          symbolsVerified: false,
+          missingTool,
+          preservedClasses: Number(inspection?.classes?.modOwned ?? inspection?.classes?.total ?? 0),
+        }
+      : null;
     const reportObj = buildRemapReport({
       status: 'skipped',
       skipped: true,
@@ -269,6 +289,7 @@ export function remapModJar(inputJar, outJar, options = {}) {
       exitCode: null,
       warnings,
       errors: [],
+      fallback,
     });
     return {
       ...reportObj,
