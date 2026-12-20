@@ -195,3 +195,14 @@ and ignored out-of-scope mod files (`dh*`, `voxy.json`, `colorwheel.properties`)
 [HORIZON-SHADER-SPEC]. Treat unknown or All Rights Reserved shader packs as
 restrictive until confirmed.
 
+## Resource packs
+
+For a standalone resource pack directory or `.zip` archive, run
+`horizon-port resourcepack inspect <path> --json` and
+`horizon-port resourcepack validate <path> --json` (or MCP `resourcepack` with
+`action: "inspect"` / `"validate"`). Check the 51-row Horizon 26.3
+compatibility verdict, hard audio/texture/emissive caps, `villager.hat` and GUI
+`tile`/`stretch` warnings, and unsupported `shaders/core/` targets
+[HORIZON-RESOURCE-PACKS]. Modpack triage (`triageModpack()`) also summarizes
+bundled `resourcepacks/` and `overrides/resourcepacks/` entries.
+

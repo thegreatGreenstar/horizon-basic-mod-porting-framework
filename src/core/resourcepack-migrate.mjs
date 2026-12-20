@@ -8,6 +8,7 @@ import { materialize } from './archive.mjs';
 import {
   RESOURCEPACK_LIMITS,
   checkResourcePackPath,
+  classifyResourcePack,
   inspectResourcePack,
   readOggVorbisInfo,
 } from './resourcepack.mjs';
@@ -483,4 +484,107 @@ export function resourcepackMigrationToText(result) {
     }
   }
   return `${lines.join('\n')}\n`;
+}
+
+export function createResourcePackParityPlan(inspection, budgetResult = null, migrationResult = null) {
+  const ins = inspection ?? {
+    name: null,
+    mcmeta: { present: false, valid: false, packFormat: null },
+    license: { tier: 'unknown', file: null },
+    detectedFeatures: [],
+    shaders: { unsupportedCoreTargets: [] },
+  };
+  const cls = classifyResourcePack(ins);
+  const rows = [];
+
+  const isRestrictive = ins.license?.tier === 'unknown'
+    || ins.license?.tier === 'all-rights-reserved'
+    || ins.license?.tier === 'no-derivatives'
+    || ins.license?.tier === 'non-commercial';
+  rows.push({
+    id: 'RP-LIC-001',
+    category: 'licence',
+    mappingStatus: isRestrictive ? 'partial' : 'supported',
+    requirement: `Respect source resource pack licence tier (${ins.license?.tier ?? 'unknown'}).`,
+    horizonTarget: 'RESOURCEPACK_PORTING.md licence gate',
+    verification: 'Verify evaluateTranspileGate() decision and PRIVATE-USE-ONLY banner when restrictive.',
+    originalEvidence: [ins.license?.file ? `licence file: ${ins.license.file}` : 'licence file: none'],
+  });
+
+  const mcmetaOk = Boolean(ins.mcmeta?.present && ins.mcmeta?.valid);
+  rows.push({
+    id: 'RP-META-001',
+    category: 'metadata',
+    mappingStatus: mcmetaOk ? 'supported' : 'unsupported',
+    requirement: 'Validate pack.mcmeta format fields, overlays and filters for Horizon 26.3.',
+    horizonTarget: 'pack.mcmeta',
+    verification: 'Run `horizon-port resourcepack inspect <path> --json` and confirm mcmeta.valid: true.',
+    originalEvidence: [`packFormat: ${ins.mcmeta?.packFormat ?? 'none'}`],
+  });
+
+  const budgetOk = budgetResult ? Boolean(budgetResult.valid && budgetResult.errors.length === 0) : null;
+  rows.push({
+    id: 'RP-BUDGET-001',
+    category: 'budgets',
+    mappingStatus: budgetOk === true ? 'supported' : budgetOk === false ? 'unsupported' : 'partial',
+    requirement: 'Pass Horizon path safety, PNG (<=1024x512 armor/CEM), Ogg (<=4 MiB/90s effect or 24 MiB/20m stream) and 96-emissive caps.',
+    horizonTarget: 'validateResourcePackBudgets()',
+    verification: 'Run `horizon-port resourcepack validate <path> --json` and confirm valid: true with zero errors.',
+    originalEvidence: [budgetResult ? `errors: ${budgetResult.errors.length}, warnings: ${budgetResult.warnings.length}` : 'budget check not supplied'],
+  });
+
+  const migOk = migrationResult ? migrationResult.status === 'migrated' : null;
+  rows.push({
+    id: 'RP-MIG-001',
+    category: 'migration',
+    mappingStatus: migOk === true ? 'supported' : 'partial',
+    requirement: 'Migrate legacy 1.21 overrides and armor layers to 26.3 items/ and equipment/ layouts deterministically.',
+    horizonTarget: 'migrateResourcePack()',
+    verification: 'Run `horizon-port resourcepack migrate <path> --out <dir> --json` and verify RESOURCEPACK_PORTING.md.',
+    originalEvidence: [migrationResult ? `status: ${migrationResult.status}` : 'migration result not supplied'],
+  });
+
+  if (cls.counts.no > 0 || (ins.shaders?.unsupportedCoreTargets?.length ?? 0) > 0) {
+    rows.push({
+      id: 'RP-GAP-001',
+      category: 'compatibility',
+      mappingStatus: 'unsupported',
+      requirement: 'Acknowledge Horizon engine gaps (villager.hat metadata or unsupported shaders/core targets).',
+      horizonTarget: 'Horizon 26.3 resource pack compatibility notes',
+      verification: 'Inspect classifyResourcePack().gaps and confirm gaps are documented without claiming support.',
+      originalEvidence: cls.gaps.length ? cls.gaps : ['unsupported feature detected'],
+    });
+  }
+
+  rows.push({
+    id: 'RP-RUNTIME-001',
+    category: 'runtime',
+    mappingStatus: 'partial',
+    requirement: 'Verify visual and audio behaviour inside a Horizon 26.3 client run.',
+    horizonTarget: 'horizon-launcher / Horizon client',
+    verification: 'Load migrated pack in Horizon 26.3 and record observed visual/audio evidence.',
+    originalEvidence: ['Horizon 26.3 runtime verification'],
+  });
+
+  const byMappingStatus = { supported: 0, partial: 0, unsupported: 0 };
+  for (const row of rows) byMappingStatus[row.mappingStatus] += 1;
+
+  return {
+    schemaVersion: 1,
+    kind: 'horizon-port-parity-plan',
+    mod: {
+      id: ins.name ?? null,
+      name: ins.name ?? null,
+      version: ins.mcmeta?.packFormat !== null && ins.mcmeta?.packFormat !== undefined ? `pack_format-${ins.mcmeta.packFormat}` : null,
+      loader: 'resourcepack',
+      license: ins.license?.tier ?? null,
+      manifest: mcmetaOk ? 'pack.mcmeta' : null,
+    },
+    classification: cls.verdict,
+    rows,
+    summary: {
+      total: rows.length,
+      byMappingStatus,
+    },
+  };
 }

@@ -489,3 +489,36 @@ as the MCP `shader` tool and returns matching JSON when `--json` is passed.
 - `parity`: builds a `horizon-port-parity-plan` schema 1 document compatible
   with `parity compare`, including `SHADER-CHK-001` and `SHADER-VIS-001`
   (`HORIZON_STILL=1` + `horizon-ctl screenshot-sequence`).
+
+## `resourcepack <inspect|validate|migrate|parity>`
+
+```sh
+horizon-port resourcepack inspect <path> [--json]
+horizon-port resourcepack validate <path> [--use-ffprobe] [--validate-with naga|glslang] [--json]
+horizon-port resourcepack migrate <path> --out <dir> [--target-format <n>] [--auto-stream-sounds] [--force] [--usage personal|public] [--accept-responsibility] [--written-permission <ref>] [--json]
+horizon-port resourcepack parity <path> [--json]
+```
+
+Inspect, validate budgets/shaders, deterministically migrate, or build a
+fail-closed parity plan for a standalone Minecraft resource pack directory or
+`.zip` archive [HORIZON-RESOURCE-PACKS][HORIZON-PACK-OVERLAYS]. Every
+subcommand calls the same `src/core.mjs` functions as the MCP `resourcepack`
+tool and returns matching JSON when `--json` is passed.
+
+- `inspect`: returns `{ inspection, classification }` mapped against the 51-row
+  Horizon 26.3 compatibility table (43 `works`, 7 `partly`, 1 `no`).
+- `validate`: returns `{ budget, shaders }`, enforcing cross-platform path
+  safety, PNG IHDR dimensions (`<= 1024x512` armor/CEM), Ogg Vorbis size and
+  duration limits (`4 MiB / 90s` effect vs `24 MiB / 20m` stream), the
+  `96`-block emissive cap, `*.png.mcmeta` checks, overlay format overlap, and
+  `shaders/core/` / `shaders/post/` lints. Exits `1` on budget errors or failed
+  external shader checks.
+- `migrate`: enforces the fail-closed licence gate (`--usage`,
+  `--accept-responsibility`, `--written-permission`), upgrades `pack.mcmeta`,
+  converts legacy `models/item/*.json` `overrides` to `items/*.json`, migrates
+  vanilla armor layers to `equipment/` (preserving `optifine/cit/` armor names),
+  optionally rewrites oversized sounds to `"stream": true`, preserves Polytone
+  and OptiFine files with diagnostics, and writes `RESOURCEPACK_PORTING.md`.
+- `parity`: builds a `horizon-port-parity-plan` schema 1 document compatible
+  with `parity compare`, keeping `RP-RUNTIME-001` `partial` until verified in
+  Horizon 26.3.

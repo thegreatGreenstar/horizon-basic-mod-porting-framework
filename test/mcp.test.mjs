@@ -230,7 +230,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -857,6 +857,49 @@ test('mcp shader tool matches CLI --json output across all actions', async (t) =
     assert.deepEqual(
       await mcpJson({ action: 'convert', input: irisFixture, out: outMcp, id: 'iris_sample' }),
       runCliJson(['shader', 'convert', irisFixture, '--out', outCli, '--id', 'iris_sample', '--json']),
+    );
+
+    const exitCode = await server.close();
+    assert.equal(exitCode, 0);
+    assert.equal(server.stderr, '');
+    assertJsonRpcOnly(server);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('MCP resourcepack tool deep-equals CLI --json output across inspect, validate, migrate and parity (#213)', async (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-rp-mcp-'));
+  const legacyFixture = path.join(ROOT, 'test', 'fixtures', 'resourcepacks', 'legacy-1-21');
+  const sampleFixture = path.join(ROOT, 'test', 'fixtures', 'resourcepacks', 'sample-26-3');
+  const server = startServer(t);
+  try {
+    await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    const mcpJson = async (args) => {
+      const res = await server.request('tools/call', { name: 'resourcepack', arguments: args });
+      assert.equal(res.error, undefined);
+      assert.equal(res.result.isError, false);
+      return JSON.parse(res.result.content[0].text);
+    };
+
+    assert.deepEqual(
+      await mcpJson({ action: 'inspect', input: sampleFixture }),
+      runCliJson(['resourcepack', 'inspect', sampleFixture, '--json']),
+    );
+    assert.deepEqual(
+      await mcpJson({ action: 'validate', input: sampleFixture }),
+      runCliJson(['resourcepack', 'validate', sampleFixture, '--json']),
+    );
+    assert.deepEqual(
+      await mcpJson({ action: 'parity', input: sampleFixture }),
+      runCliJson(['resourcepack', 'parity', sampleFixture, '--json']),
+    );
+
+    const outMcp = path.join(temp, 'out-mcp');
+    const outCli = path.join(temp, 'out-cli');
+    assert.deepEqual(
+      await mcpJson({ action: 'migrate', input: legacyFixture, out: outMcp, targetFormat: 75 }),
+      runCliJson(['resourcepack', 'migrate', legacyFixture, '--out', outCli, '--target-format', '75', '--json']),
     );
 
     const exitCode = await server.close();

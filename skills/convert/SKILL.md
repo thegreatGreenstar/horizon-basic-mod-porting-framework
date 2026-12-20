@@ -161,3 +161,14 @@ retired `0.1`. Verify generated `SHADER_PORTING.md` for linear-light caveats,
 Iris `profile.*` presets, unmapped uniforms and deferred `colortex`/`depthtex`
 buffers, then run `horizon-port shader validate <workspace-dir>`.
 
+## Resource packs
+
+To migrate a 1.21-26.2 resource pack into a Horizon 26.3 workspace outside this
+repository, run
+`horizon-port resourcepack migrate <path> --out <workspace-dir> --json` (or MCP
+`resourcepack` with `action: "migrate"`). Add `--auto-stream-sounds` to mark
+oversized Ogg tracks as `"stream": true`. Restrictive or unknown licences fail
+closed until `--usage personal --accept-responsibility` or written permission
+is supplied. Review `RESOURCEPACK_PORTING.md` and run
+`horizon-port resourcepack validate <workspace-dir>` afterwards.
+

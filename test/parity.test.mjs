@@ -106,3 +106,30 @@ test('shader parity plan validates and fails closed when visual evidence is miss
   assert.equal(blockRes.achieved, false);
   assert.equal(blockRes.result, 'NOT ACHIEVED');
 });
+
+test('resourcepack parity plan validates and fails closed when runtime evidence is blocked (#213)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-rp-parity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sampleFixture = path.join(ROOT, 'test', 'fixtures', 'resourcepacks', 'sample-26-3');
+  const planCli = runCli(['resourcepack', 'parity', sampleFixture, '--json']);
+  assert.equal(planCli.status, 0, planCli.stderr);
+  const plan = JSON.parse(planCli.stdout);
+  const planPath = path.join(dir, 'rp-plan.json');
+  fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+
+  const ids = plan.rows.map((r) => r.id);
+  const allPass = ids.map((id) => `PASS ${id} | verified`).join('\n');
+  const runtimeBlocked = ids.map((id) => (id === 'RP-RUNTIME-001' ? `BLOCKED ${id} | no Horizon client in CI` : `PASS ${id} | verified`)).join('\n');
+
+  const passPath = path.join(dir, 'pass.txt');
+  fs.writeFileSync(passPath, `${allPass}\n`, 'utf8');
+  const passRes = JSON.parse(runCli(['parity', 'compare', planPath, passPath, '--json']).stdout);
+  assert.equal(passRes.achieved, true);
+  assert.equal(passRes.result, 'PARITY ACHIEVED');
+
+  const blockPath = path.join(dir, 'blocked.txt');
+  fs.writeFileSync(blockPath, `${runtimeBlocked}\n`, 'utf8');
+  const blockRes = JSON.parse(runCli(['parity', 'compare', planPath, blockPath, '--json']).stdout);
+  assert.equal(blockRes.achieved, false);
+  assert.equal(blockRes.result, 'NOT ACHIEVED');
+});
