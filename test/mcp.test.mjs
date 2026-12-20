@@ -960,6 +960,8 @@ test('MCP datapack tool matches CLI JSON output for inspect, upgrade, package, a
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
 test('MCP upgrade_mc tool deep-equals CLI --json output (#232)', async (t) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-mv-mcp-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
