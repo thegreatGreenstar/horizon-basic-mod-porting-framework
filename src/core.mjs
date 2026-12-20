@@ -58,3 +58,4 @@ export { LEGACY_LOWER_SCHEMA_VERSION, LEGACY_LOADERS, SERVER_PLUGIN_LOADERS, low
 export { LEGACY_LOADER_HANDOFF_SCHEMA_VERSION, LEGACY_LOADER_HANDOFF_KIND, DEFAULT_LEGACY_HANDOFF_BYTE_BUDGET, buildLegacyLoaderHandoff, evaluateLegacyLoaderHandoffProgress } from './core/legacy-loader-handoff.mjs';
 export { PNG_SLICE_SCHEMA_VERSION, crc32, decodePng, encodePngRgba, cropRgba, isFullyTransparent, sliceAtlasGrid } from './core/png-slice.mjs';
 export { LEGACY_TEXTUREPACK_SCHEMA_VERSION, LEGACY_TEXTUREPACK_KIND, TERRAIN_TILE_MAP, ITEMS_TILE_MAP, detectLegacyTexturePack, convertLegacyTexturePack } from './core/legacy-texturepack.mjs';
+export { LEGACY_RESOURCEPACK_SCHEMA_VERSION, LEGACY_RESOURCEPACK_KIND, upgradeLegacyResourcePack } from './core/legacy-resourcepack.mjs';
