@@ -6574,20 +6574,27 @@ test('convertShaderPack converts synthetic Iris pack to valid .hshader and enfor
   fs.writeFileSync(nagaFail, '#!/bin/sh\necho "parse error" >&2\nexit 1\n', { mode: 0o755 });
 
   const outDir = path.join(dir, 'out-mit');
-  const conv = convertShaderPack(irisDir, outDir, { id: 'demo_iris', nagaBin: nagaPass });
+  const conv = convertShaderPack(irisDir, outDir, {
+    id: 'demo_iris',
+    ...(process.platform === 'win32' ? {} : { nagaBin: nagaPass }),
+  });
   assert.equal(conv.status, 'converted');
   assert.equal(conv.conversionStatus, 'partial'); // colortex1 unmapped buffer
   assert.equal(conv.layout.valid, true);
   assert.ok(conv.mappedUniforms.includes('worldTime'));
   assert.ok(conv.unmappedBuffers.includes('colortex1'));
-  assert.ok(conv.backendResults.length > 0 && conv.backendResults.every((r) => r.status === 'passed'));
+  if (process.platform !== 'win32') {
+    assert.ok(conv.backendResults.length > 0 && conv.backendResults.every((r) => r.status === 'passed'));
+  }
   const portingMd = fs.readFileSync(path.join(outDir, 'SHADER_PORTING.md'), 'utf8');
   assert.match(portingMd, /Linear-light caveat/);
   assert.match(portingMd, /colortex1/);
   assert.match(portingMd, /`HIGH`/);
 
   assert.equal(runOptionalNagaBackend(path.join(outDir, 'shaders/sky.wgsl'), { env: { PATH: '' } }).status, 'blocked');
-  assert.equal(runOptionalNagaBackend(path.join(outDir, 'shaders/sky.wgsl'), { nagaBin: nagaFail }).status, 'failed');
+  if (process.platform !== 'win32') {
+    assert.equal(runOptionalNagaBackend(path.join(outDir, 'shaders/sky.wgsl'), { nagaBin: nagaFail }).status, 'failed');
+  }
 
   // Restrictive licence pack fails closed for public usage
   const arrDir = path.join(dir, 'iris-arr');
