@@ -20,6 +20,7 @@ export { MODPACK_TRIAGE_SCHEMA_VERSION, MODPACK_TRIAGE_KIND, triageModpack, modp
 export { SCAFFOLD_SCHEMA_VERSION, SCAFFOLD_KIND, SCAFFOLD_KINDS, scaffoldPort, scaffoldToText } from './core/scaffold.mjs';
 export { DATA_MIGRATION_SCHEMA_VERSION, DATA_MIGRATION_KIND, DATA_MIGRATION_RULES, migrateData, dataMigrationToText } from './core/data-migration.mjs';
 export { AST_IR_SCHEMA_VERSION, PARSER_BACKENDS, TREE_SITTER_LIMITS, tokenizeModSource, parseGenericType, runTreeSitterAdapter, parseModSourceFile, mapTypeToRust, translateSimpleExpression } from './core/java-ast.mjs';
+export { EXTRA_AST_SCHEMA_VERSION, parseKotlinAst, parseRustAst, parseGlslAst, compareWithTreeSitterOracle } from './core/ast-extra.mjs';
 export { SYMBOL_TABLE_SCHEMA_VERSION, KNOWN_EXTERNAL_TYPES, buildSymbolTable, resolveSymbol, classifyInheritance } from './core/symbol-table.mjs';
 export { translateExpression, translateMethodBody, renderPojoImplRs, estimateStatementsTokenSavings } from './core/rust-codegen.mjs';
 export { REGISTRY_LOWERING_SCHEMA_VERSION, REGISTRY_FOLDER_MAP, PART_BEHAVIOR_METHODS, parsePropertiesBuilder, extractRegistryEntries, extractClassOverrides, renderContentJson, renderPartRs, renderRegistriesWithPartsRs, lowerRegistries } from './core/lower-registries.mjs';
