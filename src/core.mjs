@@ -60,3 +60,5 @@ export { PNG_SLICE_SCHEMA_VERSION, crc32, decodePng, encodePngRgba, cropRgba, is
 export { LEGACY_TEXTUREPACK_SCHEMA_VERSION, LEGACY_TEXTUREPACK_KIND, TERRAIN_TILE_MAP, ITEMS_TILE_MAP, detectLegacyTexturePack, convertLegacyTexturePack } from './core/legacy-texturepack.mjs';
 export { LEGACY_RESOURCEPACK_SCHEMA_VERSION, LEGACY_RESOURCEPACK_KIND, upgradeLegacyResourcePack } from './core/legacy-resourcepack.mjs';
 export { LEGACY_DATAPACK_SCHEMA_VERSION, LEGACY_DATAPACK_KIND, upgradeLegacyMcfunctionLine, upgradeLegacyDataPack } from './core/legacy-datapack.mjs';
+export { NBT_SCHEMA_VERSION, DEFAULT_MAX_NBT_BYTES, DEFAULT_MAX_NBT_DEPTH, NBT_TAG, parseNbt, serializeNbt, nbt } from './core/nbt.mjs';
+export { LEGACY_AUX_SCHEMA_VERSION, LEGACY_AUX_KIND, convertLegacySchematicToStructureNbt, extractCraftTweakerRecipes, extractKubeJsRecipes } from './core/legacy-aux-packs.mjs';

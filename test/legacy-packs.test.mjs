@@ -17,6 +17,13 @@ import {
   upgradeLegacyResourcePack,
   upgradeLegacyMcfunctionLine,
   upgradeLegacyDataPack,
+  NBT_TAG,
+  nbt,
+  parseNbt,
+  serializeNbt,
+  convertLegacySchematicToStructureNbt,
+  extractCraftTweakerRecipes,
+  extractKubeJsRecipes,
 } from '../src/core.mjs';
 
 function makeTempDir(prefix = 'hp-legacy-packs-') {
@@ -386,4 +393,90 @@ test('upgradeLegacyMcfunctionLine and upgradeLegacyDataPack handle pre-1.13 and 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('nbt round-trips all key tag types and rejects oversized gzip payloads (#258)', () => {
+  const sample = nbt.compound({
+    b: nbt.byte(5),
+    s: nbt.short(-123),
+    i: nbt.int(98765),
+    l: nbt.long(1234567890123n),
+    f: nbt.float(1.5),
+    d: nbt.double(2.25),
+    ba: nbt.byteArray([1, 2, 3]),
+    str: nbt.string('horizon'),
+    ia: nbt.intArray([10, 20]),
+    la: nbt.longArray([100n, 200n]),
+    list: nbt.list(NBT_TAG.STRING, [nbt.string('a'), nbt.string('b')]),
+  });
+  const gz = serializeNbt('root', sample, { gzip: true });
+  const parsed = parseNbt(gz);
+  assert.equal(parsed.name, 'root');
+  assert.equal(parsed.root.value.str.value, 'horizon');
+  assert.equal(parsed.root.value.l.value, 1234567890123n);
+  assert.equal(parsed.root.value.list.value.length, 2);
+
+  // Oversized gzip rejection via maxOutputLength
+  assert.throws(() => parseNbt(gz, { maxOutputLength: 8 }), /gzip decompression failed/i);
+});
+
+test('convertLegacySchematicToStructureNbt converts numeric blocks+data to modern palette (#258)', () => {
+  const dir = makeTempDir();
+  try {
+    const schematic = nbt.compound({
+      Width: nbt.short(2),
+      Height: nbt.short(1),
+      Length: nbt.short(1),
+      Blocks: nbt.byteArray([1, 35]),
+      Data: nbt.byteArray([0, 14]),
+      TileEntities: nbt.list(NBT_TAG.COMPOUND, [nbt.compound({ id: nbt.string('minecraft:chest') })]),
+    });
+    const inPath = path.join(dir, 'sample.schematic');
+    const outPath = path.join(dir, 'sample.nbt');
+    fs.writeFileSync(inPath, serializeNbt('Schematic', schematic, { gzip: true }));
+
+    const res = convertLegacySchematicToStructureNbt(inPath, outPath);
+    assert.deepEqual(res.size, [2, 1, 1]);
+    assert.equal(res.blockCount, 2);
+    assert.equal(res.tileEntityCount, 1);
+    assert.equal(res.warnings.length >= 1, true);
+
+    const parsed = parseNbt(fs.readFileSync(outPath));
+    const names = parsed.root.value.palette.value.map((p) => p.value.Name.value);
+    assert.equal(names.includes('minecraft:stone'), true);
+    assert.equal(names.includes('minecraft:red_wool'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('extractCraftTweakerRecipes and extractKubeJsRecipes parse declaratively without executing (#258)', () => {
+  const zs = [
+    'import crafttweaker.item.IItemStack;',
+    'recipes.remove(<minecraft:stick>);',
+    'recipes.addShapeless("custom_planks", <minecraft:oak_planks>, [<minecraft:oak_log>]);',
+    'furnace.addRecipe(<minecraft:stone>, <minecraft:cobblestone>);',
+    'events.onPlayerTick(function(e) { e.player.sendChat("pwn"); });',
+  ].join('\n');
+  const zsRes = extractCraftTweakerRecipes(zs);
+  assert.equal(zsRes.executedScripts, false);
+  assert.equal(zsRes.recipes.length, 2);
+  assert.deepEqual(zsRes.removals, ['minecraft:stick']);
+  assert.equal(zsRes.imperative.length, 1);
+
+  const kjs = [
+    "ServerEvents.recipes(event => {",
+    "  event.remove({ output: 'minecraft:bread' });",
+    "  event.smelting('minecraft:iron_ingot', 'minecraft:raw_iron');",
+    "  event.shapeless('minecraft:stick', ['minecraft:oak_planks']);",
+    "  event.add('c:ingots/iron', 'minecraft:iron_ingot');",
+    "  if (Math.random() > 0.5) { process.exit(99); }",
+    "});",
+  ].join('\n');
+  const kjsRes = extractKubeJsRecipes(kjs);
+  assert.equal(kjsRes.executedScripts, false);
+  assert.equal(kjsRes.recipes.length, 2);
+  assert.deepEqual(kjsRes.removals, ['minecraft:bread']);
+  assert.equal(kjsRes.tags.length, 1);
+  assert.equal(kjsRes.imperative.length, 1);
 });
