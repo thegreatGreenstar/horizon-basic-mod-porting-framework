@@ -908,3 +908,32 @@ converters under the default `replace-eol` policy:
 - Imperative `.zs`/KubeJS statements, pre-1.18 custom `noise_settings`,
   `/stats` commands, and legacy `.schematic` `TileEntities` are flagged for
   AI-agent gap-closing handoff in subsector #259.
+
+## Legacy Shader Pack Upgrader & Unified CLI/MCP Integration (Subsector #259)
+
+Completed deterministic legacy shader pre-modernization, unified CLI/MCP
+dispatch, and token-budgeted AI-agent gap-closing handoff bundles:
+
+- Leaf #260 (#373): `src/core/legacy-shaderpack.mjs`
+  (`detectLegacyShaderPack()`, `modernizeLegacyGlsl120()`,
+  `upgradeLegacyBlockProperties()`, `upgradeLegacyShaderPack()`) upgrades GLSL
+  120/130 syntax, extracts `/* DRAWBUFFERS */` and `shadowMapResolution`
+  directives, flattens numeric `block.properties` IDs, and upgrades retired
+  Horizon Shader API `0.1` manifests to `0.2` with sRGB-to-linear advisories.
+- Leaf #261 (#374): `src/core/legacy-pack-dispatch.mjs`
+  (`detectLegacyPackKind()`, `upgradeLegacyPack()`,
+  `createLegacyPackParityPlan()`) wired to `upgrade-legacy-pack` in
+  `src/cli.mjs` and `upgrade_legacy_pack` in `src/mcp.mjs` with deep-equal JSON
+  output.
+- Leaf #265 (#375): `src/core/legacy-pack-handoff.mjs`
+  (`buildLegacyPackHandoff()`, `evaluateLegacyPackHandoffProgress()`) wired to
+  `pack-handoff-status` / `pack_handoff_status`.
+- Leaf #266 (#376): `src/core/legacy-shader-handoff.mjs`
+  (`buildLegacyShaderHandoff()`, `evaluateLegacyShaderHandoffProgress()`) wired
+  to `shader-handoff-status` / `shader_handoff_status`.
+
+### Open gaps
+
+- In-game visual verification (`HORIZON_STILL=1` and `horizon-ctl
+  screenshot-sequence`) and live `horizon-shader check` runs remain external
+  parity steps outside unit tests.
