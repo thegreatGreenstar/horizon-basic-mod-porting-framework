@@ -807,3 +807,28 @@ Open gaps preserved:
   manual redesign items.
 - Legacy `IClassTransformer`, `IFMLLoadingPlugin` and `classTransformerClasses`
   remain blocking `coremod-asm` items.
+
+## Legacy Format Fixtures, Modpack Triage, CLI/MCP Parity & Handoff (#250)
+
+Subsector 3C of Epic #243 verifies legacy loaders end-to-end across synthetic
+fixtures, historic modpack triage, CLI/MCP parity and gap-closing handoffs:
+
+- #251 (#362): added 8 synthetic manifest fixtures under
+  `test/fixtures/legacy-loaders/`, extended `triageModpack()` to scan
+  `.litemod`, `mods/`, `minecraft/mods/` and `coremods/` with top-level
+  `byLoader`, `byEra` and `targetVersion`, updated `skills/triage/SKILL.md`,
+  `skills/convert/SKILL.md` and `docs/testing.md`, and verified CLI/MCP
+  deep-equal JSON output.
+- #264 (#363): added `buildLegacyLoaderHandoff()` and
+  `evaluateLegacyLoaderHandoffProgress()` in
+  `src/core/legacy-loader-handoff.mjs`, exposed
+  `legacy-loader-handoff-status` / `legacy_loader_handoff_status` in CLI and
+  MCP, documented the four-bucket gap-closing playbook in
+  `skills/parity/SKILL.md`, and enforced clean-room zero source leakage,
+  byte-budget truncation and fail-closed `parityAchieved: false`.
+
+Open gaps preserved:
+
+- Diffing a `base-edit-jar` against vanilla bytecode requires a user-supplied
+  matching historical vanilla JAR locally; otherwise the handoff defaults to
+  clean-room black-box reconstruction.
