@@ -409,7 +409,7 @@ test('pack, build, launcher, and search degrade cleanly without Horizon toolchai
   assert.equal(buildRes.status, 'blocked');
   assert.match(buildRes.blockedReason, /cargo/);
 
-  const launchRes = runHorizonLauncherCommand('versions', { env });
+  const launchRes = runHorizonLauncherCommand({ action: 'versions', env });
   assert.equal(launchRes.status, 'blocked');
   assert.match(launchRes.blockedReason, /horizon-launcher/);
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { comparePaths, discoverDecompilerJar, executableOnPath, exists, launcherEntries, launcherList, probeVersion, resolveJdkExecutable, textField } from './shared.mjs';
+import { comparePaths, discoverDecompilerJar, exists, launcherEntries, launcherList, probeVersion, resolveJdkExecutable, resolveToolExecutable, textField } from './shared.mjs';
 
 function probeJsonCommand(binary, args, env, timeout) {
   try {
@@ -279,7 +279,7 @@ export function probeHorizonEnv(options = {}) {
   const tools = toolDefs.map((def) => {
     const foundPath = jdkTools.has(def.name)
       ? resolveJdkExecutable(def.name, env, { probeTimeoutMs: timeout, verify: runVersions })
-      : executableOnPath(def.name, env);
+      : resolveToolExecutable(def.name, env);
     let version = null;
     let versionStatus = null;
     if (foundPath && runVersions) {
