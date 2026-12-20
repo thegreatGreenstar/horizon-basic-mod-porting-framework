@@ -9,6 +9,7 @@ import {
   HMOD_MANIFEST_UPGRADE_KIND,
   HMOD_UPGRADE_AUDIT_KIND,
   HMOD_UPGRADE_AUDIT_SCHEMA_VERSION,
+  HMOD_UPGRADE_HANDOFF_KIND,
   LOCAL_SDK_API_PATH,
   MODERNIZE_RULES_KIND,
   MODERNIZE_RULE_CATALOG,
@@ -17,9 +18,11 @@ import {
   VERIFY_UPGRADED_HMOD_KIND,
   analyzeHmodModernization,
   auditHmodUpgrade,
+  buildHmodModernizeHandoff,
   compareModProfiles,
   compareParity,
   diffHorizonSurfaces,
+  evaluateHmodModernizeProgress,
   generateUpgradeParityPlan,
   modProfileCompareToText,
   parseModProfile,
@@ -667,5 +670,47 @@ test('CLI and MCP parity for audit-hmod-upgrade, upgrade-hmod, compare-modprofil
     fs.rmSync(cliOut, { recursive: true, force: true });
     fs.rmSync(mcpOut, { recursive: true, force: true });
     fs.rmSync(profDir, { recursive: true, force: true });
+  }
+});
+
+test('buildHmodModernizeHandoff, evaluateHmodModernizeProgress, and CLI/MCP handoff parity (#263)', () => {
+  const ws = makeTempDir('hmod-handoff-ws-');
+  const hDir = makeTempDir('hmod-handoff-json-');
+  try {
+    writeFile(ws, 'horizon-mod.toml', 'id = "hmod"\nname = "HMod"\nversion = "1.0.0"\napi = "0.2"\n[wasm]\ntoolchain = "tc"\n');
+    writeFile(ws, 'mod.wasm', Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+
+    const audit = auditHmodUpgrade(ws, { targetHorizon: '26.3' });
+    const bundle = buildHmodModernizeHandoff(audit, {
+      conversionStatus: 'partial',
+      filesRewritten: ['src/skipped_by_count.rs'],
+      handoffItems: [{ id: 'wrap-op-mixin', path: 'src/mixin.rs', ruleId: 'mixin-review', reason: 'WRAP_OPERATION requires manual review' }],
+    }, { hotspots: [{ hook: 'server_tick', totalNs: 9000 }] });
+
+    assert.equal(bundle.kind, HMOD_UPGRADE_HANDOFF_KIND);
+    assert.equal(bundle.wasmOnlyCleanRoomRequired, true);
+    assert.equal(bundle.omittedDeterministicFiles, 1);
+    assert.equal(bundle.truncated, false);
+    assert.ok(bundle.items.some((i) => i.kind === 'wasm-clean-room'));
+    assert.ok(bundle.items.some((i) => i.id === 'wrap-op-mixin'));
+
+    const truncated = buildHmodModernizeHandoff(audit, {
+      handoffItems: [{ id: 'a', reason: 'x'.repeat(200) }, { id: 'b', reason: 'y'.repeat(200) }],
+    }, { byteBudget: 350 });
+    assert.equal(truncated.truncated, true);
+
+    const handoffPath = writeFile(hDir, 'MODERNIZE_HANDOFF.json', JSON.stringify(bundle));
+    const progress = evaluateHmodModernizeProgress(handoffPath, ws);
+    assert.equal(progress.parityAchieved, false);
+    assert.equal(progress.layoutValid, true);
+    assert.ok(progress.remainingItemsCount >= 2);
+
+    const cliStatus = spawnSync(process.execPath, ['src/cli.mjs', 'modernize-handoff-status', handoffPath, ws, '--json'], { encoding: 'utf8' });
+    assert.equal(cliStatus.status, 0, cliStatus.stderr);
+    const mcpStatus = callMcpTool('modernize_handoff_status', { handoffPath, workspaceDir: ws });
+    assert.deepEqual(JSON.parse(cliStatus.stdout), mcpStatus);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(hDir, { recursive: true, force: true });
   }
 });

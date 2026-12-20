@@ -51,3 +51,4 @@ export { MODERNIZE_RULES_SCHEMA_VERSION, MODERNIZE_RULES_KIND, MODERNIZE_RULE_CA
 export { HMOD_MANIFEST_UPGRADE_SCHEMA_VERSION, HMOD_MANIFEST_UPGRADE_KIND, LOCAL_SDK_API_PATH, upgradeHmodManifestLayout } from './core/hmod-upgrade-manifest.mjs';
 export { HMOD_CODE_UPGRADE_SCHEMA_VERSION, HMOD_CODE_UPGRADE_KIND, rewriteHorizonRustSource, upgradeHmodCrate } from './core/hmod-upgrade-code.mjs';
 export { MODPROFILE_COMPARE_SCHEMA_VERSION, MODPROFILE_COMPARE_KIND, MODPROFILE_MAX_BYTES, VERIFY_UPGRADED_HMOD_KIND, compareModProfiles, modProfileCompareToText, verifyUpgradedHmod } from './core/modprofile.mjs';
+export { HMOD_UPGRADE_HANDOFF_SCHEMA_VERSION, HMOD_UPGRADE_HANDOFF_KIND, DEFAULT_MODERNIZE_HANDOFF_BYTE_BUDGET, buildHmodModernizeHandoff, evaluateHmodModernizeProgress } from './core/hmod-upgrade-handoff.mjs';

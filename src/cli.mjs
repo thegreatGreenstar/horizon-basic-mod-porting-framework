@@ -71,6 +71,8 @@ import {
   upgradeHistoricalModToText,
   auditHmodUpgrade,
   upgradeHmodCrate,
+  buildHmodModernizeHandoff,
+  evaluateHmodModernizeProgress,
   compareModProfiles,
   modProfileCompareToText,
   readJson,
@@ -169,6 +171,8 @@ Commands:
       Upgrade a Horizon .hmod crate, defaulting to scrap-and-replace EOL mode.
   compare-modprofile <before.json> <after.json> [--threshold <pct>] [--json]
       Compare two Horizon /modprofile Marker Table JSON files.
+  modernize-handoff-status <handoff.json> <workspace-dir> [--json]
+      Evaluate progress against a MODERNIZE_HANDOFF.json bundle.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
             [--decompile] [--backend auto|vineflower|cfr|javap]
             [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
@@ -957,7 +961,7 @@ async function run(argv) {
   if (command === 'upgrade-hmod') {
     const { positional, values, flags } = parseOptions(rest, {
       value: ['out', 'target-horizon', 'target-api', 'target-horizon-commit', 'target-mixins-commit', 'target-sdk-pin', 'usage', 'written-permission'],
-      boolean: ['json', 'keep-deprecated', 'accept-responsibility', 'force', 'allow-unstable'],
+      boolean: ['json', 'keep-deprecated', 'accept-responsibility', 'force', 'allow-unstable', 'emit-handoff'],
     });
     const input = requireInput(positional, 'upgrade-hmod');
     if (positional.length > 1) throw new UsageError('upgrade-hmod: expected one input path');
@@ -975,6 +979,13 @@ async function run(argv) {
       force: flags.has('force'),
       allowUnstable: flags.has('allow-unstable'),
     });
+    if (flags.has('emit-handoff') && result.conversionStatus !== 'blocked') {
+      const audit = auditHmodUpgrade(input, {
+        targetHorizon: values['target-horizon'] ?? null,
+        allowUnstable: flags.has('allow-unstable'),
+      });
+      result.modernizeHandoff = buildHmodModernizeHandoff(audit, result);
+    }
     if (flags.has('json')) emitJson(result);
     else {
       const lines = [
@@ -1003,6 +1014,17 @@ async function run(argv) {
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(modProfileCompareToText(result));
     if (!result.summary.withinThreshold) process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'modernize-handoff-status') {
+    const { positional, flags } = parseOptions(rest, { boolean: ['json'] });
+    if (positional.length !== 2) throw new UsageError('modernize-handoff-status: expected <handoff.json> <workspace-dir>');
+    const result = evaluateHmodModernizeProgress(positional[0], positional[1]);
+    if (flags.has('json')) emitJson(result);
+    else {
+      process.stdout.write(`modernize-handoff-status: layoutValid=${result.layoutValid} remaining=${result.remainingItemsCount} parityAchieved=${result.parityAchieved}\n`);
+    }
     return;
   }
 

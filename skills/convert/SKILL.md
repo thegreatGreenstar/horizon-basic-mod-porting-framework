@@ -196,5 +196,10 @@ layouts and `surface.json` breaks. Then run
 `upgrade_hmod`). It defaults to `replace-eol` mode and enforces the same
 fail-closed licence gate; pass `--keep-deprecated` only when inspecting legacy
 API retention. Review `UPGRADE_CHANGES.md` and `HANDOFF.json` for any
-macro-skipped or unresolved items.
+macro-skipped or unresolved items. Pass `--emit-handoff` (or MCP
+`emitHandoff: true`) to produce a bounded `MODERNIZE_HANDOFF.json` bundle
+containing only unresolved breaks, Wasm-only clean-room rebuild directives
+(`docs/wasm-to-native-conversion.md`), and ranked `/modprofile` hotspots. Track
+remaining gaps with `horizon-port modernize-handoff-status <handoff.json>
+<workspace-dir> --json` (or MCP `modernize_handoff_status`).
 
