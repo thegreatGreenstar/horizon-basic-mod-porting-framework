@@ -71,6 +71,26 @@ retyping a field bumps it. Consumers must ignore unknown fields.
 | `scaffold --json` | `horizon-port-scaffold` |
 | `migrate-data --json` | `horizon-port-data-migration` |
 | `transpile --json` | `horizon-port-transpile` |
+| `auto-port --json` | `horizon-port-auto-port` (or `horizon-port-auto-port-modpack` with `--modpack`) |
+
+## auto-port
+
+```sh
+horizon-port auto-port <path> --out <dir> [--modpack] [--target auto|content|native|wasm]
+  [--decompile] [--backend auto|vineflower|cfr|javap] [--decompiler-jar <path>]
+  [--remapper-jar <path>] [--mappings <path>] [--include-libraries]
+  [--usage personal|public] [--accept-responsibility] [--written-permission <note>]
+  [--skip-compile-fix] [--check-sdk] [--max-iterations <n>] [--cargo <path>]
+  [--horizon-commit <hex>] [--mixins-commit <hex>] [--force] [--json]
+```
+
+Chains inspection, licence gating, optional decompilation, data migration, deep
+transpilation, `.hmod` layout validation, bounded `cargo check` auto-fixing,
+`HANDOFF.json`, parity planning and initial mechanical evidence generation.
+Runtime and gameplay parity rows stay `PENDING` (fail-closed, verdict
+`NOT ACHIEVED`). Pass `--modpack` to run batch carry-over across a modpack
+directory, `.mrpack` or CurseForge pack, skipping remote-only, `Doesn't-run` and
+known library mods.
 
 ## inspect
 
