@@ -50,9 +50,28 @@ Horizon's own launcher port pipeline. Horizon plays Java Edition 26.3 only
 [HORIZON-DOCS][HORIZON-VERSION-PORTS]. Its port pipeline lists Fabric, Quilt,
 Forge and NeoForge, carries jars made for 1.21 or later, and marks a jar made
 for 1.20 or older as "Doesn't run" [HORIZON-MOD-BROWSER]. Legacy Forge's
-`mcmod.info` is the pre-1.13 format [FORGE-LEGACY-DOCS], and LiteLoader's newest
-build is for 1.12.2 [LITELOADER]. Both are below Horizon's launcher floor, so
-`readModMetadata()` does not treat them as recognized manifests.
+`mcmod.info` is the pre-1.13 format [FORGE-LEGACY-DOCS], LiteLoader's newest
+build is for 1.12.2 [LITELOADER], and Rift targeted 1.13/1.13.2
+[FABRICATED-RIFT]. With the multi-hop historical upgrade planner in place,
+Horizon Port Kit reverses the earlier cut and reads these legacy manifests with
+lower priority than modern loaders:
+
+- Legacy Forge (`forge-legacy`): `mcmod.info` (JSON array or
+  `{ modListVersion: 2, modList: [...] }`), bytecode `@Mod(...)` annotation
+  fallback when `mcmod.info` is absent, and legacy `META-INF/*_at.cfg` access
+  transformers [FORGE-LEGACY-DOCS]. Unresolved Gradle placeholders such as
+  `${version}` are kept verbatim and flagged in `manifestWarnings`.
+- Rift (`rift`): `riftmod.json` (`id`, `name`, `authors`, `listeners`,
+  `mixins`) [FABRICATED-RIFT].
+- LiteLoader (`liteloader`): `.litemod` archives (standard ZIP validated by
+  the same archive safety limits as `.jar`) with `litemod.json` (`name`,
+  `mcversion`, `revision`, `author`, `description`, `mixinConfigs`,
+  `classTransformerClasses`, `dependsOn`) [LITELOADER] [MIXIN-WIKI].
+
+Modern loaders still win primary-manifest selection in this order: Horizon,
+Fabric, Quilt, NeoForge, Forge, followed by legacy loaders: Legacy Forge, Rift,
+LiteLoader. Malformed legacy JSON manifests fail closed and are recorded in
+`manifestErrors` rather than guessed.
 
 Horizon Port Kit extends beyond that 1.21 launcher floor through an explicit,
 multi-hop historical upgrade planner (`src/core/mc-version.mjs`):

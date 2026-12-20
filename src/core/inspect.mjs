@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NESTED_ARCHIVE_MAX_DEPTH, extractArchiveToTemp, materialize, resolveArchiveLimits } from './archive.mjs';
 import { INSPECTION_KIND, RESULT_SCHEMA_VERSION, comparePaths, exists, readJson, readText, relative, sortedObjectEntries, walkFiles } from './shared.mjs';
-import { parseClassConstantPool } from './classfile.mjs';
+import { parseClassConstantPool, parseClassMetadata } from './classfile.mjs';
 import { parseTomlLite } from './toml.mjs';
 
 export function resourceRoot(root) {
@@ -122,17 +122,45 @@ function readForgeCoreModSignals(resRoot) {
   return signals.sort();
 }
 
-// Manifest files the toolkit recognizes. Loaders are ordered by how specific
-// their metadata is: a Horizon package first, then Fabric, Quilt, NeoForge and
-// Forge. Legacy Forge (mcmod.info) and LiteLoader (litemod.json) are not read:
-// both stop at Minecraft 1.12.2, below the 1.21 floor of Horizon's port
-// pipeline. See docs/upstream.md.
+function readLegacyAccessTransformer(resRoot) {
+  const metaInf = path.join(resRoot, 'META-INF');
+  if (!exists(metaInf)) return null;
+  const found = [];
+  for (const entry of fs.readdirSync(metaInf)) {
+    if (/_at\.cfg$/i.test(entry)) found.push(`META-INF/${entry}`);
+  }
+  found.sort(comparePaths);
+  return found[0] ?? null;
+}
+
+function readJsonStrict(filePath, relPath) {
+  const text = readText(filePath);
+  if (text == null) return { ok: false, value: null, error: `Unreadable JSON manifest: ${relPath}` };
+  try {
+    return { ok: true, value: JSON.parse(text), error: null };
+  } catch (err) {
+    return { ok: false, value: null, error: `Malformed JSON in ${relPath}: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+function flagUnresolvedPlaceholder(warnings, relPath, field, value) {
+  if (typeof value === 'string' && /\$\{[^}]+\}/.test(value)) {
+    warnings.push(`Unresolved placeholder in ${relPath} ${field}: ${value}`);
+  }
+}
+
+// Manifest files the toolkit recognizes. Modern loaders win primary selection
+// first (Horizon, Fabric, Quilt, NeoForge, Forge), followed by legacy loaders
+// (Legacy Forge, Rift, LiteLoader). See docs/upstream.md.
 export const MANIFEST_FILES = [
   { loader: 'horizon', path: 'horizon-mod.toml' },
   { loader: 'fabric', path: 'fabric.mod.json' },
   { loader: 'quilt', path: 'quilt.mod.json' },
   { loader: 'neoforge', path: 'META-INF/neoforge.mods.toml' },
   { loader: 'forge', path: 'META-INF/mods.toml' },
+  { loader: 'forge-legacy', path: 'mcmod.info' },
+  { loader: 'rift', path: 'riftmod.json' },
+  { loader: 'liteloader', path: 'litemod.json' },
 ];
 
 function emptyModMetadata() {
@@ -149,9 +177,12 @@ function emptyModMetadata() {
     breaks: {},
     discouraged: {},
     mixinConfigs: [],
+    classTransformers: [],
     manifestPath: null,
     manifests: [],
     conflicts: [],
+    manifestErrors: [],
+    manifestWarnings: [],
     api: null,
     side: null,
     portedFrom: null,
@@ -211,6 +242,68 @@ function readOneManifest(resRoot, candidate) {
     addLoaderDependencies(meta, loader.depends, { optionalToRecommends: true });
     addLoaderDependencies(meta, loader.breaks, { target: 'breaks' });
     meta.loaderVersion = meta.depends.quilt_loader ?? null;
+  } else if (candidate.loader === 'forge-legacy') {
+    const parsed = readJsonStrict(meta.manifestPath, candidate.path);
+    if (!parsed.ok) {
+      meta.manifestErrors.push(parsed.error);
+    } else {
+      const raw = parsed.value;
+      const list = Array.isArray(raw)
+        ? raw
+        : (raw && Array.isArray(raw.modList) ? raw.modList : (raw && typeof raw === 'object' ? [raw] : []));
+      const first = list[0] && typeof list[0] === 'object' ? list[0] : {};
+      meta.id = asText(first.modid ?? first.id);
+      meta.name = asText(first.name);
+      meta.version = asText(first.version);
+      meta.license = asLicense(first.license ?? first.licence);
+      flagUnresolvedPlaceholder(meta.manifestWarnings, candidate.path, 'version', meta.version);
+      const mcversion = asText(first.mcversion);
+      if (mcversion) {
+        meta.depends.minecraft = mcversion;
+        flagUnresolvedPlaceholder(meta.manifestWarnings, candidate.path, 'mcversion', mcversion);
+      }
+      addLoaderDependencies(meta, first.requiredMods);
+      addLoaderDependencies(meta, first.dependencies);
+    }
+    meta.accessTransformer = readLegacyAccessTransformer(resRoot)
+      ?? (exists(path.join(resRoot, 'META-INF/accesstransformer.cfg')) ? 'META-INF/accesstransformer.cfg' : null);
+    meta.coreMods = readForgeCoreModSignals(resRoot);
+  } else if (candidate.loader === 'rift') {
+    const parsed = readJsonStrict(meta.manifestPath, candidate.path);
+    if (!parsed.ok) {
+      meta.manifestErrors.push(parsed.error);
+    } else {
+      const json = parsed.value && typeof parsed.value === 'object' ? parsed.value : {};
+      meta.id = asText(json.id);
+      meta.name = asText(json.name);
+      meta.version = asText(json.version);
+      meta.license = asLicense(json.license ?? json.licence);
+      meta.mixinConfigs = mixinConfigs(json.mixins);
+      if (Array.isArray(json.listeners) && json.listeners.length) {
+        meta.entrypoints = { rift: json.listeners.map(asText).filter(Boolean) };
+      }
+    }
+  } else if (candidate.loader === 'liteloader') {
+    const parsed = readJsonStrict(meta.manifestPath, candidate.path);
+    if (!parsed.ok) {
+      meta.manifestErrors.push(parsed.error);
+    } else {
+      const json = parsed.value && typeof parsed.value === 'object' ? parsed.value : {};
+      meta.id = asText(json.id ?? json.name);
+      meta.name = asText(json.name);
+      meta.version = asText(json.version ?? json.revision);
+      meta.license = asLicense(json.license ?? json.licence);
+      const mcversion = asText(json.mcversion);
+      if (mcversion) {
+        meta.depends.minecraft = mcversion;
+        flagUnresolvedPlaceholder(meta.manifestWarnings, candidate.path, 'mcversion', mcversion);
+      }
+      meta.mixinConfigs = mixinConfigs(json.mixinConfigs);
+      meta.classTransformers = Array.isArray(json.classTransformerClasses)
+        ? json.classTransformerClasses.map(asText).filter(Boolean).sort(comparePaths)
+        : [];
+      addLoaderDependencies(meta, json.dependsOn);
+    }
   } else {
     const toml = parseTomlLite(readText(meta.manifestPath) || '');
     const first = toml.mods[0] ?? {};
@@ -223,10 +316,47 @@ function readOneManifest(resRoot, candidate) {
     meta.mixinConfigs = (toml.arrays.mixins ?? []).map((entry) => asText(entry.config)).filter(Boolean);
     const declaredTransformer = (toml.arrays.accessTransformers ?? []).map((entry) => asText(entry.file)).filter(Boolean)[0] ?? null;
     meta.accessTransformer = declaredTransformer
+      ?? readLegacyAccessTransformer(resRoot)
       ?? (exists(path.join(resRoot, 'META-INF/accesstransformer.cfg')) ? 'META-INF/accesstransformer.cfg' : null);
     meta.coreMods = readForgeCoreModSignals(resRoot);
   }
   return meta;
+}
+
+const LEGACY_FORGE_MOD_ANNOTATIONS = new Set([
+  'Lcpw/mods/fml/common/Mod;',
+  'Lnet/minecraftforge/fml/common/Mod;',
+]);
+
+function detectLegacyForgeModAnnotation(resRoot) {
+  const classFiles = [];
+  walkFiles(resRoot, (file) => {
+    if (/\.class$/i.test(file)) classFiles.push(file);
+  }, { skipDirs: ['.git', 'build', 'target', '.gradle'] });
+  classFiles.sort((a, b) => comparePaths(relative(resRoot, a), relative(resRoot, b)));
+
+  for (const file of classFiles) {
+    let parsed;
+    try {
+      parsed = parseClassMetadata(file);
+    } catch {
+      continue;
+    }
+    const modAnn = parsed.annotations.find((ann) => LEGACY_FORGE_MOD_ANNOTATIONS.has(ann.type));
+    if (!modAnn) continue;
+    const meta = emptyModMetadata();
+    meta.loader = 'forge-legacy';
+    meta.manifestPath = file;
+    meta.id = asText(modAnn.elements.modid ?? modAnn.elements.value);
+    meta.name = asText(modAnn.elements.name);
+    meta.version = asText(modAnn.elements.version);
+    const mcversion = asText(modAnn.elements.acceptedMinecraftVersions);
+    if (mcversion) meta.depends.minecraft = mcversion;
+    meta.accessTransformer = readLegacyAccessTransformer(resRoot);
+    meta.coreMods = readForgeCoreModSignals(resRoot);
+    return meta;
+  }
+  return null;
 }
 
 function relativeManifestPath(resRoot, meta) {
@@ -266,6 +396,10 @@ export function readModMetadata(resRoot) {
   const parsed = MANIFEST_FILES
     .filter((candidate) => exists(path.join(resRoot, candidate.path)))
     .map((candidate) => readOneManifest(resRoot, candidate));
+  if (!parsed.length) {
+    const annotated = detectLegacyForgeModAnnotation(resRoot);
+    if (annotated) parsed.push(annotated);
+  }
   const primary = parsed[0] ?? null;
   const meta = primary ? { ...emptyModMetadata(), ...primary } : emptyModMetadata();
   const conflicts = [];
@@ -276,7 +410,10 @@ export function readModMetadata(resRoot) {
   mergeIdentityField(parsed, resRoot, 'id', conflicts);
   mergeIdentityField(parsed, resRoot, 'version', conflicts);
   meta.mixinConfigs = [...new Set(parsed.flatMap((entry) => entry.mixinConfigs ?? []))].sort();
+  meta.classTransformers = [...new Set(parsed.flatMap((entry) => entry.classTransformers ?? []))].sort();
   meta.coreMods = [...new Set(parsed.flatMap((entry) => entry.coreMods ?? []))].sort();
+  meta.manifestErrors = [...new Set(parsed.flatMap((entry) => entry.manifestErrors ?? []))].sort();
+  meta.manifestWarnings = [...new Set(parsed.flatMap((entry) => entry.manifestWarnings ?? []))].sort();
   meta.accessTransformer = parsed.map((entry) => entry.accessTransformer).find(Boolean) ?? null;
   meta.manifests = parsed.map((entry) => ({
     loader: entry.loader,
