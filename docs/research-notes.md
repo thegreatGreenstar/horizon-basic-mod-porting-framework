@@ -687,3 +687,30 @@ Open gaps preserved:
   fail closed on unknown schema versions or malformed tables.
 - Full Rust macro expansion is out of scope for pure-JS scanning, so
   `macro_rules!` definitions emit `AUDIT_MACRO_HIDDEN_USAGE`.
+
+## Subsector 2B: Deterministic Lossy-Rewrite Upgrader (#237)
+
+Leaves implemented in this subsector:
+
+- #238 (#347): implemented `src/core/hmod-upgrade-manifest.mjs`
+  (`upgradeHmodManifestLayout()`, `LOCAL_SDK_API_PATH`) to scrap retired
+  `horizon-mixin.toml`, `horizon-native.json`, `[[inject]]`,
+  `[[native.state]]`, and outdated `api` metadata, normalize `Cargo.toml` local
+  SDK paths, preserve `ported_from`, and clear stale `[wasm]` build stamps
+  only on source-backed crates.
+- #239 (#348): implemented `src/core/hmod-upgrade-code.mjs`
+  (`rewriteHorizonRustSource()`, `upgradeHmodCrate()`), defaulting to
+  `replace-eol` mode with `keep-deprecated` opt-out, conservative
+  `macro_rules!` skipping into `HANDOFF.json`, and fail-closed
+  `evaluateTranspileGate()` licence checks.
+- #240 (#349): implemented `src/core/modprofile.mjs` (`compareModProfiles()`,
+  `modProfileCompareToText()`, `verifyUpgradedHmod()`) with an 8 MiB profile
+  size cap, log2 bucket shifts, regression thresholds, and honest `blocked`
+  reporting when Horizon build/`fits` tools are absent.
+
+Open gaps preserved:
+
+- `/modprofile` measures native mod calls only per `[HORIZON-MODPROFILE]`;
+  Wasm performance deltas require external tick-time benchmarks.
+- Future Horizon manifest schemas (`api = "0.3+"`) will extend the upgrade
+  rules table once released.
