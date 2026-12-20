@@ -574,3 +574,19 @@ Completed in #325 (#220) and #326 (#221):
   dedicated-server chunk fidelity remain outside static CI verification; the
   `dp-server-fidelity` parity row stays `unsupported`/blocked until run
   externally.
+
+## Data Pack Epic (#214)
+
+Stack summary (standalone data pack porting, 26.2 to 26.3 worldgen upgrade,
+and `.mcfunction` migration pinned to `horizon-rust/horizon@73a9de5`):
+
+- Subsector 4A (#215 / #324): #216 (#321) refs, `probeHorizonEnv()` CLI probe,
+  inspector, classifier, and optional `horizon-port-pack-cli` wrapper; #217
+  (#322) pure-JS `NormalNoise.createParity`, density function, and noise-router
+  upgrader; #218 (#323) block states, carvers, features, placed features,
+  biomes, structures, dimension types, plural renames, and
+  `DATAPACK_UPGRADE.md`.
+- Subsector 4B (#219 / #327): #220 (#325) deterministic `.mcfunction` parser,
+  syntax migrator, and in-pack call-graph auditor; #221 (#326) CLI, MCP,
+  `.hmod` packaging, schema-1 parity plan, `triageModpack()` `datapacks/`
+  support, synthetic 26.2 fixture, docs, and skills.
