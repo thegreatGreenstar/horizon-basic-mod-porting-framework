@@ -9,11 +9,12 @@ import { classifyInspection } from './mapping.mjs';
 import { classifyResourcePack, inspectResourcePack } from './resourcepack.mjs';
 import { classifyDataPack, inspectDataPack } from './datapack.mjs';
 import { comparePaths, exists, readJson, relative, toPosix } from './shared.mjs';
+import { detectMinecraftEra, resolveTargetVersion } from './mc-version.mjs';
 
 export const MODPACK_TRIAGE_SCHEMA_VERSION = 1;
 export const MODPACK_TRIAGE_KIND = 'horizon-port-modpack-triage';
 
-const MOD_ARCHIVE_EXT = new Set(['.jar', '.hmod', '.zip']);
+const MOD_ARCHIVE_EXT = new Set(['.jar', '.hmod', '.zip', '.litemod']);
 
 const CLASSIFICATION_ORDER = Object.freeze({
   Works: 0,
@@ -59,6 +60,7 @@ function listModArchivesInDir(dir) {
 function inspectAndClassifyMod(filePath, displayPath, limitOverrides) {
   const inspection = inspectMod(filePath, limitOverrides);
   const classification = classifyInspection(inspection);
+  const eraInfo = detectMinecraftEra(inspection);
   const id = inspection.metadata?.id ?? baseIdFromPath(displayPath);
   const nestedIds = (inspection.nestedJars ?? [])
     .filter((nested) => !nested.skipped && nested.metadata?.id)
@@ -68,6 +70,8 @@ function inspectAndClassifyMod(filePath, displayPath, limitOverrides) {
       id,
       version: inspection.metadata?.version ?? null,
       loader: inspection.metadata?.loader ?? null,
+      era: eraInfo.era ?? null,
+      minecraftVersion: inspection.metadata?.depends?.minecraft ?? null,
       classification: classification.classification,
       score: classification.score,
       status: 'inspected',
@@ -194,12 +198,18 @@ function collectFromCurseForge(root, manifest, limitOverrides) {
 function collectFromDirectory(root, limitOverrides) {
   const rawEntries = [];
   const nestedIds = [];
-  const files = listModArchivesInDir(root);
-  for (const filePath of files) {
-    const rel = relative(root, filePath);
-    const result = inspectAndClassifyMod(filePath, rel, limitOverrides);
-    rawEntries.push(result.entry);
-    nestedIds.push(...result.nestedIds);
+  const seen = new Set();
+  const dirs = [root, path.join(root, 'mods'), path.join(root, 'minecraft/mods'), path.join(root, 'coremods')];
+  for (const dir of dirs) {
+    for (const filePath of listModArchivesInDir(dir)) {
+      const abs = path.resolve(filePath);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      const rel = relative(root, filePath);
+      const result = inspectAndClassifyMod(filePath, rel, limitOverrides);
+      rawEntries.push(result.entry);
+      nestedIds.push(...result.nestedIds);
+    }
   }
   return {
     format: 'directory',
@@ -429,11 +439,20 @@ function buildModpackResult(sourceName, collected, resourcepacks = [], datapacks
   };
   let inspected = 0;
   let uninspected = 0;
+  const loaderCounts = new Map();
+  const eraCounts = new Map();
+  const modVersions = [];
   for (const entry of entries) {
     byClassification[entry.classification] = (byClassification[entry.classification] ?? 0) + 1;
     if (entry.status === 'inspected') inspected += 1;
     else uninspected += 1;
+    if (entry.loader) loaderCounts.set(entry.loader, (loaderCounts.get(entry.loader) ?? 0) + 1);
+    if (entry.era) eraCounts.set(entry.era, (eraCounts.get(entry.era) ?? 0) + 1);
+    if (entry.minecraftVersion) modVersions.push(String(entry.minecraftVersion));
   }
+  const byLoader = Object.fromEntries([...loaderCounts.entries()].sort(([a], [b]) => comparePaths(a, b)));
+  const byEra = Object.fromEntries([...eraCounts.entries()].sort(([a], [b]) => comparePaths(a, b)));
+  const targetResolution = resolveTargetVersion(modVersions, []);
 
   const droppedCount = deduplicated.reduce((sum, item) => sum + item.duplicatePaths.length, 0);
   const nestedLibraryIds = [...new Set(collected.nestedIds)].sort(comparePaths);
@@ -445,6 +464,9 @@ function buildModpackResult(sourceName, collected, resourcepacks = [], datapacks
     source: sourceName,
     name: collected.name,
     version: collected.version,
+    targetVersion: targetResolution.target,
+    byLoader,
+    byEra,
     summary: {
       total: entries.length,
       inspected,

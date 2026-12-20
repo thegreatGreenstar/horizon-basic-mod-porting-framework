@@ -1,0 +1,7 @@
+{
+  "id": "synthetic_rift",
+  "name": "Synthetic Rift Fixture",
+  "version": "0.1.0",
+  "listeners": ["example.synthetic.RiftListener"],
+  "mixins": []
+}

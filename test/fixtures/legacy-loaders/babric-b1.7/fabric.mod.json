@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "synthetic_babric",
+  "name": "Synthetic Babric Fixture",
+  "version": "1.0.0",
+  "license": "MIT",
+  "depends": {
+    "minecraft": "b1.7.3",
+    "stationapi": "*"
+  }
+}

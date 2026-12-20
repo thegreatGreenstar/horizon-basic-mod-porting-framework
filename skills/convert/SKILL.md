@@ -203,3 +203,12 @@ containing only unresolved breaks, Wasm-only clean-room rebuild directives
 remaining gaps with `horizon-port modernize-handoff-status <handoff.json>
 <workspace-dir> --json` (or MCP `modernize_handoff_status`).
 
+## Legacy loaders and server plugins
+
+For pre-1.21 loaders (`forge-legacy`, `liteloader`, `rift`,
+`risugami-modloader`) and server plugins (`bukkit`, `paper`, `sponge`), run
+`lowerLegacyLoaderMod()` with the default `replace-eol` policy so EOL loader
+shims are dropped and replaced with target-version Horizon equivalents resolved
+via `resolveTargetVersion()`. Server plugins emit `side = "server"` manifests
+and reuse verified `paper` hook counterparts from `src/horizon-hooks.mjs`.
+

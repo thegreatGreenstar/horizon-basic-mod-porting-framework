@@ -1,0 +1,9 @@
+[
+  {
+    "modid": "synthetic_legacy_forge",
+    "name": "Synthetic Legacy Forge Fixture",
+    "version": "1.0.0",
+    "mcversion": "1.12.2",
+    "description": "Synthetic fixture for legacy Forge mcmod.info testing."
+  }
+]
