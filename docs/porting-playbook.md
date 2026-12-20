@@ -670,3 +670,21 @@ target-version Horizon equivalents resolved via `resolveTargetVersion()`):
 - `base-edit-jar` (manifestless obfuscated root classes or vanilla overwrites):
   always triggers the blocking `base-edit-jar` rule (`Doesn't-run`) and routes
   to clean-room black-box analysis or a user-supplied matching vanilla JAR diff.
+
+## 12. Pre-1.6 texture pack atlas slicing
+
+`src/core/png-slice.mjs` and `src/core/legacy-texturepack.mjs` convert pre-1.6
+Minecraft texture packs using Node.js built-in `node:zlib` only [NODE-ZLIB]:
+
+- Supported PNG inputs: 8-bit non-interlaced grayscale, RGB, indexed (`PLTE`
+  plus optional `tRNS`), grayscale+alpha and RGBA with all five scanline
+  filters (None, Sub, Up, Average and Paeth). Interlaced (Adam7) and non-8-bit
+  PNGs fail closed with explicit diagnostics.
+- `terrain.png` and `gui/items.png` are sliced as 16x16 grids at arbitrary
+  power-of-two tile sizes (`width / 16`) using `TERRAIN_TILE_MAP` and
+  `ITEMS_TILE_MAP`. Fully transparent tiles are skipped.
+- `pack.txt` converts to `pack.mcmeta` targeting the version resolved by
+  `resolveTargetVersion()`. EOL monoliths (`pack.txt`, `terrain.png` and
+  `gui/items.png`) are scrapped from output by default (`replaceEol: true`).
+- Output stays strictly in a caller-supplied external workspace and enforces
+  `evaluateTranspileGate()` fail-closed licence checks.

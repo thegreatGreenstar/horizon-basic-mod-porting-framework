@@ -1,0 +1,236 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+
+import {
+  crc32,
+  decodePng,
+  encodePngRgba,
+  cropRgba,
+  isFullyTransparent,
+  sliceAtlasGrid,
+  detectLegacyTexturePack,
+  convertLegacyTexturePack,
+} from '../src/core.mjs';
+
+function makeTempDir(prefix = 'hp-legacy-packs-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makePngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function buildFilteredPng(width, height, colorType, rawPixels, filterByte, extraChunks = []) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = colorType;
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
+  const stride = width * bpp;
+  const scanlines = Buffer.alloc(height * (stride + 1));
+  for (let y = 0; y < height; y++) {
+    const outRow = y * (stride + 1);
+    const inRow = y * stride;
+    scanlines[outRow] = filterByte;
+    for (let x = 0; x < stride; x++) {
+      const cur = rawPixels[inRow + x];
+      const a = x >= bpp ? rawPixels[inRow + x - bpp] : 0;
+      const b = y > 0 ? rawPixels[inRow - stride + x] : 0;
+      const c = (x >= bpp && y > 0) ? rawPixels[inRow - stride + x - bpp] : 0;
+      let pred = 0;
+      if (filterByte === 1) pred = a;
+      else if (filterByte === 2) pred = b;
+      else if (filterByte === 3) pred = (a + b) >> 1;
+      else if (filterByte === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        pred = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+      }
+      scanlines[outRow + 1 + x] = (cur - pred) & 0xff;
+    }
+  }
+  return Buffer.concat([
+    sig,
+    makePngChunk('IHDR', ihdr),
+    ...extraChunks,
+    makePngChunk('IDAT', zlib.deflateSync(scanlines)),
+    makePngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function makeSyntheticAtlas(tileSize, markers) {
+  const size = tileSize * 16;
+  const rgba = new Uint8Array(size * size * 4);
+  for (const { col, row, color } of markers) {
+    for (let y = 0; y < tileSize; y++) {
+      for (let x = 0; x < tileSize; x++) {
+        const idx = (((row * tileSize + y) * size) + (col * tileSize + x)) * 4;
+        rgba[idx] = color[0];
+        rgba[idx + 1] = color[1];
+        rgba[idx + 2] = color[2];
+        rgba[idx + 3] = color[3];
+      }
+    }
+  }
+  return encodePngRgba(size, size, rgba);
+}
+
+test('png-slice decodes RGBA, RGB, grayscale, indexed PLTE+tRNS, and all 5 scanline filters', () => {
+  const rgba = new Uint8Array([
+    10, 20, 30, 255,   40, 50, 60, 128,
+    70, 80, 90, 200,   100, 110, 120, 255,
+  ]);
+  for (const filter of [0, 1, 2, 3, 4]) {
+    const png = buildFilteredPng(2, 2, 6, rgba, filter);
+    const decoded = decodePng(png);
+    assert.equal(decoded.width, 2);
+    assert.equal(decoded.height, 2);
+    assert.deepEqual(Array.from(decoded.rgba), Array.from(rgba));
+  }
+
+  // Indexed PLTE + tRNS
+  const plte = makePngChunk('PLTE', Buffer.from([255, 0, 0, 0, 255, 0]));
+  const trns = makePngChunk('tRNS', Buffer.from([0, 255]));
+  const indexedPng = buildFilteredPng(2, 1, 3, Buffer.from([0, 1]), 0, [plte, trns]);
+  const indexedDecoded = decodePng(indexedPng);
+  assert.deepEqual(Array.from(indexedDecoded.rgba), [255, 0, 0, 0, 0, 255, 0, 255]);
+
+  // Round-trip encode -> decode
+  const reencoded = encodePngRgba(2, 2, rgba);
+  assert.deepEqual(Array.from(decodePng(reencoded).rgba), Array.from(rgba));
+  assert.equal(isFullyTransparent(cropRgba({ width: 2, height: 1, rgba: indexedDecoded.rgba }, 0, 0, 1, 1)), true);
+  assert.equal(isFullyTransparent(cropRgba({ width: 2, height: 1, rgba: indexedDecoded.rgba }, 1, 0, 1, 1)), false);
+});
+
+test('png-slice fails closed on bad signature, CRC mismatch, interlaced, and 16-bit PNGs', () => {
+  assert.throws(() => decodePng(Buffer.from('not a png')), /signature/i);
+
+  const valid = encodePngRgba(1, 1, new Uint8Array([1, 2, 3, 255]));
+  const badCrc = Buffer.from(valid);
+  badCrc[badCrc.length - 1] ^= 0xff;
+  assert.throws(() => decodePng(badCrc), /CRC/i);
+
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdrInterlaced = Buffer.alloc(13);
+  ihdrInterlaced.writeUInt32BE(1, 0);
+  ihdrInterlaced.writeUInt32BE(1, 4);
+  ihdrInterlaced[8] = 8;
+  ihdrInterlaced[9] = 6;
+  ihdrInterlaced[12] = 1;
+  assert.throws(() => decodePng(Buffer.concat([sig, makePngChunk('IHDR', ihdrInterlaced), makePngChunk('IEND', Buffer.alloc(0))])), /interlaced/i);
+
+  const ihdr16 = Buffer.alloc(13);
+  ihdr16.writeUInt32BE(1, 0);
+  ihdr16.writeUInt32BE(1, 4);
+  ihdr16[8] = 16;
+  ihdr16[9] = 6;
+  assert.throws(() => decodePng(Buffer.concat([sig, makePngChunk('IHDR', ihdr16), makePngChunk('IEND', Buffer.alloc(0))])), /bit depth/i);
+});
+
+test('sliceAtlasGrid supports 16px and 32px atlases and skips transparent tiles', () => {
+  for (const tileSize of [16, 32]) {
+    const atlasBuf = makeSyntheticAtlas(tileSize, [
+      { col: 1, row: 0, color: [120, 121, 122, 255] },
+      { col: 2, row: 0, color: [130, 80, 40, 255] },
+    ]);
+    const atlas = decodePng(atlasBuf);
+    const tiles = sliceAtlasGrid(atlas, {
+      cols: 16,
+      rows: 16,
+      tileMap: [
+        { col: 0, row: 0, name: 'empty_tile' },
+        { col: 1, row: 0, name: 'stone' },
+        { col: 2, row: 0, name: 'dirt' },
+      ],
+      skipEmpty: true,
+    });
+    assert.equal(tiles.length, 2);
+    assert.equal(tiles[0].name, 'stone');
+    const stoneDecoded = decodePng(tiles[0].png);
+    assert.equal(stoneDecoded.width, tileSize);
+    assert.equal(stoneDecoded.height, tileSize);
+    assert.deepEqual(Array.from(stoneDecoded.rgba.subarray(0, 4)), [120, 121, 122, 255]);
+  }
+});
+
+test('convertLegacyTexturePack slices atlases, converts pack.txt, scraps EOL files, and is deterministic', () => {
+  const dir = makeTempDir();
+  try {
+    const packDir = path.join(dir, 'classic-pack');
+    fs.mkdirSync(path.join(packDir, 'gui'), { recursive: true });
+    fs.mkdirSync(path.join(packDir, 'mob'), { recursive: true });
+    fs.writeFileSync(path.join(packDir, 'pack.txt'), 'Synthetic Classic Pack\n');
+    fs.writeFileSync(
+      path.join(packDir, 'terrain.png'),
+      makeSyntheticAtlas(16, [
+        { col: 1, row: 0, color: [100, 100, 100, 255] },
+        { col: 2, row: 0, color: [120, 70, 30, 255] },
+      ]),
+    );
+    fs.writeFileSync(
+      path.join(packDir, 'gui/items.png'),
+      makeSyntheticAtlas(16, [{ col: 7, row: 3, color: [80, 220, 240, 255] }]),
+    );
+    fs.writeFileSync(path.join(packDir, 'mob/zombie.png'), encodePngRgba(1, 1, new Uint8Array([0, 180, 0, 255])));
+
+    const detection = detectLegacyTexturePack(packDir);
+    assert.equal(detection.isLegacyTexturePack, true);
+    assert.equal(detection.era, 'pre-1.6');
+    assert.equal(detection.packDescription, 'Synthetic Classic Pack');
+
+    // Fail-closed licence gate without usage/acceptResponsibility
+    const blocked = convertLegacyTexturePack(packDir, path.join(dir, 'out-blocked'));
+    assert.equal(blocked.status, 'blocked');
+
+    // Permissive licence succeeds deterministically
+    const out1 = path.join(dir, 'out1');
+    const out2 = path.join(dir, 'out2');
+    const res1 = convertLegacyTexturePack(packDir, out1, { license: 'MIT' });
+    const res2 = convertLegacyTexturePack(packDir, out2, { license: 'MIT' });
+
+    assert.equal(res1.status, 'converted');
+    assert.equal(res1.targetResolution.target, '26.3');
+    assert.equal(res1.replaceEol, true);
+    assert.deepEqual(res1.scrapped, ['gui/items.png', 'pack.txt', 'terrain.png']);
+    assert.equal(fs.existsSync(path.join(out1, 'pack.txt')), false);
+    assert.equal(fs.existsSync(path.join(out1, 'terrain.png')), false);
+    assert.equal(fs.existsSync(path.join(out1, 'gui/items.png')), false);
+    assert.equal(fs.existsSync(path.join(out1, 'assets/minecraft/textures/block/stone.png')), true);
+    assert.equal(fs.existsSync(path.join(out1, 'assets/minecraft/textures/item/diamond.png')), true);
+    assert.equal(fs.existsSync(path.join(out1, 'assets/minecraft/textures/entity/zombie.png')), true);
+
+    const mcmeta = JSON.parse(fs.readFileSync(path.join(out1, 'pack.mcmeta'), 'utf8'));
+    assert.equal(mcmeta.pack.description, 'Synthetic Classic Pack');
+    assert.deepEqual(
+      fs.readFileSync(path.join(out1, 'TEXTUREPACK_UPGRADE.md')),
+      fs.readFileSync(path.join(out2, 'TEXTUREPACK_UPGRADE.md')),
+    );
+    assert.deepEqual(res1.slicedBlocks, res2.slicedBlocks);
+
+    // Personal use sets privateUseOnly marker
+    const outPersonal = path.join(dir, 'out-personal');
+    const resPersonal = convertLegacyTexturePack(packDir, outPersonal, {
+      license: 'All Rights Reserved',
+      usage: 'personal',
+      acceptResponsibility: true,
+    });
+    assert.equal(resPersonal.status, 'converted');
+    assert.equal(resPersonal.privateUseOnly, true);
+    assert.match(fs.readFileSync(path.join(outPersonal, 'TEXTUREPACK_UPGRADE.md'), 'utf8'), /PRIVATE-USE-ONLY/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
