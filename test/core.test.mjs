@@ -625,6 +625,127 @@ test('readModMetadata parses mcmod.info v2, placeholder warnings, _at.cfg, @Mod 
   assert.ok(bad.manifestErrors.some((e) => e.includes('mcmod.info')));
 });
 
+test('readModMetadata detects BaseMod, base-edit jars, Legacy Fabric/Ornithe/Babric, Sponge, Paper and Bukkit (#246)', (t) => {
+  // Risugami ModLoader (mod_*.class extending BaseMod)
+  const mlDir = tempDir(t);
+  fs.writeFileSync(path.join(mlDir, 'mod_Sample.class'), buildSyntheticAnnotatedClass({
+    major: 50,
+    thisClass: 'mod_Sample',
+    superClass: 'BaseMod',
+  }));
+  const ml = readModMetadata(mlDir);
+  assert.equal(ml.loader, 'risugami-modloader');
+  assert.equal(ml.id, 'mod_sample');
+  assert.deepEqual(ml.entrypoints, { modloader: ['mod_Sample'] });
+
+  // Base-edit jar mod (obfuscated root class, no manifest)
+  const beDir = tempDir(t);
+  fs.writeFileSync(path.join(beDir, 'ab.class'), buildSyntheticAnnotatedClass({
+    major: 49,
+    thisClass: 'ab',
+    superClass: 'java/lang/Object',
+  }));
+  const be = readModMetadata(beDir);
+  assert.equal(be.loader, 'base-edit-jar');
+  assert.ok(be.manifestWarnings.some((w) => w.includes('clean-room')));
+
+  // Legacy Fabric / Ornithe / Babric subFlavor markers
+  const babricDir = tempDir(t);
+  writeFile(babricDir, 'fabric.mod.json', JSON.stringify({
+    schemaVersion: 1, id: 'babricsample', version: '1.0.0', depends: { minecraft: 'b1.7.3', stationapi: '*' },
+  }));
+  assert.equal(readModMetadata(babricDir).subFlavor, 'babric');
+
+  const ornitheDir = tempDir(t);
+  writeFile(ornitheDir, 'fabric.mod.json', JSON.stringify({
+    schemaVersion: 1, id: 'ornithesample', version: '1.0.0', depends: { minecraft: '1.8.9', osl: '>=0.5.0' },
+  }));
+  assert.equal(readModMetadata(ornitheDir).subFlavor, 'ornithe');
+
+  const legacyFabDir = tempDir(t);
+  writeFile(legacyFabDir, 'fabric.mod.json', JSON.stringify({
+    schemaVersion: 1, id: 'lfab', version: '1.0.0', depends: { minecraft: '1.12.2' },
+  }));
+  assert.equal(readModMetadata(legacyFabDir).subFlavor, 'legacy-fabric');
+
+  // Sponge plugin metadata
+  const spongeDir = tempDir(t);
+  writeFile(spongeDir, 'META-INF/sponge_plugins.json', JSON.stringify({
+    loader: { name: 'java_plain', version: '1.0' },
+    license: 'MIT',
+    plugins: [{
+      id: 'spongesample',
+      name: 'Sponge Sample',
+      version: '2.1.0',
+      entrypoint: 'com.example.SpongePlugin',
+      dependencies: [
+        { id: 'spongeapi', version: '8.0.0', optional: false },
+        { id: 'economy', version: '1.0.0', optional: true },
+      ],
+    }],
+  }));
+  const sponge = readModMetadata(spongeDir);
+  assert.equal(sponge.loader, 'sponge');
+  assert.equal(sponge.id, 'spongesample');
+  assert.equal(sponge.side, 'server');
+  assert.deepEqual(sponge.depends, { spongeapi: '8.0.0' });
+  assert.deepEqual(sponge.recommends, { economy: '1.0.0' });
+
+  // Bukkit plugin.yml with commands, permissions and dependencies
+  const bukkitDir = tempDir(t);
+  writeFile(bukkitDir, 'plugin.yml', [
+    'name: BukkitSample',
+    'version: "1.4.0"',
+    'main: com.example.BukkitPlugin',
+    'api-version: "1.20"',
+    'depend: [Vault]',
+    'softdepend:',
+    '  - PlaceholderAPI',
+    'commands:',
+    '  sample:',
+    '    description: Run sample command',
+    'permissions:',
+    '  sample.use:',
+    '    default: true',
+  ].join('\n'));
+  const bukkit = readModMetadata(bukkitDir);
+  assert.equal(bukkit.loader, 'bukkit');
+  assert.equal(bukkit.id, 'bukkitsample');
+  assert.equal(bukkit.side, 'server');
+  assert.deepEqual(bukkit.depends, { Vault: '*', minecraft: '1.20' });
+  assert.deepEqual(bukkit.recommends, { PlaceholderAPI: '*' });
+  assert.deepEqual(bukkit.pluginCommands, ['sample']);
+  assert.deepEqual(bukkit.pluginPermissions, ['sample.use']);
+
+  // Paper paper-plugin.yml with nested dependencies and unsupported YAML feature warning
+  const paperDir = tempDir(t);
+  writeFile(paperDir, 'paper-plugin.yml', [
+    'name: PaperSample',
+    'version: 3.0.0',
+    'main: com.example.PaperPlugin',
+    'bootstrapper: com.example.PaperBoot',
+    'api-version: "1.21"',
+    'dependencies:',
+    '  server:',
+    '    LuckPerms:',
+    '      required: true',
+    '    Vault:',
+    '      required: false',
+    'bad_alias: *missing',
+  ].join('\n'));
+  const paper = readModMetadata(paperDir);
+  assert.equal(paper.loader, 'paper');
+  assert.equal(paper.id, 'papersample');
+  assert.equal(paper.side, 'server');
+  assert.deepEqual(paper.entrypoints, {
+    main: ['com.example.PaperPlugin'],
+    bootstrapper: ['com.example.PaperBoot'],
+  });
+  assert.deepEqual(paper.depends, { LuckPerms: '*', minecraft: '1.21' });
+  assert.deepEqual(paper.recommends, { Vault: '*' });
+  assert.ok(paper.manifestWarnings.some((w) => w.includes('anchor/alias')));
+});
+
 test('readModMetadata merges every manifest in a hybrid jar', () => {
   const hybrid = inspectMod(path.join(LOADERS, 'hybrid-fabric-forge-mod')).metadata;
   assert.equal(hybrid.loader, 'fabric');

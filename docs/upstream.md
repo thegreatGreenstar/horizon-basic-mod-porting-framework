@@ -67,11 +67,33 @@ lower priority than modern loaders:
   the same archive safety limits as `.jar`) with `litemod.json` (`name`,
   `mcversion`, `revision`, `author`, `description`, `mixinConfigs`,
   `classTransformerClasses`, `dependsOn`) [LITELOADER] [MIXIN-WIKI].
+- Legacy Fabric, Ornithe and Babric: `fabric.mod.json` with pre-1.14
+  `depends.minecraft` or ecosystem markers (`ornithe`/`osl`,
+  `babric`/`stationapi`, `legacy-fabric-api`) sets `metadata.subFlavor` to
+  `legacy-fabric`, `ornithe` or `babric` [LEGACY-FABRIC] [ORNITHE-META]
+  [BABRIC].
+- Risugami's ModLoader (`risugami-modloader`): manifestless archives containing
+  root `mod_*.class` extending `BaseMod` or `BaseModMp` (detected via
+  `parseClassMetadata()`).
+- Base-edit jar mods (`base-edit-jar`): manifestless archives containing
+  obfuscated 1 to 3 letter lowercase root `.class` files or direct vanilla
+  `net/minecraft/client/Minecraft.class` / `MinecraftServer.class` overwrites.
+  Tagged as requiring clean-room black-box analysis or a user-supplied vanilla
+  JAR diff rather than passing as self-contained mods.
+- Sponge (`sponge`): `META-INF/sponge_plugins.json` (`loader`, `license`,
+  `plugins[]` with `id`, `name`, `version`, `entrypoint`, `dependencies`),
+  targeting `side = "server"` [SPONGE-DOCS].
+- Paper and Bukkit/Spigot (`paper`, `bukkit`): `paper-plugin.yml` and
+  `plugin.yml` parsed via zero-dependency `parseYamlLite()`, targeting
+  `side = "server"` [PAPER-PLUGINS]. YAML-lite supports key/value scalars,
+  nested maps, block/flow sequences, flow maps, quoted strings, block scalars
+  and comments. Multi-document streams, merge keys (`<<`), anchors/aliases and
+  custom tags emit deterministic warnings instead of misparsing.
 
 Modern loaders still win primary-manifest selection in this order: Horizon,
 Fabric, Quilt, NeoForge, Forge, followed by legacy loaders: Legacy Forge, Rift,
-LiteLoader. Malformed legacy JSON manifests fail closed and are recorded in
-`manifestErrors` rather than guessed.
+LiteLoader, and server plugins: Sponge, Paper, Bukkit. Malformed legacy JSON
+manifests fail closed and are recorded in `manifestErrors` rather than guessed.
 
 Horizon Port Kit extends beyond that 1.21 launcher floor through an explicit,
 multi-hop historical upgrade planner (`src/core/mc-version.mjs`):

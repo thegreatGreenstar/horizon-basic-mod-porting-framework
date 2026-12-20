@@ -5,6 +5,8 @@
 export { RESULT_SCHEMA_VERSION, INSPECTION_KIND, CLASSIFICATION_KIND, EXTRACTION_KIND, PARITY_COMPARISON_KIND, SEARCH_KIND, readText, readJson, exists, comparePaths, walkFiles, toPosix, relative, copyTree } from './core/shared.mjs';
 export { ARCHIVE_LIMITS, NESTED_ARCHIVE_MAX_DEPTH, materialize } from './core/archive.mjs';
 export { parseTomlLite } from './core/toml.mjs';
+export { parseYamlLite } from './core/yaml-lite.mjs';
+export { parseClassConstantPool, parseClassMetadata } from './core/classfile.mjs';
 export { resourceRoot, readModMetadata, classifyLicense, readMixinConfigs, scanContent, LIBRARY_PACKAGE_PREFIXES, isLibraryPackage, scanClasses, scanSource, inspectMod } from './core/inspect.mjs';
 export { listApiMappings, listHookCatalog, listHookMappings, hookMappingSource, matchHooksByCounterpart, mapJavaToHorizon, classifyInspection, classifyMod } from './core/mapping.mjs';
 export { portablePathProblem, buildSourceInventory, extractMod } from './core/extract.mjs';
