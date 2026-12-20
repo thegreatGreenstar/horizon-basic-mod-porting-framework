@@ -59,11 +59,12 @@ on those platforms.
 | `schemaVersion` | integer | Contract version, currently `1`. |
 | `kind` | string | Always `horizon-port-env-probe`. |
 | `platform` | object | `os` (`process.platform`), `arch` (`process.arch`) and `node` (`process.version`). |
-| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`, `javac`, `tree-sitter`. |
+| `tools` | array | One entry per probed tool, in a fixed order: `horizon-launcher`, `horizon-ctl`, `cargo`, `rustc`, `java`, `javap`, `javac`, `tree-sitter`, `horizon-shader`, `naga`, `glslangValidator`, `spirv-cross`. |
 | `cargoHorizonMod` | object | Result of `cargo horizon-mod --help`. |
 | `horizon` | object | `launcher` and `rust` probe results. |
 | `decompile` | object | Optional Java runtime major version, `javap` fallback status, and configured decompiler/remapper JAR probes. |
 | `parsers` | object | Optional `tree-sitter` and `javac` parser adapter availability with redacted paths. |
+| `shaderTools` | object | Optional `horizonShader`, `naga`, `glslangValidator` and `spirvCross` availability with redacted paths. |
 | `paths` | object | Resolved directories and the SDK base. |
 | `readiness` | object | `inspect`, `build` and `launch` readiness with missing items. |
 | `summary` | object | Boolean readiness copies and installed mod entry counts. |
@@ -160,6 +161,23 @@ Optional external AST parser and syntax-checker availability. `tree-sitter`
 | `javac.major` | integer or null | Parsed major version from `javac -version` or `null`. |
 
 Adding `parsers` and the `javac`/`tree-sitter` tool entries is additive and keeps `schemaVersion: 1`.
+
+## `shaderTools`
+
+Optional Horizon shader pack validation and GLSL/SPIR-V/WGSL tool availability.
+Each tool is discovered on `PATH` or through an option or environment override:
+
+| Key in `shaderTools` | Option | Environment variable | `PATH` binary |
+| --- | --- | --- | --- |
+| `horizonShader` | `horizonShaderBin` | `HORIZON_SHADER_BIN` | `horizon-shader` [HORIZON-SHADERS] |
+| `naga` | `nagaBin` | `HORIZON_NAGA_BIN` | `naga` [WGPU-NAGA] |
+| `glslangValidator` | `glslangValidatorBin` | `HORIZON_GLSLANG_BIN` | `glslangValidator` [GLSLANG] |
+| `spirvCross` | `spirvCrossBin` | `HORIZON_SPIRV_CROSS_BIN` | `spirv-cross` [SPIRV-CROSS] |
+
+Each entry is `{ available, configured, label, version }` with `label` redacted
+to `<game>`, `<horizon>`, `<data>`, `<home>` relative labels or a bare file
+name. Adding `shaderTools` and its tool entries is additive and keeps
+`schemaVersion: 1`.
 
 ## `paths`
 
