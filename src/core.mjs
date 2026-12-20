@@ -41,3 +41,4 @@ export { MCFUNCTION_SCHEMA_VERSION, MCFUNCTION_AUDIT_KIND, parseMcfunction, migr
 export { DATAPACK_PACKAGE_KIND, DATAPACK_PARITY_PLAN_KIND, packageDataPackAsHmod, createDataPackParityPlan, datapackUpgradeToText } from './core/datapack-package.mjs';
 export { MC_ERA_SCHEMA_VERSION, MC_ERAS, DEFAULT_TARGET_HORIZON_VERSIONS, isStableVersion, parseMcVersion, compareMcVersions, eraForVersion, detectMinecraftEra, resolveTargetVersion, planVersionUpgradeHops } from './core/mc-version.mjs';
 export { MAPPINGS_PARSER_SCHEMA_VERSION, MAPPING_PROVENANCE_TAGS, parseSrgMappings, parseTsrgMappings, parseTinyMappings, parseProguardMappings, parseMcpCsvMappings, mergeSymbolIndexes, parseMappingsFile, remapSourceSymbols } from './core/mappings-parser.mjs';
+export { MC_ID_UPGRADE_SCHEMA_VERSION, upgradeBlockId, upgradeItemId, upgradeEntityId, upgradeBiomeId, upgradeOreDictToTag, upgradeIdentifierMap } from './core/mc-upgrade-ids.mjs';

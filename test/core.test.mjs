@@ -223,6 +223,13 @@ import {
   parseMcpCsvMappings,
   mergeSymbolIndexes,
   remapSourceSymbols,
+  MC_ID_UPGRADE_SCHEMA_VERSION,
+  upgradeBlockId,
+  upgradeItemId,
+  upgradeEntityId,
+  upgradeBiomeId,
+  upgradeOreDictToTag,
+  upgradeIdentifierMap,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -7766,6 +7773,54 @@ exit 0
   assert.equal(res.status, 'remapped');
   assert.equal(res.backend, 'specialsource');
   assert.equal(fs.existsSync(outPath), true);
+});
+
+test('mc-upgrade-ids flattens pre-1.13 IDs, renames 1.14-1.20.6 IDs, and maps OreDictionary tags (#228)', () => {
+  assert.equal(MC_ID_UPGRADE_SCHEMA_VERSION, 1);
+
+  assert.equal(upgradeBlockId(35, 14).id, 'minecraft:red_wool');
+  assert.equal(upgradeBlockId('minecraft:wool', 14).id, 'minecraft:red_wool');
+  assert.equal(upgradeBlockId(17, 1).id, 'minecraft:spruce_log');
+  assert.equal(upgradeBlockId(1, 2).id, 'minecraft:polished_granite');
+  assert.equal(upgradeBlockId(52, null).id, 'minecraft:spawner');
+  assert.equal(upgradeBlockId('minecraft:grass', null).id, 'minecraft:short_grass');
+
+  assert.equal(upgradeItemId(351, 4).id, 'minecraft:lapis_lazuli');
+  assert.equal(upgradeItemId('minecraft:scute', null).id, 'minecraft:turtle_scute');
+  assert.equal(upgradeEntityId('minecraft:zombie_pigman').id, 'minecraft:zombified_piglin');
+  assert.equal(upgradeBiomeId('minecraft:hell').id, 'minecraft:nether_wastes');
+
+  // Wildcard metadata 32767 warns honestly
+  const wildcard = upgradeItemId(35, 32767);
+  assert.equal(wildcard.wildcard, true);
+  assert.ok(wildcard.warnings.length > 0);
+
+  // Unknown numeric ID fails cleanly without guessing
+  const unknown = upgradeItemId(9999, 0);
+  assert.equal(unknown.id, null);
+  assert.equal(unknown.source, 'unknown-numeric');
+
+  // Custom ID override takes precedence
+  const overridden = upgradeItemId(4096, 0, { customIdMap: { '4096:0': 'mymod:custom_ingot' } });
+  assert.equal(overridden.id, 'mymod:custom_ingot');
+  assert.equal(overridden.source, 'custom-override');
+
+  // OreDictionary -> c:/minecraft: convention tags
+  assert.equal(upgradeOreDictToTag('ingotIron').tag, '#c:ingots/iron');
+  assert.equal(upgradeOreDictToTag('plankWood').tag, '#minecraft:planks');
+  assert.equal(upgradeOreDictToTag('dustRedstone').tag, '#c:dusts/redstone');
+  assert.equal(upgradeOreDictToTag('unknownOreFoo').mapped, false);
+
+  // Deterministic sorted map output
+  const mapA = upgradeIdentifierMap([
+    { kind: 'oredict', id: 'gemDiamond' },
+    { kind: 'block', id: 35, meta: 14 },
+  ]);
+  const mapB = upgradeIdentifierMap([
+    { kind: 'block', id: 35, meta: 14 },
+    { kind: 'oredict', id: 'gemDiamond' },
+  ]);
+  assert.deepEqual(mapA, mapB);
 });
 
 
