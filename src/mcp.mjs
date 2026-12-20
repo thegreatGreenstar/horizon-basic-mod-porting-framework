@@ -53,6 +53,8 @@ import {
   upgradeHistoricalMod,
   auditHmodUpgrade,
   upgradeHmodCrate,
+  buildHmodModernizeHandoff,
+  evaluateHmodModernizeProgress,
   compareModProfiles,
   readJson,
 } from './core.mjs';
@@ -486,6 +488,7 @@ const TOOLS = [
         writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive mods.' },
         force: { type: 'boolean', description: 'Overwrite an existing output directory.' },
         allowUnstable: { type: 'boolean', description: 'Allow unstable/nightly target versions.' },
+        emitHandoff: { type: 'boolean', description: 'Include minimal MODERNIZE_HANDOFF.json bundle in result.' },
       },
       required: ['input', 'out'],
       additionalProperties: false,
@@ -502,6 +505,19 @@ const TOOLS = [
         threshold: { type: 'number', description: 'Optional regression threshold percentage.' },
       },
       required: ['before', 'after'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'modernize_handoff_status',
+    description: 'Evaluate progress against a MODERNIZE_HANDOFF.json bundle for an upgraded Horizon crate workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handoffPath: { type: 'string', description: 'Path to MODERNIZE_HANDOFF.json file.' },
+        workspaceDir: { type: 'string', description: 'Path to upgraded Horizon crate workspace directory.' },
+      },
+      required: ['handoffPath', 'workspaceDir'],
       additionalProperties: false,
     },
   },
@@ -868,7 +884,7 @@ async function callTool(name, args = {}) {
     case 'upgrade_hmod': {
       const input = requireString(args, 'input');
       const out = requireString(args, 'out');
-      return asText(upgradeHmodCrate(input, out, {
+      const result = upgradeHmodCrate(input, out, {
         targetHorizon: typeof args.targetHorizon === 'string' ? args.targetHorizon : null,
         targetApi: typeof args.targetApi === 'string' ? args.targetApi : '0.2',
         targetHorizonCommit: typeof args.targetHorizonCommit === 'string' ? args.targetHorizonCommit : null,
@@ -880,7 +896,15 @@ async function callTool(name, args = {}) {
         writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
         force: Boolean(args.force),
         allowUnstable: Boolean(args.allowUnstable),
-      }));
+      });
+      if (args.emitHandoff && result.conversionStatus !== 'blocked') {
+        const audit = auditHmodUpgrade(input, {
+          targetHorizon: typeof args.targetHorizon === 'string' ? args.targetHorizon : null,
+          allowUnstable: Boolean(args.allowUnstable),
+        });
+        result.modernizeHandoff = buildHmodModernizeHandoff(audit, result);
+      }
+      return asText(result);
     }
     case 'compare_modprofile': {
       const before = requireString(args, 'before');
@@ -888,6 +912,11 @@ async function callTool(name, args = {}) {
       return asText(compareModProfiles(before, after, {
         regressionThresholdPct: typeof args.threshold === 'number' && Number.isFinite(args.threshold) ? args.threshold : null,
       }));
+    }
+    case 'modernize_handoff_status': {
+      const handoffPath = requireString(args, 'handoffPath');
+      const workspaceDir = requireString(args, 'workspaceDir');
+      return asText(evaluateHmodModernizeProgress(handoffPath, workspaceDir));
     }
     default:
       throw new Error(`Unknown tool: ${name}`);
