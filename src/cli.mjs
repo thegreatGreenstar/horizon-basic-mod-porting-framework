@@ -60,6 +60,13 @@ import {
   resourcepackMigrationToText,
   auditResourcePackShaders,
   createResourcePackParityPlan,
+  inspectDataPack,
+  classifyDataPack,
+  runHorizonDatapackUpgrade,
+  upgradeDataPack,
+  packageDataPackAsHmod,
+  createDataPackParityPlan,
+  datapackUpgradeToText,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -137,6 +144,12 @@ Commands:
                [--written-permission <ref>] [--use-ffprobe] [--validate-with naga|glslang] [--json]
       Inspect, validate budgets/shaders, migrate, or build a parity plan for a
       standalone Minecraft resource pack.
+  datapack <inspect|upgrade|package|parity> <path> [--out <dir>]
+           [--backend builtin|horizon-cli|auto] [--id <id>] [--name <name>]
+           [--version <ver>] [--force] [--usage personal|public]
+           [--accept-responsibility] [--written-permission <ref>] [--json]
+      Inspect, upgrade (26.2 to 26.3), package (.hmod), or build a parity plan
+      for a standalone Minecraft data pack.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
             [--decompile] [--backend auto|vineflower|cfr|javap]
             [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
@@ -794,6 +807,82 @@ async function run(argv) {
       return;
     }
     throw new UsageError(`resourcepack: unknown subcommand "${sub}"`);
+  }
+
+  if (command === 'datapack') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'backend', 'id', 'name', 'version', 'usage', 'written-permission'],
+      boolean: ['force', 'accept-responsibility', 'json'],
+    });
+    const sub = positional[0];
+    const target = positional[1];
+    if (!sub) throw new UsageError('datapack: missing subcommand (inspect|upgrade|package|parity)');
+    if (!target) throw new UsageError(`datapack ${sub}: missing <path>`);
+    if (sub === 'inspect') {
+      const inspection = inspectDataPack(target);
+      const classification = classifyDataPack(inspection);
+      const result = { inspection, classification };
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`Data pack: ${inspection.source.name} (${classification.label}, score=${classification.score}, era=${inspection.schemaEra})\n`);
+      return;
+    }
+    if (sub === 'upgrade') {
+      if (!values.out) throw new UsageError('datapack upgrade: missing --out <dir>');
+      const backend = values.backend ?? 'builtin';
+      if (!['builtin', 'horizon-cli', 'auto'].includes(backend)) {
+        throw new UsageError(`datapack upgrade: invalid --backend "${backend}" (builtin|horizon-cli|auto)`);
+      }
+      let result;
+      if (backend === 'horizon-cli') {
+        result = runHorizonDatapackUpgrade(target, values.out, { force: flags.has('force') });
+        if (flags.has('json')) emitJson(result);
+        else process.stdout.write(`Data pack upgrade (horizon-cli): status=${result.status} (${result.detail})\n`);
+        if (result.status !== 'passed') process.exitCode = 1;
+        return;
+      }
+      if (backend === 'auto') {
+        const cliRes = runHorizonDatapackUpgrade(target, values.out, { force: flags.has('force') });
+        if (cliRes.status === 'passed') {
+          if (flags.has('json')) emitJson(cliRes);
+          else process.stdout.write(`Data pack upgrade (horizon-cli): status=passed (${cliRes.detail})\n`);
+          return;
+        }
+      }
+      result = upgradeDataPack(target, values.out, {
+        force: flags.has('force'),
+        usage: values.usage ?? null,
+        acceptResponsibility: flags.has('accept-responsibility'),
+        writtenPermission: values['written-permission'] ?? null,
+      });
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(datapackUpgradeToText(result));
+      if (result.status === 'blocked') process.exitCode = 1;
+      return;
+    }
+    if (sub === 'package') {
+      if (!values.out) throw new UsageError('datapack package: missing --out <dir>');
+      const result = packageDataPackAsHmod(target, values.out, {
+        id: values.id ?? undefined,
+        name: values.name ?? undefined,
+        version: values.version ?? undefined,
+        force: flags.has('force'),
+        usage: values.usage ?? null,
+        acceptResponsibility: flags.has('accept-responsibility'),
+        writtenPermission: values['written-permission'] ?? null,
+      });
+      if (flags.has('json')) emitJson(result);
+      else process.stdout.write(`Data pack package: status=${result.status}${result.modId ? ` modId=${result.modId}` : ''}\n`);
+      if (result.status !== 'packaged') process.exitCode = 1;
+      return;
+    }
+    if (sub === 'parity') {
+      const inspection = inspectDataPack(target);
+      const plan = createDataPackParityPlan(inspection, null);
+      if (flags.has('json')) emitJson(plan);
+      else process.stdout.write(parityPlanToText(plan));
+      return;
+    }
+    throw new UsageError(`datapack: unknown subcommand "${sub}"`);
   }
 
   throw new UsageError(`unknown command: ${command}`);
