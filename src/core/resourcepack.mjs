@@ -645,6 +645,64 @@ export function readPngDimensions(buffer) {
   return { ok: true, error: null, width, height };
 }
 
+const PNG_COLOR_TYPE_NAMES = Object.freeze({
+  0: 'grayscale',
+  2: 'rgb',
+  3: 'indexed',
+  4: 'grayscale-alpha',
+  6: 'rgba',
+});
+
+// Pure-Node PNG IHDR metadata reader (width, height, bitDepth, colorType, interlace).
+export function readPngInfo(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 29) {
+    return {
+      ok: false, error: 'PNG buffer too short',
+      width: null, height: null, bitDepth: null, colorType: null, colorTypeName: null, interlace: null,
+      source: 'pure-js',
+    };
+  }
+  if (!buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    return {
+      ok: false, error: 'Invalid PNG signature',
+      width: null, height: null, bitDepth: null, colorType: null, colorTypeName: null, interlace: null,
+      source: 'pure-js',
+    };
+  }
+  const ihdrLen = buffer.readUInt32BE(8);
+  const ihdrType = buffer.subarray(12, 16).toString('ascii');
+  if (ihdrType !== 'IHDR' || ihdrLen < 13) {
+    return {
+      ok: false, error: 'Missing or invalid PNG IHDR chunk',
+      width: null, height: null, bitDepth: null, colorType: null, colorTypeName: null, interlace: null,
+      source: 'pure-js',
+    };
+  }
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  if (width === 0 || height === 0) {
+    return {
+      ok: false, error: 'PNG dimensions must be positive',
+      width: null, height: null, bitDepth: null, colorType: null, colorTypeName: null, interlace: null,
+      source: 'pure-js',
+    };
+  }
+  const bitDepth = buffer[24];
+  const colorType = buffer[25];
+  const interlace = buffer[28];
+  return {
+    ok: true,
+    error: null,
+    width,
+    height,
+    bitDepth,
+    colorType,
+    colorTypeName: PNG_COLOR_TYPE_NAMES[colorType] ?? 'unknown',
+    interlace,
+    source: 'pure-js',
+  };
+}
+
 export function readOggVorbisInfo(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 27) {
     return { ok: false, error: 'Ogg buffer too short', channels: null, sampleRate: null, granulePosition: null, durationSeconds: 'unknown', source: 'pure-js' };
