@@ -57,6 +57,12 @@ import {
   inspectDataPack,
   classifyDataPack,
   runHorizonDatapackUpgrade,
+  DATAPACK_UPGRADE_KIND,
+  upgradePackMcmetaJson,
+  upgradeNoiseJson,
+  upgradeDensityFunctionJson,
+  upgradeNoiseSettingsJson,
+  upgradeDataPack,
   resolveDataHome,
   runHorizonModCommand,
   runHorizonLauncherCommand,
@@ -7173,6 +7179,160 @@ test('probeHorizonEnv and runHorizonDatapackUpgrade handle horizon-port-pack-cli
     assert.equal(failed.status, 'failed');
     assert.equal(failed.exitCode, 2);
   }
+});
+
+test('upgradeNoiseJson converts NormalNoise parity math and flags >32 octaves and negative amplitudes (#217)', () => {
+  const res = upgradeNoiseJson({ firstOctave: -6, amplitudes: [1.0, 0.5, 0.25] });
+  assert.equal(res.status, 'rewritten');
+  assert.equal(res.value.base_octave, -6);
+  assert.equal(res.value.octave_count, 3);
+  const expectedDev = 0.1 * (1 + 1 / 3);
+  const valueFactor = (1 / 6) / expectedDev;
+  assert.ok(Math.abs(res.value.base_amplitude - valueFactor * 1.0) < 1e-12);
+  assert.deepEqual(res.value.amplitude_modifiers, [1.0, 0.5, 0.25]);
+  // Invariant: base_amplitude * modifier[i] == valueFactor * amplitudes[i]
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(Math.abs(res.value.base_amplitude * res.value.amplitude_modifiers[i] - valueFactor * [1.0, 0.5, 0.25][i]) < 1e-12);
+  }
+
+  const tooMany = upgradeNoiseJson({ firstOctave: -4, amplitudes: new Array(33).fill(1) });
+  assert.equal(tooMany.status, 'notFaithful');
+  assert.ok(tooMany.notFaithful.some((m) => m.includes('32-octave')));
+
+  const neg = upgradeNoiseJson({ firstOctave: -4, amplitudes: [1, -0.5] });
+  assert.equal(neg.status, 'notFaithful');
+  assert.ok(neg.notFaithful.some((m) => m.includes('negative amplitude')));
+
+  const already = upgradeNoiseJson(res.value);
+  assert.equal(already.status, 'leftAsIs');
+});
+
+test('upgradeDensityFunctionJson handles all 26.2 -> 26.3 density rewrites and notFaithful cases (#217)', () => {
+  assert.equal(upgradeDensityFunctionJson({ type: 'minecraft:constant', argument: 0.5 }).value, 0.5);
+  assert.equal(upgradeDensityFunctionJson({ type: 'minecraft:end_islands' }).value.type, 'minecraft:end_outer_islands');
+
+  const inv = upgradeDensityFunctionJson({ type: 'minecraft:invert', argument: { type: 'minecraft:constant', argument: 2 } });
+  assert.deepEqual(inv.value, { type: 'minecraft:reciprocal', input: 2 });
+
+  const add = upgradeDensityFunctionJson({
+    type: 'minecraft:add',
+    argument1: { type: 'minecraft:constant', argument: 1 },
+    argument2: { type: 'minecraft:constant', argument: 2 },
+  });
+  assert.deepEqual(add.value, { type: 'minecraft:add', left: 1, right: 2 });
+
+  const badGrad = upgradeDensityFunctionJson({
+    type: 'minecraft:y_clamped_gradient',
+    from_y: 64,
+    to_y: 64,
+    from_value: 0,
+    to_value: 1,
+  });
+  assert.equal(badGrad.status, 'notFaithful');
+  assert.equal(badGrad.value.type, 'minecraft:gradient');
+  assert.equal(badGrad.value.axis, 'y');
+
+  const shifted = upgradeDensityFunctionJson({
+    type: 'minecraft:shifted_noise',
+    noise: 'minecraft:temperature',
+    xz_scale: 0.25,
+    y_scale: 0,
+    shift_x: { type: 'minecraft:shift_a', argument: 'minecraft:offset' },
+    shift_y: 0,
+    shift_z: { type: 'minecraft:shift_b', argument: 'minecraft:offset' },
+  });
+  assert.equal(shifted.value.type, 'minecraft:noise');
+  assert.equal(shifted.value.shift_x.input, 'minecraft:offset');
+
+  const flatY = upgradeDensityFunctionJson({
+    type: 'minecraft:flat_cache',
+    argument: { type: 'minecraft:y_clamped_gradient', from_y: 0, to_y: 128, from_value: 0, to_value: 1 },
+  });
+  assert.equal(flatY.value.type, 'minecraft:cache');
+  assert.equal(flatY.value.input.type, 'minecraft:slice');
+  assert.equal(flatY.value.input.at, 0);
+
+  const c2dY = upgradeDensityFunctionJson({
+    type: 'minecraft:cache_2d',
+    argument: { type: 'minecraft:noise', noise: 'minecraft:n', xz_scale: 1, y_scale: 1 },
+  });
+  assert.equal(c2dY.status, 'notFaithful');
+  assert.equal(c2dY.value.type, 'minecraft:cache');
+
+  const interp = upgradeDensityFunctionJson({
+    type: 'minecraft:interpolated',
+    argument: { type: 'minecraft:constant', argument: 1 },
+  }, { cellSizeXz: 8, cellSizeY: 16 });
+  assert.deepEqual(interp.value, { type: 'minecraft:interpolated', cell_size_xz: 8, cell_size_y: 16, input: 1 });
+
+  const custom = upgradeDensityFunctionJson({ type: 'mymod:custom_df', foo: 1 });
+  assert.equal(custom.status, 'leftAsIs');
+  assert.ok(custom.leftAsIs.some((m) => m.includes('mymod:custom_df')));
+});
+
+test('upgradeNoiseSettingsJson and upgradeDataPack upgrade router, aquifers, ore veins, and enforce licence gate (#217)', (t) => {
+  const dir = tempDir(t);
+  const res = upgradeNoiseSettingsJson({
+    noise: { min_y: -64, height: 384, size_horizontal: 2, size_vertical: 4 },
+    aquifers_enabled: true,
+    ore_veins_enabled: true,
+    noise_router: {
+      final_density: { type: 'minecraft:interpolated', argument: { type: 'minecraft:constant', argument: 1 } },
+      barrier: { type: 'minecraft:constant', argument: 0.1 },
+      fluid_level_floodedness: { type: 'minecraft:constant', argument: 0.2 },
+      fluid_level_spread: { type: 'minecraft:constant', argument: 0.3 },
+      lava: { type: 'minecraft:constant', argument: 0.4 },
+      preliminary_surface_level: { type: 'minecraft:constant', argument: 64 },
+      vein_toggle: { type: 'minecraft:constant', argument: 0.5 },
+      vein_ridged: { type: 'minecraft:constant', argument: 0.6 },
+      vein_gap: { type: 'minecraft:constant', argument: 0.7 },
+    },
+    surface_rule: { type: 'minecraft:block', result_state: { Name: 'minecraft:stone' } },
+    spawn_target: [{ temperature: [0, 1], depth: 0, offset: 0 }],
+  });
+  assert.equal(res.status, 'rewritten');
+  assert.equal('size_horizontal' in res.value.noise, false);
+  assert.equal('size_vertical' in res.value.noise, false);
+  assert.equal(res.value.noise_router.final_density.type, 'minecraft:add');
+  assert.equal(res.value.noise_router.final_density.right.type, 'minecraft:beardifier');
+  assert.equal(res.value.noise_router.final_density.left.cell_size_xz, 8);
+  assert.equal(res.value.noise_router.final_density.left.cell_size_y, 16);
+  assert.equal(res.value.aquifers.enabled, true);
+  assert.equal(res.value.aquifers.exclusion.conditions[0].value, -0.225);
+  assert.equal(res.value.aquifers.exclusion.conditions[1].value, 0.9);
+  assert.equal(res.value.noise_router.chunk_surface_level.cell_size_xz, 16);
+  assert.equal(res.value.noise_router.chunk_surface_level.cell_size_y, 1);
+  assert.equal(res.value.material_rule.type, 'minecraft:sequence');
+  assert.equal(res.value.material_rule.sequence[0].vein, 'minecraft:copper');
+  assert.equal(res.value.material_rule.sequence[1].vein, 'minecraft:iron');
+  assert.equal('depth' in res.value.spawn_target[0], false);
+  assert.equal('offset' in res.value.spawn_target[0], false);
+
+  // Full upgradeDataPack determinism + ARR licence gate
+  const dpIn = path.join(dir, 'dp-in');
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'noise'), { recursive: true });
+  fs.writeFileSync(path.join(dpIn, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61, description: 'Test' } }));
+  fs.writeFileSync(path.join(dpIn, 'LICENSE'), 'MIT License');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'noise', 'n.json'), JSON.stringify({ firstOctave: -5, amplitudes: [1, 0.5] }));
+
+  const out1 = path.join(dir, 'out1');
+  const out2 = path.join(dir, 'out2');
+  const r1 = upgradeDataPack(dpIn, out1);
+  const r2 = upgradeDataPack(dpIn, out2);
+  assert.equal(r1.kind, DATAPACK_UPGRADE_KIND);
+  assert.equal(r1.status, 'upgraded');
+  assert.deepEqual(r1, r2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out1, 'pack.mcmeta'), 'utf8')).pack.pack_format, 121);
+  assert.equal(upgradePackMcmetaJson({ pack: { pack_format: 121 } }).status, 'leftAsIs');
+
+  const arrIn = path.join(dir, 'arr-in');
+  fs.mkdirSync(path.join(arrIn, 'data', 'ex', 'recipe'), { recursive: true });
+  fs.writeFileSync(path.join(arrIn, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61 } }));
+  fs.writeFileSync(path.join(arrIn, 'LICENSE'), 'All Rights Reserved');
+  fs.writeFileSync(path.join(arrIn, 'data', 'ex', 'recipe', 'r.json'), '{}');
+  const blocked = upgradeDataPack(arrIn, path.join(dir, 'arr-out'));
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.gate.allowed, false);
 });
 
 
