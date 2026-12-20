@@ -832,3 +832,24 @@ Open gaps preserved:
 - Diffing a `base-edit-jar` against vanilla bytecode requires a user-supplied
   matching historical vanilla JAR locally; otherwise the handoff defaults to
   clean-room black-box reconstruction.
+
+## Legacy Mod Loader & Historical Format Support Epic (#243)
+
+Stack summary (inspect, classify, map, lower and hand off historical Minecraft
+mod loaders and server plugins under the default `replace-eol` policy):
+
+- Subsector 3A (#244 / #358): #245 (#356) `.litemod` archives,
+  `parseClassMetadata()`, `forge-legacy`, `rift`, `liteloader` and Epic 3
+  `docs/refs.md` keys; #246 (#357) `parseYamlLite()`, `risugami-modloader`,
+  `base-edit-jar`, `legacy-fabric`/`ornithe`/`babric` `subFlavor` tagging and
+  `sponge`/`paper`/`bukkit` readers.
+- Subsector 3B (#247 / #361): #248 (#359) legacy loader API signals,
+  classifier rules, blocking `base-edit-jar` and `lowerLegacyLoaderMod()` with
+  `resolveTargetVersion()`; #249 (#360) Bukkit/Spigot/Paper and Sponge mapping
+  via Horizon's 33 verified `paper` hook counterparts, CraftBukkit/NMS
+  `jvm-internals` blocking and `side = "server"` lowering.
+- Subsector 3C (#250 / #364): #251 (#362) 8 synthetic fixtures under
+  `test/fixtures/legacy-loaders/`, `.litemod`/`coremods/` modpack triage and
+  CLI/MCP parity; #264 (#363) `buildLegacyLoaderHandoff()`,
+  `evaluateLegacyLoaderHandoffProgress()`, `legacy-loader-handoff-status`
+  CLI/MCP parity and four-bucket gap-closing playbook.
