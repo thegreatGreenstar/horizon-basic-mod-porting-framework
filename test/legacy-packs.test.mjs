@@ -28,7 +28,11 @@ import {
   modernizeLegacyGlsl120,
   upgradeLegacyBlockProperties,
   upgradeLegacyShaderPack,
+  detectLegacyPackKind,
+  upgradeLegacyPack,
+  createLegacyPackParityPlan,
 } from '../src/core.mjs';
+import { spawnSync } from 'node:child_process';
 
 function makeTempDir(prefix = 'hp-legacy-packs-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -546,6 +550,50 @@ test('legacy-shaderpack modernizes GLSL 120, block.properties, and retired API 0
     assert.deepEqual(res.upgradedManifests, ['horizon-shaders.toml']);
     assert.match(fs.readFileSync(path.join(outDir, 'horizon-shaders.toml'), 'utf8'), /api = "0\.2"/);
     assert.equal(fs.existsSync(path.join(outDir, 'SHADER_UPGRADE.md')), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upgrade-legacy-pack CLI --json deep-equals MCP upgrade_legacy_pack output (#261)', () => {
+  const dir = makeTempDir();
+  try {
+    const zsPath = path.join(dir, 'sample.zs');
+    fs.writeFileSync(zsPath, 'recipes.addShapeless("p", <minecraft:oak_planks>, [<minecraft:oak_log>]);\n');
+    assert.equal(detectLegacyPackKind(zsPath), 'crafttweaker');
+
+    const outCli = path.join(dir, 'out-cli');
+    const outMcp = path.join(dir, 'out-mcp');
+
+    const cliRes = spawnSync(process.execPath, [
+      path.resolve('src/cli.mjs'),
+      'upgrade-legacy-pack',
+      zsPath,
+      '--out',
+      outCli,
+      '--license',
+      'MIT',
+      '--json',
+    ], { encoding: 'utf8' });
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+    const cliJson = JSON.parse(cliRes.stdout);
+
+    const mcpInput = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'upgrade_legacy_pack', arguments: { input: zsPath, outDir: outMcp, license: 'MIT' } } }),
+    ].join('\n') + '\n';
+    const mcpRes = spawnSync(process.execPath, [path.resolve('src/mcp.mjs')], { input: mcpInput, encoding: 'utf8' });
+    assert.equal(mcpRes.status, 0, mcpRes.stderr);
+    const lines = mcpRes.stdout.trim().split('\n').map((l) => JSON.parse(l));
+    const mcpJson = JSON.parse(lines[1].result.content[0].text);
+
+    assert.deepEqual(cliJson, mcpJson);
+    assert.equal(cliJson.packKind, 'crafttweaker');
+    assert.equal(cliJson.status, 'extracted');
+
+    const plan = createLegacyPackParityPlan(cliJson);
+    assert.equal(plan.rows.length, 3);
+    assert.equal(plan.rows.every((r) => r.status === 'PENDING'), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

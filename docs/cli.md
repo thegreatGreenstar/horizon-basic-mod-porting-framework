@@ -574,3 +574,9 @@ JSON when `--json` is passed.
   to 8 MiB each), reporting call deltas, total/mean nanosecond deltas, log2
   bucket shifts, and optional `--threshold <pct>` regression checks. Exit code
   is `1` when a hook exceeds the regression threshold.
+- `upgrade-legacy-pack`: auto-detects and deterministically upgrades pre-1.6
+  texture packs, 1.6-1.20.6 resource packs, pre-1.13/1.13-1.20.6 data packs,
+  legacy GLSL 120 / Shader API 0.1 shader packs, `.schematic` NBT structures,
+  and declarative CraftTweaker `.zs` / KubeJS recipe scripts into a
+  caller-supplied external workspace (`--out <dir>`). Mirrors the MCP
+  `upgrade_legacy_pack` tool through `upgradeLegacyPack()` in `src/core.mjs`.
