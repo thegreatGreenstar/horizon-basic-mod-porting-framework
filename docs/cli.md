@@ -551,3 +551,26 @@ tool and returns matching JSON when `--json` is passed.
 - `parity`: builds a `horizon-port-parity-plan` schema 1 document with an
   explicit `dp-server-fidelity` row kept `blocked` until vanilla 26.2 vs 26.3
   dedicated-server comparison runs outside CI.
+
+## `audit-hmod-upgrade`, `upgrade-hmod`, and `compare-modprofile`
+
+Audit, upgrade, and benchmark existing native or Wasm Horizon `.hmod` packages
+and Rust crates [HORIZON-SDK-SURFACE][HORIZON-NATIVE-REBUILDS][HORIZON-MODPROFILE].
+Every command shares `src/core.mjs` with the matching MCP tool
+(`audit_hmod_upgrade`, `upgrade_hmod`, `compare_modprofile`) and returns deep-equal
+JSON when `--json` is passed.
+
+- `audit-hmod-upgrade`: resolves the target Horizon version via
+  `resolveTargetVersion()`, flags retired layouts (`horizon-mixin.toml`,
+  `horizon-native.json`, `[[inject]]`, `[[native.state]]`, older `api`
+  versions, `.hnmod` archives), and cross-references `uses.json` or Rust source
+  scans against optional old/new `surface.json` diffs.
+- `upgrade-hmod`: defaults to `replace-eol` mode (scraps retired files and
+  deprecated APIs for modern target-version equivalents). Pass
+  `--keep-deprecated` to inspect without dropping deprecated APIs. Enforces
+  fail-closed `evaluateTranspileGate()` licence checks and writes
+  `UPGRADE_CHANGES.md` plus `HANDOFF.json`.
+- `compare-modprofile`: compares two `/modprofile` Marker Table JSON files (up
+  to 8 MiB each), reporting call deltas, total/mean nanosecond deltas, log2
+  bucket shifts, and optional `--threshold <pct>` regression checks. Exit code
+  is `1` when a hook exceeds the regression threshold.

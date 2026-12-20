@@ -741,3 +741,100 @@ export function reportMod(input, options = {}) {
   return renderReport(buildReport(input, options));
 }
 
+export function generateUpgradeParityPlan(beforeInspection = {}, upgradeResult = {}, options = {}) {
+  const rows = [];
+  const modId = upgradeResult?.manifestUpgrade?.target?.target
+    ? (beforeInspection?.manifest?.id ?? beforeInspection?.metadata?.id ?? 'horizon_mod')
+    : 'horizon_mod';
+  const targetVersion = upgradeResult?.manifestUpgrade?.target?.target ?? options.targetHorizon ?? '26.3';
+
+  rows.push({
+    id: 'upgrade-manifest-layout',
+    category: 'manifest-upgrade',
+    mappingStatus: 'supported',
+    requirement: `Upgrade Horizon mod manifest and layout to target version ${targetVersion}`,
+    horizonTarget: `horizon-mod.toml api = "${upgradeResult?.manifestUpgrade?.targetApi ?? '0.2'}"`,
+    verification: 'validateHmodLayout() passes and upgraded manifest preserves ported_from',
+    originalEvidence: [`target:${targetVersion}`],
+  });
+
+  const scrapped = Array.isArray(upgradeResult?.manifestUpgrade?.scrappedFiles)
+    ? [...upgradeResult.manifestUpgrade.scrappedFiles].sort(comparePaths)
+    : [];
+  for (const file of scrapped) {
+    rows.push({
+      id: `scrapped-${file.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+      category: 'retired-layout',
+      mappingStatus: 'supported',
+      requirement: `Scrap retired file ${file} and replace with target Horizon layout`,
+      horizonTarget: 'horizon-mod.toml [native] table',
+      verification: `Confirm ${file} is absent from upgraded output`,
+      originalEvidence: [file],
+    });
+  }
+
+  const applied = Array.isArray(upgradeResult?.appliedRules) ? upgradeResult.appliedRules : [];
+  applied.forEach((rule, idx) => {
+    const id = `rewrite-${idx + 1}-${String(rule.ruleId ?? 'rule').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
+    rows.push({
+      id,
+      category: 'rewrite-rule',
+      mappingStatus: 'supported',
+      requirement: rule.detail ?? `Apply rewrite rule ${rule.ruleId}`,
+      horizonTarget: `${rule.path ?? 'src/'} (${rule.ruleId ?? 'rewrite'})`,
+      verification: 'Verify rebuilt mod matches pre-upgrade scenario behavior',
+      originalEvidence: [`${rule.path ?? 'src/'}:${rule.ruleId ?? 'rewrite'}`],
+    });
+  });
+
+  const handoff = Array.isArray(upgradeResult?.handoffItems) ? upgradeResult.handoffItems : [];
+  handoff.forEach((item, idx) => {
+    rows.push({
+      id: `handoff-${idx + 1}-${String(item.id ?? 'item').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+      category: 'unresolved-handoff',
+      mappingStatus: 'partial',
+      requirement: item.reason ?? `Resolve handoff item ${item.id}`,
+      horizonTarget: item.path ?? 'HANDOFF.json',
+      verification: 'Manual or agent refactor verified with build/fits and scenario test',
+      originalEvidence: [`handoff:${item.id ?? idx + 1}`],
+    });
+  });
+
+  rows.push({
+    id: 'upgrade-perf-threshold',
+    category: 'performance',
+    mappingStatus: 'partial',
+    requirement: 'Confirm upgraded mod meets /modprofile or external tick-time threshold',
+    horizonTarget: 'modprofile compare (native) or external benchmark (Wasm)',
+    verification: 'No hook regresses beyond configured regressionThresholdPct',
+    originalEvidence: ['modprofile:before-after'],
+  });
+
+  const byMappingStatus = { supported: 0, partial: 0, unsupported: 0 };
+  for (const row of rows) {
+    byMappingStatus[row.mappingStatus] += 1;
+  }
+
+  const plan = {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    kind: 'horizon-port-parity-plan',
+    mod: {
+      id: modId,
+      name: beforeInspection?.manifest?.name ?? beforeInspection?.metadata?.name ?? modId,
+      version: beforeInspection?.manifest?.version ?? beforeInspection?.metadata?.version ?? '0.0.0',
+      loader: 'horizon',
+      license: beforeInspection?.manifest?.license ?? beforeInspection?.metadata?.license ?? 'unknown',
+      manifest: 'horizon-mod.toml',
+    },
+    classification: upgradeResult?.conversionStatus === 'automatic' ? 'Works' : 'Partly',
+    targetHorizon: targetVersion,
+    rows,
+    summary: {
+      total: rows.length,
+      byMappingStatus,
+    },
+  };
+  plan.planDigest = planDigest(plan);
+  return plan;
+}
+

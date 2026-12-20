@@ -51,6 +51,10 @@ import {
   packageDataPackAsHmod,
   createDataPackParityPlan,
   upgradeHistoricalMod,
+  auditHmodUpgrade,
+  upgradeHmodCrate,
+  compareModProfiles,
+  readJson,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -445,6 +449,62 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'audit_hmod_upgrade',
+    description: 'Audit a native or Wasm Horizon .hmod package/crate for target-version resolution, retired layouts, and SDK surface compatibility.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a Horizon .hmod crate directory or archive.' },
+        targetHorizon: { type: 'string', description: 'Optional explicit target Horizon version.' },
+        oldSurfacePath: { type: 'string', description: 'Optional path to old surface.json.' },
+        newSurfacePath: { type: 'string', description: 'Optional path to new surface.json.' },
+        usesPath: { type: 'string', description: 'Optional path to uses.json.' },
+        targetToolchain: { type: 'string', description: 'Optional target Wasm toolchain stamp.' },
+        allowUnstable: { type: 'boolean', description: 'Allow unstable/nightly target versions.' },
+      },
+      required: ['input'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upgrade_hmod',
+    description: 'Upgrade a Horizon .hmod crate in replace-eol mode (default) or keep-deprecated mode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to input Horizon crate directory.' },
+        out: { type: 'string', description: 'Output directory outside the input directory.' },
+        targetHorizon: { type: 'string', description: 'Optional explicit target Horizon version.' },
+        targetApi: { type: 'string', description: 'Target Horizon API version (default 0.2).' },
+        targetHorizonCommit: { type: 'string', description: 'Optional 40-hex target Horizon commit pin.' },
+        targetMixinsCommit: { type: 'string', description: 'Optional 40-hex target mixins commit pin.' },
+        targetSdkPin: { type: 'string', description: 'Optional [package.metadata.horizon].sdk pin.' },
+        keepDeprecated: { type: 'boolean', description: 'Keep deprecated APIs instead of scrapping and replacing them.' },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit acknowledgement for personal use of restrictive mods.' },
+        writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive mods.' },
+        force: { type: 'boolean', description: 'Overwrite an existing output directory.' },
+        allowUnstable: { type: 'boolean', description: 'Allow unstable/nightly target versions.' },
+      },
+      required: ['input', 'out'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'compare_modprofile',
+    description: 'Compare two Horizon /modprofile Marker Table JSON files and evaluate optional regression thresholds.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        before: { type: 'string', description: 'Path to before /modprofile JSON file.' },
+        after: { type: 'string', description: 'Path to after /modprofile JSON file.' },
+        threshold: { type: 'number', description: 'Optional regression threshold percentage.' },
+      },
+      required: ['before', 'after'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -792,6 +852,41 @@ async function callTool(name, args = {}) {
         force: Boolean(args.force),
         allowUnstable: Boolean(args.allowUnstable),
         emitHandoff: Boolean(args.emitHandoff),
+      }));
+    }
+    case 'audit_hmod_upgrade': {
+      const input = requireString(args, 'input');
+      return asText(auditHmodUpgrade(input, {
+        targetHorizon: typeof args.targetHorizon === 'string' ? args.targetHorizon : null,
+        oldSurface: typeof args.oldSurfacePath === 'string' ? readJson(args.oldSurfacePath) : null,
+        newSurface: typeof args.newSurfacePath === 'string' ? readJson(args.newSurfacePath) : null,
+        uses: typeof args.usesPath === 'string' ? readJson(args.usesPath) : null,
+        targetToolchain: typeof args.targetToolchain === 'string' ? args.targetToolchain : null,
+        allowUnstable: Boolean(args.allowUnstable),
+      }));
+    }
+    case 'upgrade_hmod': {
+      const input = requireString(args, 'input');
+      const out = requireString(args, 'out');
+      return asText(upgradeHmodCrate(input, out, {
+        targetHorizon: typeof args.targetHorizon === 'string' ? args.targetHorizon : null,
+        targetApi: typeof args.targetApi === 'string' ? args.targetApi : '0.2',
+        targetHorizonCommit: typeof args.targetHorizonCommit === 'string' ? args.targetHorizonCommit : null,
+        targetMixinsCommit: typeof args.targetMixinsCommit === 'string' ? args.targetMixinsCommit : null,
+        targetSdkPin: typeof args.targetSdkPin === 'string' ? args.targetSdkPin : null,
+        keepDeprecated: Boolean(args.keepDeprecated),
+        usage: args.usage ?? null,
+        acceptResponsibility: Boolean(args.acceptResponsibility),
+        writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
+        force: Boolean(args.force),
+        allowUnstable: Boolean(args.allowUnstable),
+      }));
+    }
+    case 'compare_modprofile': {
+      const before = requireString(args, 'before');
+      const after = requireString(args, 'after');
+      return asText(compareModProfiles(before, after, {
+        regressionThresholdPct: typeof args.threshold === 'number' && Number.isFinite(args.threshold) ? args.threshold : null,
       }));
     }
     default:

@@ -8,7 +8,7 @@ export { parseTomlLite } from './core/toml.mjs';
 export { resourceRoot, readModMetadata, classifyLicense, readMixinConfigs, scanContent, LIBRARY_PACKAGE_PREFIXES, isLibraryPackage, scanClasses, scanSource, inspectMod } from './core/inspect.mjs';
 export { listApiMappings, listHookCatalog, listHookMappings, hookMappingSource, matchHooksByCounterpart, mapJavaToHorizon, classifyInspection, classifyMod } from './core/mapping.mjs';
 export { portablePathProblem, buildSourceInventory, extractMod } from './core/extract.mjs';
-export { planDigest, validateParityPlan, createParityPlan, planToJson, parityPlanToText, EVIDENCE_AUTHORITIES, parseEvidenceText, compareParity, compareParityToText, buildReport, renderReport, reportMod } from './core/parity.mjs';
+export { planDigest, validateParityPlan, createParityPlan, planToJson, parityPlanToText, EVIDENCE_AUTHORITIES, parseEvidenceText, compareParity, compareParityToText, buildReport, renderReport, reportMod, generateUpgradeParityPlan } from './core/parity.mjs';
 export { ONLINE_SOURCES, searchRegistryOnline, searchRegistry, searchRegistryToText } from './core/search.mjs';
 export { resolveDataHome, ENV_PROBE_SCHEMA_VERSION, VINEFLOWER_MIN_JAVA_MAJOR, parseJavaVersion, probeHorizonEnv, probeHorizonEnvToText } from './core/env.mjs';
 export { BUILD_EVIDENCE_SCHEMA_VERSION, BUILD_EVIDENCE_KIND, BUILD_ACTIONS, BUILD_STATUSES, BUILD_OUTPUT_LIMITS, LAUNCHER_EVIDENCE_KIND, LAUNCHER_ACTIONS, runHorizonModCommand, runHorizonLauncherCommand, buildEvidenceToText } from './core/build.mjs';

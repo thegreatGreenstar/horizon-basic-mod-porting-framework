@@ -92,3 +92,12 @@ error: usage: cargo horizon-mod new <path> [--name "Name"] [--template content|n
 not quoted here. Run it on the target host, redact personal paths, and paste
 only the lines that decide build readiness into the port issue.
 
+## Comparing `/modprofile` results
+
+When upgrading native Horizon mods, compare before/after `/modprofile` Marker
+Table JSON captures with `horizon-port compare-modprofile <before.json>
+<after.json> --threshold 10 --json` (or MCP `compare_modprofile`). Treat
+missing or blocked `cargo horizon-mod build`/`check`/`fits` tools as `blocked`,
+never `passed`. Remember that `/modprofile` covers native mods only; Wasm mods
+require external tick-time benchmarks.
+

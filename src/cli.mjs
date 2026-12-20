@@ -69,6 +69,11 @@ import {
   datapackUpgradeToText,
   upgradeHistoricalMod,
   upgradeHistoricalModToText,
+  auditHmodUpgrade,
+  upgradeHmodCrate,
+  compareModProfiles,
+  modProfileCompareToText,
+  readJson,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -154,6 +159,16 @@ Commands:
            [--accept-responsibility] [--written-permission <ref>] [--json]
       Inspect, upgrade (26.2 to 26.3), package (.hmod), or build a parity plan
       for a standalone Minecraft data pack.
+  audit-hmod-upgrade <path> [--target-horizon <ver>] [--old-surface <file>]
+      [--new-surface <file>] [--uses <file>] [--target-toolchain <tc>] [--allow-unstable] [--json]
+      Audit a native or Wasm Horizon .hmod package/crate for upgrade readiness.
+  upgrade-hmod <path> --out <dir> [--target-horizon <ver>] [--target-api <ver>]
+      [--target-horizon-commit <hex>] [--target-mixins-commit <hex>] [--target-sdk-pin <ver>]
+      [--keep-deprecated] [--usage <personal|public>] [--accept-responsibility]
+      [--written-permission <ref>] [--force] [--allow-unstable] [--json]
+      Upgrade a Horizon .hmod crate, defaulting to scrap-and-replace EOL mode.
+  compare-modprofile <before.json> <after.json> [--threshold <pct>] [--json]
+      Compare two Horizon /modprofile Marker Table JSON files.
   transpile <path> [--out <dir>] [--target auto|content|native|wasm]
             [--decompile] [--backend auto|vineflower|cfr|javap]
             [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
@@ -909,6 +924,85 @@ async function run(argv) {
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(upgradeHistoricalModToText(result));
     if (result.status === 'blocked') process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'audit-hmod-upgrade') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['target-horizon', 'old-surface', 'new-surface', 'uses', 'target-toolchain'],
+      boolean: ['json', 'allow-unstable'],
+    });
+    const input = requireInput(positional, 'audit-hmod-upgrade');
+    if (positional.length > 1) throw new UsageError('audit-hmod-upgrade: expected one input path');
+    const result = auditHmodUpgrade(input, {
+      targetHorizon: values['target-horizon'] ?? null,
+      oldSurface: values['old-surface'] ? readJson(values['old-surface']) : null,
+      newSurface: values['new-surface'] ? readJson(values['new-surface']) : null,
+      uses: values.uses ? readJson(values.uses) : null,
+      targetToolchain: values['target-toolchain'] ?? null,
+      allowUnstable: flags.has('allow-unstable'),
+    });
+    if (flags.has('json')) emitJson(result);
+    else {
+      const lines = [
+        `audit-hmod-upgrade: ${result.manifest.id ?? 'unknown'} -> ${result.target.target} (${result.target.reason})`,
+        `retired: ${result.summary.retired}, warnings: ${result.summary.warnings}`,
+        `surface hits: breakingRemoved=${result.summary.breakingRemoved} breakingChanged=${result.summary.breakingChanged} deprecatedEol=${result.summary.deprecatedEol} compatible=${result.summary.compatible}`,
+      ];
+      process.stdout.write(`${lines.join('\n')}\n`);
+    }
+    return;
+  }
+
+  if (command === 'upgrade-hmod') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'target-horizon', 'target-api', 'target-horizon-commit', 'target-mixins-commit', 'target-sdk-pin', 'usage', 'written-permission'],
+      boolean: ['json', 'keep-deprecated', 'accept-responsibility', 'force', 'allow-unstable'],
+    });
+    const input = requireInput(positional, 'upgrade-hmod');
+    if (positional.length > 1) throw new UsageError('upgrade-hmod: expected one input path');
+    if (!values.out) throw new UsageError('upgrade-hmod: --out <dir> is required');
+    const result = upgradeHmodCrate(input, values.out, {
+      targetHorizon: values['target-horizon'] ?? null,
+      targetApi: values['target-api'] ?? '0.2',
+      targetHorizonCommit: values['target-horizon-commit'] ?? null,
+      targetMixinsCommit: values['target-mixins-commit'] ?? null,
+      targetSdkPin: values['target-sdk-pin'] ?? null,
+      keepDeprecated: flags.has('keep-deprecated'),
+      usage: values.usage ?? null,
+      acceptResponsibility: flags.has('accept-responsibility'),
+      writtenPermission: values['written-permission'] ?? null,
+      force: flags.has('force'),
+      allowUnstable: flags.has('allow-unstable'),
+    });
+    if (flags.has('json')) emitJson(result);
+    else {
+      const lines = [
+        `upgrade-hmod: ${result.conversionStatus} (mode: ${result.mode ?? 'blocked'})`,
+        `rewritten files: ${result.filesRewritten.length}, applied rules: ${result.appliedRules.length}, handoff items: ${result.handoffItems.length}`,
+      ];
+      process.stdout.write(`${lines.join('\n')}\n`);
+    }
+    if (result.conversionStatus === 'blocked') process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'compare-modprofile') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['threshold'],
+      boolean: ['json'],
+    });
+    if (positional.length !== 2) throw new UsageError('compare-modprofile: expected <before.json> <after.json>');
+    const threshold = values.threshold !== undefined ? Number(values.threshold) : null;
+    if (threshold !== null && !Number.isFinite(threshold)) {
+      throw new UsageError('compare-modprofile: --threshold must be a finite number');
+    }
+    const result = compareModProfiles(positional[0], positional[1], {
+      regressionThresholdPct: threshold,
+    });
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(modProfileCompareToText(result));
+    if (!result.summary.withinThreshold) process.exitCode = 1;
     return;
   }
 

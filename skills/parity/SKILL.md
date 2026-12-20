@@ -153,3 +153,12 @@ Keep `SHADER-CHK-001` (`horizon-shader check --json`) and `SHADER-VIS-001`
 (`HORIZON_STILL=1` + `horizon-ctl screenshot-sequence`) as `BLOCKED` or
 `PENDING` until the real check or visual capture runs [HORIZON-SHADERS].
 
+## Upgraded `.hmod` parity plans
+
+For upgraded Horizon crates, `generateUpgradeParityPlan()` produces a
+deterministic fail-closed parity plan covering manifest migration, scrapped
+retired files, rewrite rules, unresolved `HANDOFF.json` items, and performance
+thresholds. Validate evidence with `horizon-port parity compare <plan.json>
+<evidence.txt>`. Never mark an unresolved handoff item or unmeasured
+performance threshold row as `PASS`.
+
