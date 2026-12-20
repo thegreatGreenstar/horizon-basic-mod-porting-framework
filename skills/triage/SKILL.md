@@ -76,6 +76,13 @@ parity phases can follow.
    `CURSEFORGE_API_KEY` for CurseForge. Use the results to annotate the convert
    handoff. Open questions go to the convert session as questions, not guesses.
 
+   For permissive or copyleft mods, `horizon-port auto-port <path> --out <work-dir>`
+   (or MCP `auto_port`) chains triage, transpile, layout validation, bounded
+   compile-fix and `HANDOFF.json` generation in one command. Add `--modpack` for
+   batch carry-over across a modpack input. Restrictive or unknown licences stay
+   fail-closed until `--usage personal --accept-responsibility` or recorded
+   written permission is supplied.
+
 ## Licence and clean-room gate
 
 Apply this before reading source and again before publishing anything. It
