@@ -160,6 +160,9 @@ import {
   RESOURCEPACK_MIGRATION_KIND,
   migrateResourcePack,
   resourcepackMigrationToText,
+  RESOURCEPACK_SHADER_AUDIT_SCHEMA_VERSION,
+  RESOURCEPACK_SHADER_AUDIT_KIND,
+  auditResourcePackShaders,
   HSHADER_LAYOUT_SCHEMA_VERSION,
   HSHADER_LAYOUT_KIND,
   HSHADER_LIMITS,
@@ -6954,6 +6957,84 @@ test('migrateResourcePack deterministically migrates overrides, armor, auto-stre
   assert.equal(personal.status, 'migrated');
   assert.equal(personal.privateOnly, true);
   assert.match(fs.readFileSync(path.join(dir, 'arr-priv', 'RESOURCEPACK_PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
+});
+
+test('auditResourcePackShaders checks core targets, moj_import, polytone modifiers, lints and mock naga (#211)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-211-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const writeFile = (root, rel, content) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+
+  const packDir = path.join(dir, 'shaders-pack');
+  writeFile(packDir, 'pack.mcmeta', JSON.stringify({ pack: { pack_format: 75 } }));
+  writeFile(packDir, 'assets/minecraft/shaders/include/custom_fog.glsl', 'vec4 fog() { return vec4(1.0); }\n');
+  writeFile(packDir, 'assets/minecraft/shaders/core/text.fsh', [
+    '#version 150',
+    '#include <polytone_globals.glsl>',
+    '#moj_import <custom_fog.glsl>',
+    'out vec4 fragColor;',
+    'void main() { fragColor = fog(); }',
+  ].join('\n'));
+  writeFile(packDir, 'assets/minecraft/shaders/core/sky.vsh', '#version 120\nattribute vec3 Position;\nvoid main() {}\n');
+  writeFile(packDir, 'assets/minecraft/shaders/core/rendertype_glint.fsh', [
+    '#version 150',
+    '#moj_import <missing_helper.glsl>',
+    'void main() { gl_FragColor = texture(Sampler0, vec2(0.0)); }',
+  ].join('\n'));
+  writeFile(packDir, 'assets/minecraft/shaders/post/blur.fsh', '#version 150\nvoid main() {}\n');
+  writeFile(packDir, 'assets/minecraft/post_effect/blur.json', '{}');
+  writeFile(packDir, 'assets/minecraft/polytone/shader_modifiers/core/text.json', '{}');
+
+  const res1 = auditResourcePackShaders(packDir);
+  const res2 = auditResourcePackShaders(packDir);
+  assert.deepEqual(res1, res2);
+  assert.equal(res1.schemaVersion, RESOURCEPACK_SHADER_AUDIT_SCHEMA_VERSION);
+  assert.equal(res1.kind, RESOURCEPACK_SHADER_AUDIT_KIND);
+  assert.equal(res1.summary.coreTargetCount, 3);
+  assert.equal(res1.summary.unsupportedCoreTargetCount, 1);
+  assert.equal(res1.summary.includeCount, 1);
+  assert.equal(res1.summary.postFileCount, 1);
+  assert.equal(res1.summary.postEffectCount, 1);
+  assert.equal(res1.summary.polytoneShaderModifierCount, 1);
+  assert.equal(res1.summary.unresolvedImportCount, 1);
+
+  const skyTarget = res1.coreTargets.find((c) => c.target === 'core/sky');
+  assert.equal(skyTarget.supported, true);
+  assert.ok(skyTarget.caveats.some((c) => c.includes('blend = "linear"')));
+  const textTarget = res1.coreTargets.find((c) => c.target === 'core/text');
+  assert.ok(textTarget.caveats.some((c) => c.includes('OIT')));
+
+  assert.ok(res1.lints.some((l) => l.code === 'unsupported-core-target'));
+  assert.ok(res1.lints.some((l) => l.code === 'unresolved-moj-import'));
+  assert.ok(res1.lints.some((l) => l.code === 'legacy-glsl-version'));
+  assert.ok(res1.lints.some((l) => l.code === 'legacy-storage-qualifier'));
+  assert.ok(res1.lints.some((l) => l.code === 'legacy-frag-color'));
+  assert.ok(res1.lints.some((l) => l.code === 'undeclared-sampler'));
+
+  // Mock naga blocked / passed / failed
+  const blocked = auditResourcePackShaders(packDir, { validateWith: 'naga', env: { PATH: '' } });
+  assert.ok(blocked.externalChecks.every((c) => c.status === 'blocked'));
+
+  if (process.platform !== 'win32') {
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const nagaOk = path.join(binDir, 'naga-ok');
+    fs.writeFileSync(nagaOk, '#!/bin/sh\nexit 0\n');
+    fs.chmodSync(nagaOk, 0o755);
+    const nagaFail = path.join(binDir, 'naga-fail');
+    fs.writeFileSync(nagaFail, '#!/bin/sh\necho "syntax error" >&2\nexit 1\n');
+    fs.chmodSync(nagaFail, 0o755);
+
+    const passed = auditResourcePackShaders(packDir, { validateWith: 'naga', nagaBin: nagaOk });
+    assert.ok(passed.externalChecks.every((c) => c.status === 'passed'));
+    const failed = auditResourcePackShaders(packDir, { validateWith: 'naga', nagaBin: nagaFail });
+    assert.equal(failed.status, 'failed');
+    assert.ok(failed.externalChecks.every((c) => c.status === 'failed'));
+  }
 });
 
 
