@@ -522,3 +522,32 @@ tool and returns matching JSON when `--json` is passed.
 - `parity`: builds a `horizon-port-parity-plan` schema 1 document compatible
   with `parity compare`, keeping `RP-RUNTIME-001` `partial` until verified in
   Horizon 26.3.
+
+## `datapack <inspect|upgrade|package|parity>`
+
+```sh
+horizon-port datapack inspect <path> [--json]
+horizon-port datapack upgrade <path> --out <dir> [--backend builtin|horizon-cli|auto] [--force] [--usage personal|public] [--accept-responsibility] [--written-permission <ref>] [--json]
+horizon-port datapack package <path> --out <dir> [--id <id>] [--name <name>] [--version <ver>] [--force] [--usage personal|public] [--accept-responsibility] [--written-permission <ref>] [--json]
+horizon-port datapack parity <path> [--json]
+```
+
+Inspect, upgrade (26.2 to 26.3), package as a Horizon content `.hmod`
+directory, or build a fail-closed parity plan for a standalone Minecraft data
+pack directory or `.zip` archive [HORIZON-DATAPACK-UPGRADE][HORIZON-MODPACKS-DOC].
+Every subcommand calls the same `src/core.mjs` functions as the MCP `datapack`
+tool and returns matching JSON when `--json` is passed.
+
+- `inspect`: returns `{ inspection, classification }` including `pack.mcmeta`,
+  namespaces, worldgen and gameplay inventories, `.mcfunction` paths,
+  unsupported `world_preset` files, plural directory renames, and licence tier.
+- `upgrade`: enforces the fail-closed licence gate, runs the pure-JS 26.2 to
+  26.3 worldgen and `.mcfunction` upgrader (or optional
+  `horizon-port-pack-cli upgrade-datapack` with `--backend horizon-cli|auto`),
+  and writes `DATAPACK_UPGRADE.md`.
+- `package`: generates a minimal `horizon-mod.toml` (`api = "0.2"`,
+  `side = "server"`, `ported_from`), copies `data/`, enforces the licence gate,
+  and validates with `validateHmodLayout()`.
+- `parity`: builds a `horizon-port-parity-plan` schema 1 document with an
+  explicit `dp-server-fidelity` row kept `blocked` until vanilla 26.2 vs 26.3
+  dedicated-server comparison runs outside CI.

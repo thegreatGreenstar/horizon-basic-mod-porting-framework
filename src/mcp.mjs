@@ -44,6 +44,12 @@ import {
   migrateResourcePack,
   auditResourcePackShaders,
   createResourcePackParityPlan,
+  inspectDataPack,
+  classifyDataPack,
+  runHorizonDatapackUpgrade,
+  upgradeDataPack,
+  packageDataPackAsHmod,
+  createDataPackParityPlan,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -395,6 +401,28 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'datapack',
+    description: 'Inspect, deterministically upgrade (26.2 to 26.3), package as a Horizon content .hmod, or build a fail-closed parity plan for a standalone Minecraft data pack.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['inspect', 'upgrade', 'package', 'parity'], description: 'Data pack action to execute.' },
+        input: { type: 'string', description: 'Path to a data pack directory or .zip archive.' },
+        out: { type: 'string', description: 'Output directory (required for upgrade and package).' },
+        backend: { type: 'string', enum: ['builtin', 'horizon-cli', 'auto'], description: 'Upgrade backend (default builtin).' },
+        id: { type: 'string', description: 'Optional mod id override for package.' },
+        name: { type: 'string', description: 'Optional display name override for package.' },
+        version: { type: 'string', description: 'Optional version override for package.' },
+        force: { type: 'boolean', description: 'Replace existing output directory.' },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit acknowledgement for personal use of restrictive packs.' },
+        writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive packs.' },
+      },
+      required: ['action', 'input'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -683,6 +711,52 @@ async function callTool(name, args = {}) {
         return asText(createResourcePackParityPlan(inspection, budget, null));
       }
       throw new Error(`Unsupported resourcepack action: ${action}`);
+    }
+    case 'datapack': {
+      const action = requireString(args, 'action');
+      const input = requireString(args, 'input');
+      if (action === 'inspect') {
+        const inspection = inspectDataPack(input);
+        const classification = classifyDataPack(inspection);
+        return asText({ inspection, classification });
+      }
+      if (action === 'upgrade') {
+        const out = requireString(args, 'out');
+        const backend = typeof args.backend === 'string' ? args.backend : 'builtin';
+        if (!['builtin', 'horizon-cli', 'auto'].includes(backend)) {
+          throw new Error(`Unsupported datapack upgrade backend: ${backend}`);
+        }
+        if (backend === 'horizon-cli') {
+          return asText(runHorizonDatapackUpgrade(input, out, { force: Boolean(args.force) }));
+        }
+        if (backend === 'auto') {
+          const cliRes = runHorizonDatapackUpgrade(input, out, { force: Boolean(args.force) });
+          if (cliRes.status === 'passed') return asText(cliRes);
+        }
+        return asText(upgradeDataPack(input, out, {
+          force: Boolean(args.force),
+          usage: args.usage ?? null,
+          acceptResponsibility: Boolean(args.acceptResponsibility),
+          writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
+        }));
+      }
+      if (action === 'package') {
+        const out = requireString(args, 'out');
+        return asText(packageDataPackAsHmod(input, out, {
+          id: typeof args.id === 'string' ? args.id : undefined,
+          name: typeof args.name === 'string' ? args.name : undefined,
+          version: typeof args.version === 'string' ? args.version : undefined,
+          force: Boolean(args.force),
+          usage: args.usage ?? null,
+          acceptResponsibility: Boolean(args.acceptResponsibility),
+          writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
+        }));
+      }
+      if (action === 'parity') {
+        const inspection = inspectDataPack(input);
+        return asText(createDataPackParityPlan(inspection, null));
+      }
+      throw new Error(`Unsupported datapack action: ${action}`);
     }
     default:
       throw new Error(`Unknown tool: ${name}`);
