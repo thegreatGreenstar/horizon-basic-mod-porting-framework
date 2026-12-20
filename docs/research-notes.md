@@ -780,3 +780,30 @@ Open gaps preserved:
   are flagged in `manifestWarnings` rather than guessed.
 - Raw `base-edit-jar` archives cannot be mechanically diffed against vanilla
   bytecode without a user-supplied local vanilla JAR.
+
+## Legacy Loader API Mapping & Lowering (#247)
+
+Subsector 3B of Epic #243 maps legacy and server-plugin APIs to target-version
+Horizon equivalents under the default `replace-eol` policy:
+
+- #248 (#359): added `forge-legacy-event`, `liteloader-event`, `rift-event`
+  and `modloader-event` detection, added `forge-legacy-api`, `liteloader-api`,
+  `rift-api`, `risugami-modloader-api` and blocking `base-edit-jar` mapping
+  rules, routed `classTransformers` into `coremod-asm`, implemented
+  `lowerLegacyLoaderMod()` with `resolveTargetVersion()` and deterministic
+  numeric ID naming, and updated `docs/porting-playbook.md`.
+- #249 (#360): added `paper-event` and `sponge-event` detection, flagged
+  CraftBukkit/NMS under blocking `jvm-internals`, wired `bukkit-paper-events`
+  to `matchHooksByCounterpart(..., { loader: 'paper' })` over the 33 verified
+  Paper counterparts already collected in `src/horizon-hooks.mjs`, and extended
+  `lowerLegacyLoaderMod()` to emit `side = "server"`, `#[command]`,
+  `delayed-tasks`, `register_configs` and explicit Vault/LuckPerms/proxy/NMS
+  porting notes.
+
+Open gaps preserved:
+
+- Vault/LuckPerms integrations, BungeeCord/Velocity proxy channels and
+  CraftBukkit NMS hacks have no 1:1 Horizon counterpart and are reported as
+  manual redesign items.
+- Legacy `IClassTransformer`, `IFMLLoadingPlugin` and `classTransformerClasses`
+  remain blocking `coremod-asm` items.
