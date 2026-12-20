@@ -714,3 +714,25 @@ Open gaps preserved:
   Wasm performance deltas require external tick-time benchmarks.
 - Future Horizon manifest schemas (`api = "0.3+"`) will extend the upgrade
   rules table once released.
+
+## Subsector 2C: Future Upgrade CLI, MCP, Skills, and Parity Proof (#241)
+
+Leaves implemented in this subsector:
+
+- #242 (#351): exposed `audit-hmod-upgrade`, `upgrade-hmod`, and
+  `compare-modprofile` in `src/cli.mjs` and `src/mcp.mjs` (backed by
+  `src/core.mjs`), added `generateUpgradeParityPlan()` in `src/core/parity.mjs`
+  with schema-valid `planDigest`, updated `docs/cli.md` and skills, and verified
+  CLI/MCP deep-equal JSON parity.
+- #263 (#352): implemented `src/core/hmod-upgrade-handoff.mjs`
+  (`buildHmodModernizeHandoff()`, `evaluateHmodModernizeProgress()`), wired
+  `--emit-handoff` / `emitHandoff` and `modernize-handoff-status` /
+  `modernize_handoff_status` into CLI and MCP, and documented Wasm-only
+  clean-room rebuild directives in `skills/convert/SKILL.md`.
+
+Open gaps preserved:
+
+- In-game execution of upgraded `.hmod` binaries remains an external
+  verification step recorded in parity evidence rows.
+- Wasm performance verification relies on external tick-time benchmarks until
+  Horizon emits Wasm `/modprofile` markers.
