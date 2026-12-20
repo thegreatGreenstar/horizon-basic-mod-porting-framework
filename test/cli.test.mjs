@@ -903,3 +903,43 @@ test('resourcepack CLI subcommands inspect, validate, migrate and build parity p
   assert.equal(runCli(['resourcepack', 'bogus', sampleFixture]).status, 2);
   assert.equal(runCli(['resourcepack', 'migrate', sampleFixture]).status, 2);
 });
+
+test('upgrade-mc CLI upgrades synthetic legacy mod, emits era-delta parity rows, and blocks restrictive licences (#232)', (t) => {
+  const dir = tempDir(t);
+  const legacyMod = path.join(dir, 'legacy-1-12-2');
+  const outDir = path.join(dir, 'upgraded-out');
+  fs.mkdirSync(path.join(legacyMod, 'assets', 'legacy', 'lang'), { recursive: true });
+  fs.mkdirSync(path.join(legacyMod, 'data', 'legacy', 'recipes'), { recursive: true });
+  fs.writeFileSync(path.join(legacyMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'legacy',
+    version: '1.0.0',
+    license: 'MIT',
+    depends: { minecraft: '1.12.2' },
+  }));
+  fs.writeFileSync(path.join(legacyMod, 'assets', 'legacy', 'lang', 'en_US.lang'), 'item.gem.name=Gem\n');
+  fs.writeFileSync(path.join(legacyMod, 'data', 'legacy', 'recipes', 'gem.json'), JSON.stringify({ result: { item: 'minecraft:scute' } }));
+  fs.writeFileSync(path.join(legacyMod, 'Legacy.java'), 'public class Legacy { void f() { GL11.glBegin(7); } }\n');
+
+  const res = runJson(['upgrade-mc', legacyMod, '--out', outDir, '--target-horizon', '26.3', '--json']);
+  assert.equal(res.status, 'partial');
+  assert.equal(res.era.era, '1.6-1.12.2');
+  assert.equal(res.target.target, '26.3');
+  assert.equal(res.target.reason, 'explicit');
+  assert.ok(res.parityPlan.rows.some((r) => r.category === 'era-delta' && r.id === 'era-delta-flattening-1.13'));
+  assert.ok(fs.existsSync(path.join(outDir, 'UPGRADE_REPORT.md')));
+  assert.ok(fs.existsSync(path.join(outDir, 'assets', 'legacy', 'lang', 'en_us.json')));
+
+  const arrMod = path.join(dir, 'arr-legacy');
+  fs.mkdirSync(arrMod, { recursive: true });
+  fs.writeFileSync(path.join(arrMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'arrlegacy',
+    version: '1.0.0',
+    license: 'All Rights Reserved',
+    depends: { minecraft: '1.12.2' },
+  }));
+  const blocked = runCli(['upgrade-mc', arrMod, '--json']);
+  assert.equal(blocked.status, 1);
+  assert.equal(JSON.parse(blocked.stdout).status, 'blocked');
+});

@@ -287,6 +287,26 @@ export function createParityPlan(inspection, mapping = mapJavaToHorizon(inspecti
     });
   }
 
+  if (options.upgradePlan?.hops?.length) {
+    const upgradeHops = options.upgradePlan.hops.filter((h) => h.id !== 'horizon-target');
+    for (const hop of upgradeHops) {
+      rows.push({
+        id: `era-delta-${hop.id}`,
+        category: 'era-delta',
+        sourceMappingId: hop.id,
+        mappingStatus: 'partial',
+        requirement: `Verify historical upgrade hop ${hop.id} (${options.upgradePlan.sourceEra} -> ${options.upgradePlan.targetVersion}).`,
+        originalEvidence: `Source era ${options.upgradePlan.sourceEra} (${options.upgradePlan.confidence}) requires ${hop.id}.`,
+        verification: hop.advisory,
+        eraDelta: {
+          hopId: hop.id,
+          sourceEra: options.upgradePlan.sourceEra,
+          targetVersion: options.upgradePlan.targetVersion,
+        },
+      });
+    }
+  }
+
   const byMappingStatus = { supported: 0, partial: 0, unsupported: 0 };
   for (const row of rows) byMappingStatus[row.mappingStatus] = (byMappingStatus[row.mappingStatus] ?? 0) + 1;
 

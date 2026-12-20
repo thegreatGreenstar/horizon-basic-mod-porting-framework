@@ -233,7 +233,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack', 'upgrade_mc']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -917,4 +917,36 @@ test('MCP resourcepack tool deep-equals CLI --json output across inspect, valida
 test('startServer fails fast when test context t is omitted', () => {
   assert.throws(() => startServer(), TypeError);
   assert.throws(() => startServer(null), TypeError);
+});
+
+test('MCP upgrade_mc tool deep-equals CLI --json output (#232)', async (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-mv-mcp-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const legacyMod = path.join(temp, 'legacy-1-12-2');
+  fs.mkdirSync(legacyMod, { recursive: true });
+  fs.writeFileSync(path.join(legacyMod, 'fabric.mod.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'legacymcp',
+    version: '1.0.0',
+    license: 'MIT',
+    depends: { minecraft: '1.12.2' },
+  }));
+  fs.writeFileSync(path.join(legacyMod, 'Legacy.java'), 'import net.minecraft.world.World;\n');
+
+  const server = startServer(t);
+  await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  const res = await server.request('tools/call', {
+    name: 'upgrade_mc',
+    arguments: { input: legacyMod, targetHorizon: '26.3' },
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(res.result.isError, false);
+  const mcpDoc = JSON.parse(res.result.content[0].text);
+  const cliDoc = runCliJson(['upgrade-mc', legacyMod, '--target-horizon', '26.3', '--json']);
+  assert.deepEqual(mcpDoc, cliDoc);
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assertJsonRpcOnly(server);
 });

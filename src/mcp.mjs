@@ -44,6 +44,7 @@ import {
   migrateResourcePack,
   auditResourcePackShaders,
   createResourcePackParityPlan,
+  upgradeHistoricalMod,
 } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -395,6 +396,26 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'upgrade_mc',
+    description: 'Run the deterministic multi-version historical Minecraft upgrade pipeline (era detection, target resolution, Flattening IDs, NBT-to-Components, legacy API rewrites, and era-delta parity plan).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        input: { type: 'string', description: 'Path to a mod directory or .jar archive.' },
+        out: { type: 'string', description: 'Optional external output directory.' },
+        fromMc: { type: 'string', description: 'Optional explicit source Minecraft version override.' },
+        targetHorizon: { type: 'string', description: 'Optional explicit target Horizon/Minecraft version.' },
+        usage: { type: 'string', enum: ['personal', 'public'], description: 'Intended usage for restrictive or unknown licences.' },
+        acceptResponsibility: { type: 'boolean', description: 'Explicit acknowledgement for personal use of restrictive mods.' },
+        writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive mods.' },
+        force: { type: 'boolean', description: 'Replace existing output directory.' },
+        allowUnstable: { type: 'boolean', description: 'Allow unstable/nightly target versions.' },
+      },
+      required: ['input'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -683,6 +704,19 @@ async function callTool(name, args = {}) {
         return asText(createResourcePackParityPlan(inspection, budget, null));
       }
       throw new Error(`Unsupported resourcepack action: ${action}`);
+    }
+    case 'upgrade_mc': {
+      const input = requireString(args, 'input');
+      const out = typeof args.out === 'string' && args.out.trim() ? args.out : null;
+      return asText(upgradeHistoricalMod(input, out, {
+        fromMc: typeof args.fromMc === 'string' ? args.fromMc : null,
+        targetHorizon: typeof args.targetHorizon === 'string' ? args.targetHorizon : null,
+        usage: args.usage ?? null,
+        acceptResponsibility: Boolean(args.acceptResponsibility),
+        writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
+        force: Boolean(args.force),
+        allowUnstable: Boolean(args.allowUnstable),
+      }));
     }
     default:
       throw new Error(`Unknown tool: ${name}`);
