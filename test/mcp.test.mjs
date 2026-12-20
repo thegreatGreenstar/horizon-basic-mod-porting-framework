@@ -24,11 +24,11 @@ function frameMessage(payload) {
 // `framing` selects how requests are written: 'line' (default) or
 // 'content-length'. Responses are parsed by auto-detecting each message, so a
 // test can assert which framing the server used for each reply.
-function startServer(t, { framing = 'line' } = {}) {
+function startServer(t, { framing = 'line', serverPath = SERVER } = {}) {
   if (!t || typeof t.after !== 'function') {
     throw new TypeError('startServer(t) requires the node:test context t so child cleanup is registered');
   }
-  const child = spawn(process.execPath, [SERVER], {
+  const child = spawn(process.execPath, [serverPath], {
     cwd: ROOT,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -39,23 +39,39 @@ function startServer(t, { framing = 'line' } = {}) {
   const stdoutChunks = [];
   let outBuffer = Buffer.alloc(0);
   let stderr = '';
+  let exitError = null;
 
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => { stderr += chunk; });
+  child.stdin.on('error', () => {});
 
   function accept(message, messageFraming) {
     messages.push(message);
     framings.push(messageFraming);
     if (message.id !== undefined && message.id !== null && pending.has(message.id)) {
-      pending.get(message.id)(message);
+      pending.get(message.id).resolve(message);
       pending.delete(message.id);
     }
     for (const waiter of [...waiters]) waiter.check();
   }
 
+  function rejectPending(error) {
+    for (const [id, entry] of pending) {
+      pending.delete(id);
+      entry.reject(error);
+    }
+  }
+
   function rejectWaiters(error) {
     for (const waiter of [...waiters]) waiter.reject(error);
   }
+
+  child.once('close', (code, signal) => {
+    const err = new Error(`MCP server exited early (code=${code}, signal=${signal}); stderr=${stderr.trim()}`);
+    exitError = err;
+    rejectPending(err);
+    rejectWaiters(err);
+  });
 
   function parseStdout() {
     for (;;) {
@@ -130,8 +146,9 @@ function startServer(t, { framing = 'line' } = {}) {
     get stdoutRaw() { return Buffer.concat(stdoutChunks).toString('utf8'); },
     writeRaw,
     request(method, params) {
+      if (exitError) return Promise.reject(exitError);
       const id = nextId += 1;
-      const promise = new Promise((resolve) => pending.set(id, resolve));
+      const promise = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
       writeMessage({ jsonrpc: '2.0', id, method, params });
       return promise;
     },
@@ -992,4 +1009,22 @@ test('MCP upgrade_mc tool deep-equals CLI --json output (#232)', async (t) => {
   assert.equal(exitCode, 0);
   assert.equal(server.stderr, '');
   assertJsonRpcOnly(server);
+});
+
+test('startServer fails fast when MCP server exits early with a syntax error', async (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-mcp-failfast-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const broken = path.join(temp, 'broken-mcp.mjs');
+  fs.writeFileSync(broken, 'function oops( {');
+
+  const server = startServer(t, { serverPath: broken });
+  await assert.rejects(
+    () => server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} }),
+    /MCP server exited early \(code=1, signal=null\); stderr=.*SyntaxError/s,
+  );
+  // Subsequent requests after early exit also reject immediately.
+  await assert.rejects(
+    () => server.request('tools/list', {}),
+    /MCP server exited early/,
+  );
 });
