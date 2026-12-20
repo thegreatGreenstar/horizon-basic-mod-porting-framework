@@ -937,3 +937,27 @@ dispatch, and token-budgeted AI-agent gap-closing handoff bundles:
 - In-game visual verification (`HORIZON_STILL=1` and `horizon-ctl
   screenshot-sequence`) and live `horizon-shader check` runs remain external
   parity steps outside unit tests.
+
+## Legacy Resource, Data, Shader & Auxiliary Formats Epic (#252)
+
+Stack summary (deterministic pre-1.6 texture packs, 1.6-1.20.6 resource packs,
+pre-1.13/1.13-1.20.6 data packs, `.schematic`/`.zs`/KubeJS converters, GLSL 120
+and Shader API 0.1 pre-modernizer, unified CLI/MCP dispatch, and handoffs):
+
+- Subsector 4A (#253 / #369): #254 (#367) pure-JS PNG atlas slicer and pre-1.6
+  texture pack converter; #255 (#368) 1.6-1.20.6 resource pack upgrader with
+  Flattening paths, `.lang` to `.json`, `mcpatcher/` to `optifine/`, painting
+  and widget atlas splits, and `[OPTIFINE-REPO]` ref.
+- Subsector 4B (#256 / #372): #257 (#370) pre-1.13 and 1.13-1.20.6 data pack
+  and `.mcfunction` upgrader; #258 (#371) bounded pure-JS NBT codec and static
+  `.schematic`/`.zs`/KubeJS converters.
+- Subsector 4C (#259 / #377): #260 (#373) GLSL 120 and Shader API 0.1
+  pre-modernizer; #261 (#374) unified `upgrade-legacy-pack` CLI/MCP dispatch
+  and parity plan; #265 (#375) `LEGACY_PACK_HANDOFF.json` and
+  `pack-handoff-status`; #266 (#376) `LEGACY_SHADER_HANDOFF.json` and
+  `shader-handoff-status`.
+
+All four epics under Phase 4 roadmap (#222) are now implemented across PR
+stacks: #223 (multi-version upgrades), #233 (future Horizon `.hmod` upgrades),
+#243 (legacy mod loaders), and #252 (legacy packs, shaders, and auxiliary
+formats).
