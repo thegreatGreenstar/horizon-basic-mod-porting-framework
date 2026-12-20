@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  HMOD_CODE_UPGRADE_KIND,
   HMOD_MANIFEST_UPGRADE_KIND,
   HMOD_UPGRADE_AUDIT_KIND,
   HMOD_UPGRADE_AUDIT_SCHEMA_VERSION,
@@ -15,7 +16,9 @@ import {
   auditHmodUpgrade,
   diffHorizonSurfaces,
   parseModProfile,
+  rewriteHorizonRustSource,
   runHorizonSurfaceCommand,
+  upgradeHmodCrate,
   upgradeHmodManifestLayout,
 } from '../src/core.mjs';
 
@@ -458,5 +461,75 @@ test('upgradeHmodManifestLayout clears stale wasm stamps only for source-backed 
     fs.rmSync(srcOut, { recursive: true, force: true });
     fs.rmSync(binDir, { recursive: true, force: true });
     fs.rmSync(binOut, { recursive: true, force: true });
+  }
+});
+
+test('rewriteHorizonRustSource defaults to replace-eol and supports keep-deprecated and macro skip', () => {
+  const src = [
+    '#[derive(WireCodec)]',
+    'pub struct Payload { old_field: u32 }',
+    '#[deprecated]',
+    'pub fn old_shim() { old_hook(); }',
+    'pub fn run() {',
+    '  let id = Identifier::parse("demo:item");',
+    '  old_hook();',
+    '}',
+  ].join('\n');
+  const plan = {
+    renames: [{ from: 'old_hook', to: 'new_hook' }],
+    fieldUpdates: [{ from: 'old_field', to: 'new_field' }],
+    removeShims: ['old_shim'],
+  };
+
+  const replaced = rewriteHorizonRustSource(src, plan);
+  assert.equal(replaced.mode, 'replace-eol');
+  assert.equal(replaced.changed, true);
+  assert.ok(replaced.code.includes('derive(mod_api::Wire)'));
+  assert.ok(replaced.code.includes('new_field:'));
+  assert.ok(replaced.code.includes('new_hook();'));
+  assert.equal(replaced.code.includes('fn old_shim'), false);
+  assert.ok(replaced.code.includes('const ID_DEMO_ITEM_1: &str = "demo:item";'));
+  assert.equal(replaced.handoffItems.length, 0);
+
+  const kept = rewriteHorizonRustSource(src, plan, { keepDeprecated: true });
+  assert.equal(kept.mode, 'keep-deprecated');
+  assert.equal(kept.changed, false);
+  assert.ok(kept.handoffItems.some((h) => h.id === 'deprecated-kept:old_hook'));
+
+  const macro = rewriteHorizonRustSource('macro_rules! foo { () => { old_hook(); } }', plan);
+  assert.equal(macro.changed, false);
+  assert.ok(macro.handoffItems.some((h) => h.id === 'macro-rules-manual-review'));
+});
+
+test('upgradeHmodCrate enforces licence gate and emits deterministic HANDOFF.json', () => {
+  const arrDir = makeTempDir('hmod-code-arr-');
+  const arrOut = makeTempDir('hmod-code-arr-out-');
+  const mitDir = makeTempDir('hmod-code-mit-');
+  const mitOut = makeTempDir('hmod-code-mit-out-');
+  try {
+    writeFile(arrDir, 'horizon-mod.toml', 'id = "arr_mod"\nversion = "1.0.0"\nlicense = "All Rights Reserved"\napi = "0.2"\n');
+    writeFile(arrDir, 'src/lib.rs', 'pub fn f() { old_hook(); }\n');
+    const blocked = upgradeHmodCrate(arrDir, arrOut, { force: true });
+    assert.equal(blocked.conversionStatus, 'blocked');
+    assert.equal(blocked.gate.allowed, false);
+
+    writeFile(mitDir, 'horizon-mod.toml', 'id = "mit_mod"\nversion = "1.0.0"\nlicense = "MIT"\napi = "0.1"\n');
+    writeFile(mitDir, 'src/lib.rs', 'pub fn f() { old_hook(); }\n');
+    const res = upgradeHmodCrate(mitDir, mitOut, {
+      force: true,
+      targetHorizon: '26.3',
+      upgradePlan: { renames: [{ from: 'old_hook', to: 'modern_hook' }] },
+    });
+    assert.equal(res.kind, HMOD_CODE_UPGRADE_KIND);
+    assert.equal(res.conversionStatus, 'automatic');
+    assert.deepEqual(res.filesRewritten, ['src/lib.rs']);
+    assert.ok(fs.readFileSync(path.join(mitOut, 'src/lib.rs'), 'utf8').includes('modern_hook()'));
+    assert.equal(fs.existsSync(path.join(mitOut, 'HANDOFF.json')), true);
+    assert.equal(fs.existsSync(path.join(mitOut, 'UPGRADE_CHANGES.md')), true);
+  } finally {
+    fs.rmSync(arrDir, { recursive: true, force: true });
+    fs.rmSync(arrOut, { recursive: true, force: true });
+    fs.rmSync(mitDir, { recursive: true, force: true });
+    fs.rmSync(mitOut, { recursive: true, force: true });
   }
 });
