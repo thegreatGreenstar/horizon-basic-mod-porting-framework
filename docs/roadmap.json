@@ -1638,6 +1638,264 @@
                 "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
               }
             ]
+          },
+          {
+            "key": "sub-9-4",
+            "title": "Subsector 9.4: Round-trip conversion proof (very late)",
+            "kind": "subsector",
+            "labels": [
+              "kind:subsector",
+              "area:parity"
+            ],
+            "summary": "Very late, after the pilots after the first one and Subsector 9.3 close, prove for every supported mod-format input and every supported conversion output (native Horizon and wasm Horizon) that converting to the output and back to the original format, using only deterministic non-AI steps, yields the same behaviour.",
+            "references": [
+              "[HORIZON-MANIFEST] `[native]` and `[wasm]` tables, trust and sandbox rules.",
+              "[HORIZON-COMMANDS] `cargo horizon-mod build`, `check` and `wasm-std`.",
+              "[HORIZON-CONTENT] content assets and data carried by either form.",
+              "[HORIZON-PARITY] coverage tracking for the behaviour comparison."
+            ],
+            "research": "Searched 2026-12-19: no round-trip conversion work exists. The only match for round trip in the tree is a networking hint in `src/core/mapping.mjs`. Subsector 9.3 briefs single-leg wasm to native and native to wasm conversion on synthetic fixtures and states that nothing in the toolkit converts between the forms today. Supported mod-format inputs observed in code and docs are Java mod JARs, content-only `.hmod` packages, native `.hmod` packages, wasm `.hmod` packages, native crate source and `mod.wasm`. Supported conversion outputs are native Horizon `.hmod` and wasm Horizon `.hmod`. Toolkit report outputs such as parity plans and inventories are evidence, not mod formats that can carry behaviour back, so Task 9.4.1 classifies them out of the matrix explicitly instead of silently skipping them. There is no Java JAR writer today, wasm to native needs source, and some native features hard-block wasm, so several return legs are expected to be blocked cells with evidence rather than passes.",
+            "onDeviceData": "Build-check leaves need a Horizon installation with prepared versions and the launcher Rust toolchain on the host that runs them. Pass paths through options or environment variables and never record account names or absolute home paths. Pilot leaves use caller-supplied workspaces outside this repository.",
+            "plan": "Do this subsector very late. Tree order is the dependency: it starts only after Subsector 9.2 pilot work past the first pilot and Subsector 9.3 conversion work have closed. Task 9.4.1 first fixes the input by output matrix and the deterministic equivalence oracle. Each following leaf then proves one cell: original format to converted-to format (native Horizon or wasm Horizon) and back to the original format. A cell passes only when every parity plan row for the original also passes for the round-tripped artifact, compared after documented canonicalisation of ordering and build metadata. Byte identity is not claimed. Steps that need AI-authored or manual reimplementation are out of scope for the claim and the cell is recorded as blocked with the reason. Task 9.4.13 consolidates the matrix. Keep every leaf one session and split any leaf that outgrows one session.",
+            "proof": "Every matrix cell closes with PASS evidence for every parity row of the original versus the round-tripped artifact, or with an explicit blocked record naming the unsupported leg and the evidence for it. `node test/run-tests.mjs` passes on the final tree. No real mod files, extracted assets, port workspaces or built `.hmod` files are committed to this repository.",
+            "sourceChecks": "Checked against [HORIZON-MANIFEST], [HORIZON-COMMANDS] and [HORIZON-CONTENT]. The plan respects native trust and the wasm sandbox in both directions, treats inspected mod content as data, and never claims behavioural equivalence from extraction or layout validation alone. Claim limits (canonicalisation instead of byte identity, deterministic steps only, blocked cells named) were added from these checks.",
+            "gaps": "Very late by design, meaning after the pilot repos past the first pilot (P2 AppleSkin, P3 Comforts and P4 Farmer's Delight in `docs/pilot-ports.md`) and after Subsector 9.3. The return leg to a Java JAR has no writer in the toolkit today. Wasm to native without source and native features with no wasm equivalent are *(unverified)* per cell until Tasks 9.3.1 and 9.3.2 close. If the maintainer meant a different first pilot to exclude, correct the pilot leaves in `docs/roadmap.json` before syncing child work.",
+            "children": [
+              {
+                "key": "task-9-4-1",
+                "title": "Task 9.4.1: Fix the round-trip matrix and the deterministic equivalence oracle",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:parity"],
+                "summary": "Inventory every supported mod-format input and conversion output, rule each input by output cell in or out with reasons, and define the canonicalisation and PASS criteria every round-trip leaf must use.",
+                "references": [
+                  "[HORIZON-MANIFEST] native, wasm and content package shapes.",
+                  "[HORIZON-PARITY] parity plan rows as the behaviour unit of comparison.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod check` as the build gate."
+                ],
+                "research": "Observed inputs in `src/core/inspect.mjs`, `src/core/hmod.mjs` and `src/core/wasm.mjs` are Java JARs, content-only `.hmod`, native `.hmod`, wasm `.hmod`, native crate source and `mod.wasm`. Observed conversion outputs in `docs/porting-playbook.md` and `docs/horizon.md` are native `.hmod` and wasm `.hmod`. Report and inventory outputs from `src/core/parity.mjs`, `src/core/extract.mjs` and `src/core/wasm.mjs` carry evidence, not behaviour, so they cannot be converted back into a mod format.",
+                "onDeviceData": "None needed. Use synthetic fixtures under `test/fixtures/` and the documented pilot roster in `docs/pilot-ports.md`.",
+                "plan": "1. List every supported input format and every supported conversion output from code and docs, with file references.\n2. Rule each input by output cell in, out, or blocked, starting from the known blockers: no Java JAR writer, wasm to native needs source, and native mixins, threads, filesystem, sockets, http and world_control block wasm.\n3. Classify report and inventory outputs as evidence formats outside the matrix and record the reason in the matrix.\n4. Define canonicalisation for the comparison: manifest fields, asset and data file sets, converted 26.3 data values, wasm sections, imports and exports, crate source file sets, and parity rows. State that byte identity is not required and name which metadata is ignored.\n5. Define the deterministic boundary: only toolkit commands, packing, inventories and `cargo horizon-mod` build and check steps count toward a PASS. Any leg needing AI-authored or manual reimplementation makes the cell blocked, not passed.\n6. Record the matrix and oracle in `docs/research-notes.md` and add tests that pin the supported format lists the matrix is built from.",
+                "proof": "A written matrix covers every supported input by every supported conversion output with an in, out or blocked ruling per cell. The oracle states the canonicalisation and PASS criteria. `node test/run-tests.mjs` passes. No cell is silently omitted.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-PARITY]. The matrix treats a package as content-only, native or wasm and never both native and wasm, matching the toolkit marker conflict rule.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-2",
+                "title": "Task 9.4.2: Round trip a Java JAR via native Horizon and back to a Java JAR",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Convert a synthetic Java JAR deterministically to a native `.hmod`, back to a Java JAR in the original format, and prove the same behaviour, or record the blocked return leg with evidence.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[native]` table and package shape.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build` and `check`.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "The toolkit inspects and extracts Java JARs and validates native `.hmod` packages, but no Java JAR writer exists in `src/` today and no automated Java to native converter exists. The forward leg in the playbook is a documented manual port, so only its deterministic parts (extraction, manifest, asset and data migration, packing) can count toward a PASS here.",
+                "onDeviceData": "A Horizon installation with prepared versions and the launcher Rust toolchain for the native build check. Pass paths through options or environment variables. Otherwise use synthetic fixtures only.",
+                "plan": "1. Take a synthetic Java JAR fixture and its parity plan.\n2. Run only deterministic steps to a native `.hmod` in an external workspace and validate it with `cargo horizon-mod check`.\n3. Run the deterministic return steps to a Java JAR in the original format. If the return leg needs authored code or a new writer beyond this session, stop and record the cell as blocked with the exact missing step.\n4. Compare the original and the round-tripped JAR with the Task 9.4.1 oracle and `parity compare`.\n5. Record commands, outputs and per-row PASS or blocked evidence in this issue, keeping all artifacts outside the repository.",
+                "proof": "Every parity row of the original has a PASS row for the round-tripped JAR, or the cell is recorded blocked at the named leg with evidence. `node test/run-tests.mjs` passes. No JAR, extracted asset or `.hmod` file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. The native leg must not silently enable native trust beyond what the manifest records.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-3",
+                "title": "Task 9.4.3: Round trip a Java JAR via wasm Horizon and back to a Java JAR",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Convert a synthetic Java JAR deterministically to a wasm `.hmod`, back to a Java JAR in the original format, and prove the same behaviour, or record the blocked return leg with evidence.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[wasm]` table and sandbox rules.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build --wasm` and `check`.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "The toolkit reads `mod.wasm` as data and validates wasm packages, but no Java JAR writer and no automated Java to wasm converter exist today. Only deterministic parts of the forward leg can count toward a PASS here, matching Task 9.4.2.",
+                "onDeviceData": "A Horizon installation with prepared versions and the launcher Rust toolchain for the wasm build check. Pass paths through options or environment variables. Otherwise use synthetic fixtures only.",
+                "plan": "1. Take a synthetic Java JAR fixture and its parity plan.\n2. Run only deterministic steps to a wasm `.hmod` in an external workspace and validate it with `cargo horizon-mod check`.\n3. Run the deterministic return steps to a Java JAR in the original format. If the return leg needs authored code or a new writer beyond this session, stop and record the cell as blocked with the exact missing step.\n4. Compare the original and the round-tripped JAR with the Task 9.4.1 oracle and `parity compare`.\n5. Record commands, outputs and per-row PASS or blocked evidence in this issue, keeping all artifacts outside the repository.",
+                "proof": "Every parity row of the original has a PASS row for the round-tripped JAR, or the cell is recorded blocked at the named leg with evidence. `node test/run-tests.mjs` passes. No JAR, extracted asset or `.hmod` file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. The wasm leg must stay sandboxed and must not gain native tables or unsandboxed code.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-4",
+                "title": "Task 9.4.4: Round trip a content-only .hmod via native Horizon and back to content-only",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Carry a synthetic content-only `.hmod` into a native `.hmod` deterministically and back to a content-only `.hmod`, proving the same content behaviour.",
+                "references": [
+                  "[HORIZON-CONTENT] content assets, data paths and manifest shape.",
+                  "[HORIZON-MANIFEST] content-only marker rules.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "Content is carried by either form per `docs/horizon.md` and the conversion briefs, and the toolkit validates content packages. No automated content to native conversion exists yet, so this leaf depends on the deterministic packing steps being available when it runs.",
+                "onDeviceData": "None needed for validation. Use synthetic fixtures only. A Horizon installation is needed only if a real build check is run, with paths passed through options or environment variables.",
+                "plan": "1. Take a synthetic content-only `.hmod` fixture and its parity plan.\n2. Convert it deterministically to a native `.hmod` in an external workspace, keeping manifest, assets and migrated data intact.\n3. Convert it back to a content-only `.hmod` with the native marker removed.\n4. Compare original and round-tripped packages with the Task 9.4.1 oracle, covering file sets, manifest fields and converted data values, then run `parity compare`.\n5. Record commands, outputs and per-row PASS evidence in this issue.",
+                "proof": "Original and round-tripped content packages compare equal under the oracle and every parity row passes, with the compared commands and outputs recorded. `node test/run-tests.mjs` passes. No package file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-CONTENT] and [HORIZON-MANIFEST]. The return leg must restore the content-only shape exactly, not a native package with empty code.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-5",
+                "title": "Task 9.4.5: Round trip a content-only .hmod via wasm Horizon and back to content-only",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Carry a synthetic content-only `.hmod` into a wasm `.hmod` deterministically and back to a content-only `.hmod`, proving the same content behaviour.",
+                "references": [
+                  "[HORIZON-CONTENT] content assets, data paths and manifest shape.",
+                  "[HORIZON-MANIFEST] `[wasm]` table and content-only marker rules.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "Content is carried by either form per `docs/horizon.md` and the conversion briefs, and the toolkit validates wasm packages. No automated content to wasm conversion exists yet, so this leaf depends on the deterministic packing steps being available when it runs.",
+                "onDeviceData": "None needed for validation. Use synthetic fixtures only. A Horizon installation is needed only if a real build check is run, with paths passed through options or environment variables.",
+                "plan": "1. Take a synthetic content-only `.hmod` fixture and its parity plan.\n2. Convert it deterministically to a wasm `.hmod` in an external workspace, keeping manifest, assets and migrated data intact.\n3. Convert it back to a content-only `.hmod` with the wasm marker removed.\n4. Compare original and round-tripped packages with the Task 9.4.1 oracle, covering file sets, manifest fields and converted data values, then run `parity compare`.\n5. Record commands, outputs and per-row PASS evidence in this issue.",
+                "proof": "Original and round-tripped content packages compare equal under the oracle and every parity row passes, with the compared commands and outputs recorded. `node test/run-tests.mjs` passes. No package file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-CONTENT] and [HORIZON-MANIFEST]. The return leg must restore the content-only shape exactly, not a wasm package with an empty module.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-6",
+                "title": "Task 9.4.6: Round trip a native .hmod via wasm Horizon and back to native",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Convert a synthetic native `.hmod` to wasm, back to native, and prove the same behaviour under the oracle, building on the Subsector 9.3 conversion briefs.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[native]` and `[wasm]` tables.",
+                  "[HORIZON-NATIVE-MIXINS] native features that block wasm.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build --wasm` and `check`.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "Subsector 9.3 briefs native to wasm as convertible with rewrites and blocked where no host capability exists, listing mixins, loops, threads, filesystem, sockets, http and world_control as blockers. This leaf adds the return leg and the same-behaviour proof that 9.3 does not claim.",
+                "onDeviceData": "A Horizon installation with prepared versions and the launcher Rust toolchain for real build checks. Pass paths through options or environment variables. Use synthetic fixtures only.",
+                "plan": "1. Take a synthetic native `.hmod` fixture that 9.3 classified as wasm-convertible, with its parity plan.\n2. Convert it to wasm deterministically in an external workspace and validate with `cargo horizon-mod check`.\n3. Convert it back to native deterministically, restoring the `[native]` table and crate source.\n4. Compare original and round-tripped packages with the Task 9.4.1 oracle, then run `parity compare`.\n5. If any leg needs authored rewrites, record the cell as blocked at that leg instead of claiming a pass. Record commands and per-row evidence in this issue.",
+                "proof": "Every parity row passes for the round-tripped native package, or the cell is recorded blocked at the named leg with evidence. `node test/run-tests.mjs` passes. No package file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-NATIVE-MIXINS]. The wasm leg must not use native mixins or weaken the sandbox, and the return leg must restore explicit native trust only as recorded in the manifest.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-7",
+                "title": "Task 9.4.7: Round trip a wasm .hmod via native Horizon and back to wasm",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Convert a synthetic wasm `.hmod` to native, back to wasm, and prove the same behaviour under the oracle, building on the Subsector 9.3 conversion briefs.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[wasm]` and `[native]` tables.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build`, `check` and `wasm-std`.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "Subsector 9.3 briefs wasm to native as needing source, since a native rebuild needs Rust source while a lone `mod.wasm` only exposes sections, imports, exports and memory as observable behaviour. This leaf adds the return leg and the same-behaviour proof that 9.3 does not claim, and it must record blocked when source is absent.",
+                "onDeviceData": "A Horizon installation with prepared versions and the launcher Rust toolchain for real build checks. Pass paths through options or environment variables. Use synthetic fixtures only.",
+                "plan": "1. Take a synthetic wasm `.hmod` fixture with source available, as classified by 9.3, with its parity plan.\n2. Convert it to native deterministically in an external workspace and validate with `cargo horizon-mod check`.\n3. Convert it back to wasm deterministically, restoring `mod.wasm` and the `[wasm]` table.\n4. Compare original and round-tripped packages with the Task 9.4.1 oracle, including wasm imports and exports, then run `parity compare`.\n5. If source is absent or a leg needs authored reimplementation, record the cell as blocked at that leg instead of claiming a pass. Record commands and per-row evidence in this issue.",
+                "proof": "Every parity row passes for the round-tripped wasm package, or the cell is recorded blocked at the named leg with evidence. `node test/run-tests.mjs` passes. No package file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. The probe reads the wasm artifact as data, never executes it during inventory, and does not enable native trust silently.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-8",
+                "title": "Task 9.4.8: Round trip native crate source via a wasm .hmod and back to crate source",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Build a synthetic native crate to a wasm `.hmod` deterministically and back to crate source, proving the source and behaviour are the same under the oracle.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[native]` crate layout and `[wasm]` table.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build --wasm` and `check`.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "Native crate source is a supported input inside a native package per `src/core/hmod.mjs` and `docs/horizon.md`. Task 9.4.6 covers the package form, so this leaf covers only the component form: whether the crate source itself survives the wasm leg unchanged apart from documented canonicalisation.",
+                "onDeviceData": "A Horizon installation with prepared versions and the launcher Rust toolchain for the wasm build. Pass paths through options or environment variables. Use synthetic fixtures only.",
+                "plan": "1. Take a synthetic native crate (`Cargo.toml` plus `src/`) and its parity plan.\n2. Build it to a wasm `.hmod` deterministically in an external workspace.\n3. Recover the crate source from the wasm package deterministically. If recovery needs authored work, record the cell as blocked at that leg.\n4. Compare original and recovered source trees with the Task 9.4.1 oracle and run `parity compare` on the behaviour rows.\n5. Record commands, file-set diffs and per-row evidence in this issue.",
+                "proof": "Source trees compare equal under the oracle and every parity row passes, or the cell is recorded blocked at the named leg with evidence. `node test/run-tests.mjs` passes. No crate or package file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. Build metadata differences are canonicalised per Task 9.4.1 and are not claimed as behaviour differences.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-9",
+                "title": "Task 9.4.9: Round trip mod.wasm via a native .hmod and back to mod.wasm",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:core"],
+                "summary": "Carry a synthetic `mod.wasm` into a native `.hmod` deterministically where source allows and back to `mod.wasm`, proving the same observable wasm behaviour, or record the blocked leg.",
+                "references": [
+                  "[HORIZON-MANIFEST] `[wasm]` fields including `sha512`, `toolchain`, `linked` and `built_with`.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod build`, `check` and `wasm-std`.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison."
+                ],
+                "research": "`mod.wasm` is a supported input read as data by `src/core/wasm.mjs`. Task 9.4.7 covers the package form, so this leaf covers only the component form: sections, imports, exports and memory limits must survive the native leg, which per 9.3 needs source and cannot be rebuilt from the binary alone without authored work.",
+                "onDeviceData": "A Horizon installation with prepared versions and the launcher Rust toolchain for real build checks. Pass paths through options or environment variables. Use synthetic fixtures only.",
+                "plan": "1. Take a synthetic `mod.wasm` fixture with source available, as classified by 9.3, with its parity plan.\n2. Convert it into a native `.hmod` deterministically in an external workspace, without executing the wasm during inventory.\n3. Convert it back to `mod.wasm` deterministically.\n4. Compare original and round-tripped binaries with the Task 9.4.1 oracle over sections, imports, exports and memory, then run `parity compare`.\n5. If source is absent or a leg needs authored reimplementation, record the cell as blocked at that leg. Record commands and per-row evidence in this issue.",
+                "proof": "Wasm inventories compare equal under the oracle and every parity row passes, or the cell is recorded blocked at the named leg with evidence. `node test/run-tests.mjs` passes. No binary or package file is committed to this repository.",
+                "sourceChecks": "Checked against [HORIZON-MANIFEST] and [HORIZON-COMMANDS]. The wasm is read as data and never executed as part of the inventory, and the native leg does not silently enable native trust.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-10",
+                "title": "Task 9.4.10: Round trip the P2 AppleSkin pilot past the first pilot",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:pilots"],
+                "summary": "Apply the deterministic round-trip cells that the P2 AppleSkin pilot can reach, in its caller-supplied external workspace, and prove the same behaviour or record blocked cells.",
+                "references": [
+                  "[HORIZON-MANIFEST] package shapes for the pilot forms.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod check` as the build gate."
+                ],
+                "research": "Pilot roster in `docs/pilot-ports.md` order is P1 Shine first, then P2 AppleSkin, P3 Comforts and P4 Farmer's Delight. The maintainer excluded the first pilot from this subsector, so P2 is the first pilot used here. Pilot files and ports live in a caller-supplied workspace outside this repository per `docs/policy.md`. Which cells P2 can reach depends on its closed pilot leaves, which is why this leaf runs very late.",
+                "onDeviceData": "The P2 pilot workspace supplied by the maintainer through options or environment variables, plus a Horizon installation with prepared versions for build checks. Never record account names or absolute home paths, and never commit pilot files.",
+                "plan": "1. Confirm the P2 pilot port and parity plan exist in the external workspace and name the pilot version and licence evidence allowed.\n2. Run each Task 9.4.1 matrix cell that P2 supports, using deterministic steps only, in that workspace.\n3. Compare original and round-tripped artifacts with the oracle and `parity compare` per cell.\n4. Record per-cell PASS or blocked evidence, commands and outputs in this issue. Keep every pilot artifact outside the repository.",
+                "proof": "Every P2 cell from the matrix has PASS evidence for every parity row or an explicit blocked record. `node test/run-tests.mjs` passes. No pilot mod files, extracted assets or built packages are in this repository.",
+                "sourceChecks": "Checked against [HORIZON-PARITY] and `docs/policy.md`. No parity claim extends past rows with evidence that actually ran, and no third-party code is copied into the toolkit.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-11",
+                "title": "Task 9.4.11: Round trip the P3 Comforts pilot past the first pilot",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:pilots"],
+                "summary": "Apply the deterministic round-trip cells that the P3 Comforts pilot can reach, in its caller-supplied external workspace, and prove the same behaviour or record blocked cells.",
+                "references": [
+                  "[HORIZON-MANIFEST] package shapes for the pilot forms.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod check` as the build gate."
+                ],
+                "research": "Pilot roster in `docs/pilot-ports.md` order is P1 Shine first, then P2 AppleSkin, P3 Comforts and P4 Farmer's Delight. The maintainer excluded the first pilot from this subsector. Pilot files and ports live in a caller-supplied workspace outside this repository per `docs/policy.md`. Which cells P3 can reach depends on its closed pilot leaves, which is why this leaf runs very late.",
+                "onDeviceData": "The P3 pilot workspace supplied by the maintainer through options or environment variables, plus a Horizon installation with prepared versions for build checks. Never record account names or absolute home paths, and never commit pilot files.",
+                "plan": "1. Confirm the P3 pilot port and parity plan exist in the external workspace and name the pilot version and licence evidence allowed.\n2. Run each Task 9.4.1 matrix cell that P3 supports, using deterministic steps only, in that workspace.\n3. Compare original and round-tripped artifacts with the oracle and `parity compare` per cell.\n4. Record per-cell PASS or blocked evidence, commands and outputs in this issue. Keep every pilot artifact outside the repository.",
+                "proof": "Every P3 cell from the matrix has PASS evidence for every parity row or an explicit blocked record. `node test/run-tests.mjs` passes. No pilot mod files, extracted assets or built packages are in this repository.",
+                "sourceChecks": "Checked against [HORIZON-PARITY] and `docs/policy.md`. No parity claim extends past rows with evidence that actually ran, and no third-party code is copied into the toolkit.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-12",
+                "title": "Task 9.4.12: Round trip the P4 Farmer's Delight pilot past the first pilot",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:pilots"],
+                "summary": "Apply the deterministic round-trip cells that the P4 Farmer's Delight pilot can reach, in its caller-supplied external workspace, and prove the same behaviour or record blocked cells.",
+                "references": [
+                  "[HORIZON-MANIFEST] package shapes for the pilot forms.",
+                  "[HORIZON-PARITY] parity rows for the behaviour comparison.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod check` as the build gate."
+                ],
+                "research": "Pilot roster in `docs/pilot-ports.md` order is P1 Shine first, then P2 AppleSkin, P3 Comforts and P4 Farmer's Delight. The maintainer excluded the first pilot from this subsector. Pilot files and ports live in a caller-supplied workspace outside this repository per `docs/policy.md`. Which cells P4 can reach depends on its closed pilot leaves, which is why this leaf runs very late.",
+                "onDeviceData": "The P4 pilot workspace supplied by the maintainer through options or environment variables, plus a Horizon installation with prepared versions for build checks. Never record account names or absolute home paths, and never commit pilot files.",
+                "plan": "1. Confirm the P4 pilot port and parity plan exist in the external workspace and name the pilot version and licence evidence allowed.\n2. Run each Task 9.4.1 matrix cell that P4 supports, using deterministic steps only, in that workspace.\n3. Compare original and round-tripped artifacts with the oracle and `parity compare` per cell.\n4. Record per-cell PASS or blocked evidence, commands and outputs in this issue. Keep every pilot artifact outside the repository.",
+                "proof": "Every P4 cell from the matrix has PASS evidence for every parity row or an explicit blocked record. `node test/run-tests.mjs` passes. No pilot mod files, extracted assets or built packages are in this repository.",
+                "sourceChecks": "Checked against [HORIZON-PARITY] and `docs/policy.md`. No parity claim extends past rows with evidence that actually ran, and no third-party code is copied into the toolkit.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              },
+              {
+                "key": "task-9-4-13",
+                "title": "Task 9.4.13: Consolidate the round-trip matrix into the final evidence record",
+                "kind": "leaf",
+                "labels": ["kind:leaf", "area:parity"],
+                "summary": "Collect every cell result from Tasks 9.4.1 to 9.4.12 into one deterministic matrix record with PASS or blocked per cell and no claim past the evidence.",
+                "references": [
+                  "[HORIZON-PARITY] coverage tracking across all rows and cells.",
+                  "[HORIZON-COMMANDS] `cargo horizon-mod check` results per converted artifact."
+                ],
+                "research": "This leaf only consolidates evidence produced by the earlier leaves in this subsector. It adds no new conversion behaviour, so its record must reproduce each cell result exactly as reported, including blocked legs and canonicalisation differences.",
+                "onDeviceData": "None needed. Work from the evidence recorded in the sibling leaves.",
+                "plan": "1. Build the final matrix table from Tasks 9.4.2 to 9.4.12: one row per supported input by conversion output cell, plus the pilot rows.\n2. Mark each cell PASS only where every parity row passed under the Task 9.4.1 oracle, and blocked with its named leg and reason otherwise. Cells ruled out in Task 9.4.1 stay listed with their ruling.\n3. Record the matrix in `docs/research-notes.md` in deterministic sorted text form with no timestamps and no absolute paths.\n4. Add or update tests only if a reader or validator change is needed to reproduce a PASS cell, and run the full suite.\n5. Note any follow-up toolkit work as new issues under their owning sectors instead of widening this leaf.",
+                "proof": "The recorded matrix has a PASS or blocked ruling for every cell, reproducible from the sibling evidence. `node test/run-tests.mjs` passes. No claim in the record extends past a parity row that actually ran.",
+                "sourceChecks": "Checked against [HORIZON-PARITY]. The consolidation must not upgrade a blocked or partial cell to a pass, and must keep the deterministic-only boundary from Task 9.4.1.",
+                "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."
+              }
+            ]
           }
         ],
         "gaps": "No additional gaps beyond facts marked *(unverified)* in `docs/research-notes.md` and local tools unavailable in the Research section. If a reference, source or tool needed here cannot be obtained, record the exact gap in this issue and in `docs/research-notes.md` instead of omitting the work."

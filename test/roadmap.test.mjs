@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   flattenTree,
   indexIssuesByTitle,
+  parseRepoSlug,
   planIssueActions,
   renderBody,
   resolveLabels,
@@ -25,6 +26,16 @@ test('issue title lookup is idempotent and skips pull requests', () => {
   assert.equal(index.get('Sector 1').number, 10, 'the first issue keeps the title');
   assert.equal(index.has('A pull request'), false);
   assert.equal(index.size, 1);
+});
+
+test('repo slug parsing accepts github.com and SSH alias remotes', () => {
+  assert.equal(parseRepoSlug('git@github.com:owner/repo.git'), 'owner/repo');
+  assert.equal(parseRepoSlug('git@github-read:owner/repo.git'), 'owner/repo');
+  assert.equal(parseRepoSlug('git@github-write:owner/repo.git'), 'owner/repo');
+  assert.equal(parseRepoSlug('https://github.com/owner/repo.git'), 'owner/repo');
+  assert.equal(parseRepoSlug('ssh://git@github.com/owner/repo'), 'owner/repo');
+  assert.equal(parseRepoSlug('git@example.com:owner/repo.git'), null);
+  assert.equal(parseRepoSlug(''), null);
 });
 
 test('a second sync plans updates instead of duplicate creations', () => {
