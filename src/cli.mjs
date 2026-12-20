@@ -43,6 +43,9 @@ import {
   decompileMod,
   decompileToText,
   DECOMPILE_BACKENDS,
+  autoPortMod,
+  autoPortModpack,
+  autoPortToText,
 } from './core.mjs';
 
 const USAGE = `horizon-port - port Minecraft Java mods to Horizon (.hmod)
@@ -121,6 +124,17 @@ Commands:
       token-savings metrics. Enabled by default for permissive and copyleft
       mods (--opt-out disables); opt-in with personal-vs-public usage prompt
       and responsibility disclaimer for restrictive or unknown licences.
+  auto-port <path> --out <dir> [--modpack] [--target auto|content|native|wasm]
+            [--decompile] [--backend auto|vineflower|cfr|javap]
+            [--decompiler-jar <path>] [--remapper-jar <path>] [--mappings <path>]
+            [--include-libraries] [--usage personal|public] [--accept-responsibility]
+            [--written-permission <note>] [--skip-compile-fix] [--check-sdk]
+            [--max-iterations <n>] [--cargo <path>] [--horizon-commit <hex>]
+            [--mixins-commit <hex>] [--force] [--json]
+      Run end-to-end deterministic auto-porting (inspect, licence gate, optional
+      decompile, data migration, deep transpile, layout validation, compile-fix,
+      HANDOFF.json, parity plan and initial mechanical evidence). Pass --modpack
+      for batch carry-over of a modpack directory, .mrpack or CurseForge pack.
   help
       Show this help.
 
@@ -598,6 +612,55 @@ async function run(argv) {
     });
     if (flags.has('json')) emitJson(result);
     else process.stdout.write(transpileToText(result));
+    if (result.status === 'blocked') process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'auto-port') {
+    const { positional, values, flags } = parseOptions(rest, {
+      value: ['out', 'target', 'usage', 'written-permission', 'horizon-commit', 'mixins-commit', 'backend', 'decompiler-jar', 'remapper-jar', 'mappings', 'cargo', 'max-iterations'],
+      boolean: ['modpack', 'accept-responsibility', 'force', 'json', 'decompile', 'include-libraries', 'skip-compile-fix', 'check-sdk'],
+    });
+    const input = requireInput(positional, 'auto-port');
+    if (positional.length > 1) throw new UsageError('auto-port: expected one input path');
+    if (!values.out) throw new UsageError('auto-port: missing --out <dir>');
+    if (values.target !== undefined && !TRANSPILE_TARGETS.includes(String(values.target).trim().toLowerCase())) {
+      throw new UsageError(`auto-port: --target must be ${TRANSPILE_TARGETS.join(', ')}`);
+    }
+    if (values.backend !== undefined && !DECOMPILE_BACKENDS.includes(String(values.backend).trim().toLowerCase())) {
+      throw new UsageError(`auto-port: --backend must be ${DECOMPILE_BACKENDS.join(', ')}`);
+    }
+    if (values.usage !== undefined && !TRANSPILE_USAGES.includes(String(values.usage).trim().toLowerCase())) {
+      throw new UsageError(`auto-port: --usage must be ${TRANSPILE_USAGES.join(' or ')}`);
+    }
+    const maxIterations = values['max-iterations'] !== undefined ? Number.parseInt(values['max-iterations'], 10) : undefined;
+    if (maxIterations !== undefined && (!Number.isInteger(maxIterations) || maxIterations < 1)) {
+      throw new UsageError('auto-port: --max-iterations must be a positive integer');
+    }
+    const opts = {
+      target: values.target ?? 'auto',
+      decompile: flags.has('decompile'),
+      backend: values.backend ? String(values.backend).trim().toLowerCase() : 'auto',
+      decompilerJar: values['decompiler-jar'] ?? null,
+      remapperJar: values['remapper-jar'] ?? null,
+      mappings: values.mappings ?? null,
+      includeLibraries: flags.has('include-libraries'),
+      usage: values.usage ?? null,
+      acceptResponsibility: flags.has('accept-responsibility'),
+      writtenPermission: values['written-permission'] ?? false,
+      force: flags.has('force'),
+      horizonCommit: values['horizon-commit'] ?? null,
+      mixinsCommit: values['mixins-commit'] ?? null,
+      skipCompileFix: flags.has('skip-compile-fix'),
+      checkSdk: flags.has('check-sdk'),
+      cargoPath: values.cargo ?? undefined,
+      maxIterations,
+    };
+    const result = flags.has('modpack')
+      ? autoPortModpack(input, values.out, opts)
+      : autoPortMod(input, values.out, opts);
+    if (flags.has('json')) emitJson(result);
+    else process.stdout.write(autoPortToText(result));
     if (result.status === 'blocked') process.exitCode = 1;
     return;
   }
