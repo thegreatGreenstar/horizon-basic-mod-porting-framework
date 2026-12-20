@@ -55,6 +55,7 @@ import {
   upgradeHmodCrate,
   buildHmodModernizeHandoff,
   evaluateHmodModernizeProgress,
+  evaluateLegacyLoaderHandoffProgress,
   compareModProfiles,
   readJson,
 } from './core.mjs';
@@ -521,6 +522,19 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'legacy_loader_handoff_status',
+    description: 'Evaluate progress against a LEGACY_LOADER_HANDOFF.json bundle for a legacy-loader Horizon port workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handoffPath: { type: 'string', description: 'Path to LEGACY_LOADER_HANDOFF.json file.' },
+        workspaceDir: { type: 'string', description: 'Path to legacy-loader Horizon port workspace directory.' },
+      },
+      required: ['handoffPath', 'workspaceDir'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function asText(value) {
@@ -917,6 +931,11 @@ async function callTool(name, args = {}) {
       const handoffPath = requireString(args, 'handoffPath');
       const workspaceDir = requireString(args, 'workspaceDir');
       return asText(evaluateHmodModernizeProgress(handoffPath, workspaceDir));
+    }
+    case 'legacy_loader_handoff_status': {
+      const handoffPath = requireString(args, 'handoffPath');
+      const workspaceDir = requireString(args, 'workspaceDir');
+      return asText(evaluateLegacyLoaderHandoffProgress(handoffPath, workspaceDir));
     }
     default:
       throw new Error(`Unknown tool: ${name}`);

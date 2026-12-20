@@ -12,6 +12,8 @@ import {
   scanSource,
   readModMetadata,
   lowerLegacyLoaderMod,
+  buildLegacyLoaderHandoff,
+  evaluateLegacyLoaderHandoffProgress,
   classifyLicense,
   parseTomlLite,
   classifyMod,
@@ -923,6 +925,66 @@ test('synthetic legacy-loader fixtures and legacy .litemod/coremods modpack tria
   assert.equal(triage.byLoader['forge-legacy'], 1);
   assert.ok(typeof triage.targetVersion === 'string' && triage.targetVersion.length > 0);
   assert.ok(Object.keys(triage.byEra).length >= 1);
+});
+
+test('buildLegacyLoaderHandoff enforces clean-room gate, byte budget and fail-closed progress (#264)', (t) => {
+  // Forge coremod with ARR license in public mode: zero source slices included
+  const arrDir = tempDir(t);
+  writeFile(arrDir, 'mcmod.info', JSON.stringify([
+    { modid: 'arrcore', name: 'ARR Core', version: '1.0.0', mcversion: '1.7.10', license: 'All Rights Reserved' },
+  ]));
+  writeFile(arrDir, 'META-INF/MANIFEST.MF', 'FMLCorePlugin: com.example.CorePlugin\n');
+  const arrIns = inspectMod(arrDir);
+  const arrHandoff = buildLegacyLoaderHandoff(arrIns, { modId: 'arrcore', targetVersion: '26.3', eolPolicy: 'replace-eol', portingNotes: [] });
+  assert.equal(arrHandoff.cleanRoomOnly, true);
+  assert.equal(arrHandoff.sourceSlicesIncluded, false);
+  assert.ok(arrHandoff.items.some((i) => i.bucket === 'coremod-asm' && !('sourceRef' in i)));
+  assert.ok(arrHandoff.items.some((i) => i.bucket === 'clean-room-black-box'));
+
+  // Base-edit jar without vs with user-supplied vanilla JAR
+  const beDir = tempDir(t);
+  fs.writeFileSync(path.join(beDir, 'ab.class'), buildSyntheticAnnotatedClass({ major: 49, thisClass: 'ab', superClass: 'java/lang/Object' }));
+  const beIns = inspectMod(beDir);
+  const beNoVanilla = buildLegacyLoaderHandoff(beIns, {});
+  assert.ok(beNoVanilla.items.find((i) => i.bucket === 'base-edit-jar').directive.includes('No matching vanilla JAR'));
+  const beWithVanilla = buildLegacyLoaderHandoff(beIns, {}, { vanillaJarSupplied: true });
+  assert.ok(beWithVanilla.items.find((i) => i.bucket === 'base-edit-jar').directive.includes('user-supplied local vanilla JAR'));
+
+  // Paper NMS + Vault handoff buckets server-ecosystem and enforces byte budget truncation
+  const bkIns = {
+    metadata: { id: 'bk', loader: 'paper', license: 'MIT', coreMods: [], classTransformers: [] },
+  };
+  const bkLower = {
+    modId: 'bk',
+    targetVersion: '26.3',
+    eolPolicy: 'replace-eol',
+    paperHookMatches: [{ name: 'animal_tame' }],
+    portingNotes: [
+      'Permission/economy plugin integration (Vault/LuckPerms) has no 1:1 Horizon counterpart and requires manual redesign.',
+      'CraftBukkit/NMS internal access flagged as jvm-internals; rewrite against Horizon server APIs.',
+    ],
+  };
+  const bkFull = buildLegacyLoaderHandoff(bkIns, bkLower);
+  assert.equal(bkFull.sourceSlicesIncluded, true);
+  assert.equal(bkFull.items.filter((i) => i.bucket === 'server-ecosystem').length, 2);
+  const bkTight = buildLegacyLoaderHandoff(bkIns, bkLower, { maxBytes: 420 });
+  assert.equal(bkTight.truncated, true);
+  assert.ok(bkTight.droppedItemsCount > 0);
+
+  // Progress evaluation stays fail-closed (parityAchieved: false)
+  const ws = tempDir(t);
+  writeFile(ws, 'horizon-mod.toml', 'id = "bk"\nversion = "0.1.0"\napi = "0.2"\n');
+  const handoffPath = path.join(ws, 'LEGACY_LOADER_HANDOFF.json');
+  fs.writeFileSync(handoffPath, `${JSON.stringify(bkFull, null, 2)}\n`);
+  const before = evaluateLegacyLoaderHandoffProgress(handoffPath, ws);
+  assert.equal(before.layoutValid, true);
+  assert.equal(before.remainingItemsCount, 2);
+  assert.equal(before.parityAchieved, false);
+  writeFile(ws, 'LEGACY_HANDOFF_STATUS.json', JSON.stringify({ resolvedIds: [bkFull.items[0].id] }));
+  const after = evaluateLegacyLoaderHandoffProgress(handoffPath, ws);
+  assert.equal(after.resolvedItemsCount, 1);
+  assert.equal(after.remainingItemsCount, 1);
+  assert.equal(after.parityAchieved, false);
 });
 
 test('readModMetadata merges every manifest in a hybrid jar', () => {
