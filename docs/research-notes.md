@@ -661,3 +661,29 @@ versions, currently 26.3):
 - Subsector 1C (#231 / #339): #232 (#337) `upgrade-mc` CLI, `upgrade_mc` MCP,
   `era-delta` parity rows, and skill updates; #262 (#338) token-budgeted
   `UPGRADE_HANDOFF.json` and gap-closure evaluation.
+
+## Subsector 2A: Horizon Surface Diffing and Modernization Analysis (#234)
+
+Leaves implemented in this subsector:
+
+- #235 (#344): added `[HORIZON-SDK-SURFACE]`, `[HORIZON-NATIVE-CHECK]`,
+  `[HORIZON-NATIVE-REBUILDS]`, `[HORIZON-MODPROFILE]`, and `[HORIZON-WASM-MODS]`
+  to `docs/refs.md` and `docs/horizon.md`; implemented
+  `src/core/hmod-upgrade-audit.mjs` (`diffHorizonSurfaces()`,
+  `runHorizonSurfaceCommand()`, `auditHmodUpgrade()`), preserving exact `fits`
+  exit codes (`0` fits, `1` does not fit, `2` cannot judge) and resolving target
+  Horizon versions via `resolveTargetVersion()`.
+- #236 (#345): implemented `src/core/hmod-modernize-rules.mjs`
+  (`MODERNIZE_RULE_CATALOG`, `parseModProfile()`, `analyzeHmodModernization()`)
+  for `[[native.mixin]]` replacement discovery, tick-loop polling and
+  `bulk-block-edits` detection, hot-path allocation checks, deprecated surface
+  references, Wasm `Wire` batching candidates, and `/modprofile` Marker Table
+  ranking.
+
+Open gaps preserved:
+
+- Exact internal JSON field names of `surface.json`, `uses.json`, and
+  `/modprofile` output beyond the documented fields remain *(unverified)* and
+  fail closed on unknown schema versions or malformed tables.
+- Full Rust macro expansion is out of scope for pure-JS scanning, so
+  `macro_rules!` definitions emit `AUDIT_MACRO_HIDDEN_USAGE`.
