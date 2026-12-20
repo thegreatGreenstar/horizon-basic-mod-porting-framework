@@ -7513,6 +7513,23 @@ test('parseMcfunction, migrateMcfunction, and auditDataPackFunctions handle cont
   assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'tags', 'function', 'load.json')));
 });
 
+test('triageModpack detects and summarizes bundled datapacks/ deterministically (#221)', (t) => {
+  const dir = tempDir(t);
+  const dpDir = path.join(dir, 'overrides', 'datapacks', 'sample-dp');
+  fs.mkdirSync(path.join(dpDir, 'data', 'demo', 'recipe'), { recursive: true });
+  fs.writeFileSync(path.join(dpDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 121, description: 'Bundled DP' } }));
+  fs.writeFileSync(path.join(dpDir, 'data', 'demo', 'recipe', 'r.json'), '{}');
+
+  const first = triageModpack(dir);
+  const second = triageModpack(dir);
+  assert.deepEqual(first, second);
+  assert.equal(first.datapacks.length, 1);
+  assert.equal(first.datapacks[0].path, 'overrides/datapacks/sample-dp');
+  assert.equal(first.datapacks[0].status, 'inspected');
+  assert.equal(first.datapacks[0].packFormat, 121);
+  assert.equal(first.datapacks[0].verdict, 'Works');
+});
+
 
 
 
