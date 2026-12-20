@@ -1038,3 +1038,14 @@ Non-replaceable host-only capabilities preserved:
   type-checking/SPIR-V optimization (`naga`, `glslangValidator`, `spirv-cross`,
   `horizon-shader`), and compiler-grade AST recovery (`tree-sitter`) remain
   optional external oracles.
+
+## Phase 5 Roadmap Summary (#295)
+
+Both Phase 5 epics under roadmap `#295` are now implemented across PR stacks:
+
+- Phase 5.1 (`#296`, merged): zero-dependency fallbacks and graceful
+  degradation across all pipelines (`#300` through `#304`, PRs `#380` through
+  `#385`).
+- Phase 5.2 (`#297`): pure-Node deterministic in-project implementations and
+  optional oracle validation harnesses (`#305` through `#310`, PRs `#387`
+  through `#393`).
