@@ -994,3 +994,47 @@ Open gaps preserved:
 - Pure-JS method-body recovery, mapping parsers, expanded AST grammars, GLSL/WGSL
   static validation, and external oracle comparisons remain scoped to Phase 5.2
   (`#297`).
+
+## Phase 5.2 In-Project Replacements and Oracle-Validated Optional Dependencies Epic (#297)
+
+Stack summary (pure-Node deterministic in-project implementations with optional
+external oracle harnesses that skip cleanly when absent):
+
+- #305 (#387): added `CLASSFILE_DISASM_SCHEMA_VERSION`, `parseClassDisassembly()`,
+  and `renderJavaStubFromClass()` in `src/core/classfile.mjs` to recover access
+  flags, interfaces, `SourceFile`, `Signature`, annotations, and `Code` attribute
+  references while flagging unsupported opcodes (`invokedynamic`, `tableswitch`,
+  `lookupswitch`, `wide`, `jsr`, `ret`, `exception-handlers`), plus
+  `test/oracle-classfile.test.mjs` with an optional `javac`/`javap` oracle test.
+- #306 (#388): added `remapJvmDescriptor()` and `remapClassBuffer()` in
+  `src/core/mappings-parser.mjs` to rewrite `.class` constant-pool entries
+  deterministically without a JVM while failing closed on ambiguous collisions
+  and shared `CONSTANT_Utf8` slots, plus `test/oracle-remap.test.mjs` covering
+  Tiny v1/v2, SRG, TSRG, ProGuard, MCP CSV, and optional external remapper JARs.
+- #307 (#389): added `src/core/ast-extra.mjs` (`parseKotlinAst()`,
+  `parseRustAst()`, `parseGlslAst()`, `compareWithTreeSitterOracle()`) with
+  comment/string stripping, sorted deterministic outputs, and explicit
+  unsupported-syntax diagnostics, plus `test/oracle-ast.test.mjs`.
+- #308 (#390): added `src/core/shader-validate.mjs` (`validateWgslStatic()`,
+  `validateGlslStatic()`, `probeShaderOracles()`) checking delimiters, entry
+  points, `@workgroup_size`, duplicate bindings/locations, and `#version`,
+  labelled `verification: 'static-only'`, plus `test/oracle-shader.test.mjs`
+  verified live against `glslangValidator`.
+- #309 (#391): added `readPngInfo()` in `src/core/resourcepack.mjs` decoding
+  PNG `width`, `height`, `bitDepth`, `colorType`, `colorTypeName`, and
+  `interlace`, plus `test/oracle-media.test.mjs` verified live against `ffprobe`
+  on synthetic PNGs (with optional `ffmpeg`/`libvorbis` Ogg Vorbis comparison).
+- #310 (#392): added `test/oracle-toolchain.test.mjs` comparing pure-Node
+  `materialize()` byte-for-byte against `unzip` on
+  `test/fixtures/samplecraft-1.2.3.jar`, testing zero-tool `.hmod`, WASM, and
+  `surface.json` checks, and documenting the oracle suite in `docs/testing.md`.
+
+Non-replaceable host-only capabilities preserved:
+
+- Native Rust compilation (`cargo`, `rustc`, `cargo horizon-mod`) and live
+  Horizon game execution (`horizon-client`, `horizon-server`) remain optional
+  host capabilities.
+- Full obfuscated bytecode decompilation (`Vineflower`, `CFR`), full GPU shader
+  type-checking/SPIR-V optimization (`naga`, `glslangValidator`, `spirv-cross`,
+  `horizon-shader`), and compiler-grade AST recovery (`tree-sitter`) remain
+  optional external oracles.
