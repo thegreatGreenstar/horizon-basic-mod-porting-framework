@@ -273,6 +273,7 @@ export function probeHorizonEnv(options = {}) {
     { name: 'naga', args: ['--version'], purpose: 'optional GLSL/SPIR-V to WGSL validator and translator' },
     { name: 'glslangValidator', args: ['--version'], purpose: 'optional Khronos GLSL validator and SPIR-V compiler' },
     { name: 'spirv-cross', args: ['--version'], purpose: 'optional SPIR-V cross-compiler and reflection tool' },
+    { name: 'horizon-port-pack-cli', args: ['--version'], purpose: 'optional Horizon data pack 26.2 to 26.3 upgrader CLI' },
   ];
   const tools = toolDefs.map((def) => {
     const foundPath = executableOnPath(def.name, env);
@@ -522,6 +523,13 @@ export function probeHorizonEnv(options = {}) {
     glslangValidator: probeOptionalBinary(options.glslangValidatorBin, env.HORIZON_GLSLANG_BIN, byName.glslangValidator),
     spirvCross: probeOptionalBinary(options.spirvCrossBin, env.HORIZON_SPIRV_CROSS_BIN, byName['spirv-cross']),
   };
+  const datapackTools = {
+    horizonPortPackCli: probeOptionalBinary(
+      options.horizonPortPackCliBin,
+      env.HORIZON_PORT_PACK_CLI_BIN,
+      byName['horizon-port-pack-cli'],
+    ),
+  };
 
   return {
     schemaVersion: ENV_PROBE_SCHEMA_VERSION,
@@ -540,6 +548,7 @@ export function probeHorizonEnv(options = {}) {
     decompile,
     parsers,
     shaderTools,
+    datapackTools,
     paths,
     readiness,
     summary: {
@@ -646,6 +655,13 @@ export function probeHorizonEnvToText(probe) {
   if (probe.shaderTools) {
     lines.push('', 'Shader tools:');
     for (const [key, entry] of Object.entries(probe.shaderTools)) {
+      const label = entry?.label ? ` (${entry.label}${entry.version ? `; version=${entry.version}` : ''})` : '';
+      lines.push(`- ${key}: ${entry?.available ? 'available' : 'unavailable'}${label}`);
+    }
+  }
+  if (probe.datapackTools) {
+    lines.push('', 'Data pack tools:');
+    for (const [key, entry] of Object.entries(probe.datapackTools)) {
       const label = entry?.label ? ` (${entry.label}${entry.version ? `; version=${entry.version}` : ''})` : '';
       lines.push(`- ${key}: ${entry?.available ? 'available' : 'unavailable'}${label}`);
     }
