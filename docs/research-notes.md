@@ -608,3 +608,22 @@ Completed in #330 (#225) and #331 (#226):
   with explicit collision diagnostics and provenance tags.
 - Extended `probeHorizonEnv()` and `remapModJar()` for optional
   `HORIZON_SPECIALSOURCE_JAR` and `HORIZON_MAPPINGS_PATH`.
+
+## Multi-Version Subsector 1B (#227)
+
+Completed in #333 (#228), #334 (#229), and #335 (#230):
+
+- Added `src/core/mc-upgrade-ids.mjs` with pre-1.13 Flattening tables,
+  1.13-1.20.6 block/item/entity/biome renames, `OreDictionary` to
+  `c:`/`minecraft:` tag mapping, wildcard `32767` warnings, and custom ID
+  overrides without guessing unknown numeric IDs.
+- Added `src/core/mc-upgrade-data.mjs` converting pre-1.20.5 item NBT to typed
+  Data Components (preserving custom keys in `minecraft:custom_data`),
+  upgrading legacy recipes (`result.item`/`data`/`nbt`/`forge:ore_dict`) and
+  loot tables (`set_nbt` -> `set_components`), and converting `.lang` files to
+  UTF-8 `.json` with overwrite/containment guards.
+- Added `src/core/mc-upgrade-api.mjs` normalizing legacy 1.7.10-1.20.6
+  Java/Kotlin imports and types toward Horizon/26.3 equivalents and flagging
+  non-mechanical deltas (`opengl-immediate-mode`, `legacy-int-coords`,
+  `null-itemstack`, `game-registry-call`, `registry-event`, `forge-config`,
+  `fml-lifecycle`).
