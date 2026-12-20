@@ -65,3 +65,4 @@ export { LEGACY_AUX_SCHEMA_VERSION, LEGACY_AUX_KIND, convertLegacySchematicToStr
 export { LEGACY_SHADERPACK_SCHEMA_VERSION, LEGACY_SHADERPACK_KIND, detectLegacyShaderPack, modernizeLegacyGlsl120, upgradeLegacyBlockProperties, upgradeLegacyShaderPack } from './core/legacy-shaderpack.mjs';
 export { LEGACY_PACK_DISPATCH_SCHEMA_VERSION, LEGACY_PACK_KINDS, detectLegacyPackKind, createLegacyPackParityPlan, upgradeLegacyPack } from './core/legacy-pack-dispatch.mjs';
 export { LEGACY_PACK_HANDOFF_SCHEMA_VERSION, LEGACY_PACK_HANDOFF_KIND, DEFAULT_LEGACY_PACK_HANDOFF_BYTE_BUDGET, buildLegacyPackHandoff, evaluateLegacyPackHandoffProgress } from './core/legacy-pack-handoff.mjs';
+export { LEGACY_SHADER_HANDOFF_SCHEMA_VERSION, LEGACY_SHADER_HANDOFF_KIND, DEFAULT_LEGACY_SHADER_HANDOFF_BYTE_BUDGET, buildLegacyShaderHandoff, evaluateLegacyShaderHandoffProgress } from './core/legacy-shader-handoff.mjs';

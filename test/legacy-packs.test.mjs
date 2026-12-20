@@ -33,6 +33,8 @@ import {
   createLegacyPackParityPlan,
   buildLegacyPackHandoff,
   evaluateLegacyPackHandoffProgress,
+  buildLegacyShaderHandoff,
+  evaluateLegacyShaderHandoffProgress,
 } from '../src/core.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -633,6 +635,48 @@ test('buildLegacyPackHandoff and evaluateLegacyPackHandoffProgress track only un
       resolvedIds: handoff.items.map((i) => i.id),
     }));
     const after = evaluateLegacyPackHandoffProgress(handoffPath, dir);
+    assert.equal(after.remainingItemsCount, 0);
+    assert.equal(after.parityAchieved, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildLegacyShaderHandoff and evaluateLegacyShaderHandoffProgress track deferred passes and diagnostics (#266)', () => {
+  const dir = makeTempDir();
+  try {
+    const handoff = buildLegacyShaderHandoff(
+      {
+        targetResolution: { target: '26.3' },
+        directives: { 'shaders/composite.fsh': { drawBuffers: '012' } },
+        advisories: [
+          'Uses legacy gl_Fog state; replace with explicit fog uniforms.',
+          'Upgraded retired Horizon Shader API 0.1 to 0.2: review sRGB-to-linear light conversions.',
+        ],
+      },
+      {
+        diagnostics: [{ file: 'shaders/composite.fsh', line: 12, col: 4, message: 'unknown identifier foo' }],
+      },
+    );
+    assert.equal(handoff.remainingItemsCount, 4);
+    assert.equal(handoff.targetApi, '0.2');
+    const buckets = new Set(handoff.items.map((i) => i.bucket));
+    assert.equal(buckets.has('deferred-pipeline'), true);
+    assert.equal(buckets.has('fixed-function-state'), true);
+    assert.equal(buckets.has('color-space'), true);
+    assert.equal(buckets.has('compiler-diagnostic'), true);
+
+    const handoffPath = path.join(dir, 'LEGACY_SHADER_HANDOFF.json');
+    fs.writeFileSync(handoffPath, JSON.stringify(handoff, null, 2));
+
+    const before = evaluateLegacyShaderHandoffProgress(handoffPath, dir);
+    assert.equal(before.remainingItemsCount, 4);
+    assert.equal(before.parityAchieved, false);
+
+    fs.writeFileSync(path.join(dir, 'SHADER_HANDOFF_RESOLVED.json'), JSON.stringify({
+      resolvedIds: handoff.items.map((i) => i.id),
+    }));
+    const after = evaluateLegacyShaderHandoffProgress(handoffPath, dir);
     assert.equal(after.remainingItemsCount, 0);
     assert.equal(after.parityAchieved, true);
   } finally {
