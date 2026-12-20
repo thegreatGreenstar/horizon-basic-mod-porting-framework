@@ -881,3 +881,30 @@ upgraders under the default `replace-eol` policy and fail-closed
 - Interlaced (Adam7) and non-8-bit PNGs fail closed with explicit diagnostics.
 - 1.15 double-chest and shulker UV inversion and custom nine-slice
   `.png.mcmeta` GUI metadata require in-game visual verification.
+
+## Historical Data Pack, Pre-1.13 Functions & Auxiliary Converters (Subsector #256)
+
+Completed deterministic data pack, NBT `.schematic`, and declarative script
+converters under the default `replace-eol` policy:
+
+- Leaf #257 (#370): `src/core/legacy-datapack.mjs`
+  (`upgradeLegacyMcfunctionLine()`, `upgradeLegacyDataPack()`) for pre-1.13
+  world data and 1.13-1.20.6 data packs. Rewrites `/execute`, `detect`,
+  `/testfor`, `/testforblock`, `/replaceitem`, numeric block/item IDs, and
+  `item{NBT}` / `grass` syntax, upgrades `set_nbt` loot functions to
+  `set_components`, moves plural folders to singular target layouts, comments
+  unsupported `/stats` commands with warnings, and flags pre-1.18
+  `noise_settings` lacking `noise_router`.
+- Leaf #258 (#371): `src/core/nbt.mjs` bounded pure-JS big-endian NBT codec
+  (Tags 0-12, optional gzip via `node:zlib` with `maxOutputLength` cap) and
+  `src/core/legacy-aux-packs.mjs` (`convertLegacySchematicToStructureNbt()`,
+  `extractCraftTweakerRecipes()`, `extractKubeJsRecipes()`). Converts legacy
+  `.schematic` arrays to modern structure `.nbt` palettes and extracts
+  declarative `.zs` and KubeJS recipes/tags strictly as static data without
+  executing script inputs.
+
+### Open gaps
+
+- Imperative `.zs`/KubeJS statements, pre-1.18 custom `noise_settings`,
+  `/stats` commands, and legacy `.schematic` `TileEntities` are flagged for
+  AI-agent gap-closing handoff in subsector #259.
