@@ -233,7 +233,7 @@ test('scripted MCP handshake, tool discovery and tool calls', async (t) => {
 
   const listed = await server.request('tools/list', {});
   const names = listed.result.tools.map((tool) => tool.name);
-  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack']);
+  assert.deepEqual(names, ['inspect', 'classify', 'report', 'extract', 'parity', 'search', 'env', 'build', 'launcher', 'validate-layout', 'inspect-wasm', 'triage-modpack', 'scaffold', 'migrate-data', 'decompile', 'transpile', 'auto_port', 'shader', 'resourcepack', 'datapack']);
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.ok(tool.description.length > 10);
@@ -917,4 +917,47 @@ test('MCP resourcepack tool deep-equals CLI --json output across inspect, valida
 test('startServer fails fast when test context t is omitted', () => {
   assert.throws(() => startServer(), TypeError);
   assert.throws(() => startServer(null), TypeError);
+});
+
+test('MCP datapack tool matches CLI JSON output for inspect, upgrade, package, and parity (#221)', async (t) => {
+  const server = startServer(t);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-dp-mcp-'));
+  try {
+    const dpFixture = path.join(ROOT, 'test', 'fixtures', 'datapacks', 'legacy-26-2');
+    const mcpJson = async (args) => {
+      const resp = await server.request('tools/call', { name: 'datapack', arguments: args });
+      assert.ok(!resp.result.isError, resp.result.content[0].text);
+      return JSON.parse(resp.result.content[0].text);
+    };
+
+    assert.deepEqual(
+      await mcpJson({ action: 'inspect', input: dpFixture }),
+      runCliJson(['datapack', 'inspect', dpFixture, '--json']),
+    );
+    assert.deepEqual(
+      await mcpJson({ action: 'parity', input: dpFixture }),
+      runCliJson(['datapack', 'parity', dpFixture, '--json']),
+    );
+
+    const outMcp = path.join(temp, 'up-mcp');
+    const outCli = path.join(temp, 'up-cli');
+    assert.deepEqual(
+      await mcpJson({ action: 'upgrade', input: dpFixture, out: outMcp }),
+      runCliJson(['datapack', 'upgrade', dpFixture, '--out', outCli, '--json']),
+    );
+
+    const pkgMcp = path.join(temp, 'pkg-mcp');
+    const pkgCli = path.join(temp, 'pkg-cli');
+    assert.deepEqual(
+      await mcpJson({ action: 'package', input: outMcp, out: pkgMcp }),
+      runCliJson(['datapack', 'package', outCli, '--out', pkgCli, '--json']),
+    );
+
+    const exitCode = await server.close();
+    assert.equal(exitCode, 0);
+    assert.equal(server.stderr, '');
+    assertJsonRpcOnly(server);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

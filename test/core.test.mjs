@@ -49,6 +49,32 @@ import {
   SEARCH_KIND,
   probeHorizonEnv,
   probeHorizonEnvToText,
+  DATAPACK_SCHEMA_VERSION,
+  DATAPACK_INSPECTION_KIND,
+  DATAPACK_CLASSIFICATION_KIND,
+  DATAPACK_CLI_KIND,
+  DATAPACK_TARGET_PACK_FORMAT,
+  inspectDataPack,
+  classifyDataPack,
+  runHorizonDatapackUpgrade,
+  DATAPACK_UPGRADE_KIND,
+  upgradePackMcmetaJson,
+  upgradeNoiseJson,
+  upgradeDensityFunctionJson,
+  upgradeNoiseSettingsJson,
+  upgradeBlockStateJson,
+  upgradeCarverJson,
+  upgradeFeatureJson,
+  upgradePlacedFeatureJson,
+  upgradeBiomeJson,
+  upgradeStructureJson,
+  upgradeDimensionTypeJson,
+  renderDatapackUpgradeMarkdown,
+  upgradeDataPack,
+  MCFUNCTION_AUDIT_KIND,
+  parseMcfunction,
+  migrateMcfunction,
+  auditDataPackFunctions,
   resolveDataHome,
   runHorizonModCommand,
   runHorizonLauncherCommand,
@@ -2550,8 +2576,10 @@ test('probeHorizonEnv keeps the documented schema 1 contract', (t) => {
   assert.equal(probe.schemaVersion, 1);
   assert.equal(probe.kind, 'horizon-port-env-probe');
   assert.deepEqual(Object.keys(probe).sort(), [
-    'cargoHorizonMod', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
+    'cargoHorizonMod', 'datapackTools', 'decompile', 'horizon', 'kind', 'parsers', 'paths', 'platform', 'readiness', 'schemaVersion', 'shaderTools', 'summary', 'tools',
   ]);
+  assert.deepEqual(Object.keys(probe.datapackTools).sort(), ['horizonPortPackCli']);
+  assert.deepEqual(Object.keys(probe.datapackTools.horizonPortPackCli).sort(), ['available', 'configured', 'label', 'version']);
   assert.deepEqual(Object.keys(probe.shaderTools).sort(), [
     'glslangValidator', 'horizonShader', 'naga', 'spirvCross',
   ]);
@@ -7084,6 +7112,451 @@ test('triageModpack detects and summarizes bundled resourcepacks/ deterministica
   assert.equal(first.resourcepacks[0].verdict, 'Works');
 });
 
+test('inspectDataPack and classifyDataPack handle 26.2, 26.3, zip, world_preset, plural dirs, and licences (#216)', (t) => {
+  const dir = tempDir(t);
+
+  // Standalone 26.3-ready data pack
+  const readyDir = path.join(dir, 'ready-pack');
+  fs.mkdirSync(path.join(readyDir, 'data', 'sample', 'recipe'), { recursive: true });
+  fs.writeFileSync(path.join(readyDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: DATAPACK_TARGET_PACK_FORMAT, description: 'Ready' } }));
+  fs.writeFileSync(path.join(readyDir, 'LICENSE'), 'MIT License\nPermission is hereby granted, free of charge');
+  fs.writeFileSync(path.join(readyDir, 'data', 'sample', 'recipe', 'test.json'), '{}');
+
+  const readyInfo1 = inspectDataPack(readyDir);
+  const readyInfo2 = inspectDataPack(readyDir);
+  assert.deepEqual(readyInfo1, readyInfo2);
+  assert.equal(readyInfo1.schemaVersion, DATAPACK_SCHEMA_VERSION);
+  assert.equal(readyInfo1.kind, DATAPACK_INSPECTION_KIND);
+  assert.equal(readyInfo1.isStandaloneDataPack, true);
+  assert.equal(readyInfo1.schemaEra, '26.3');
+  assert.equal(readyInfo1.needsWorldgenUpgrade, false);
+  assert.equal(readyInfo1.license.tier, 'permissive');
+  const readyClass = classifyDataPack(readyInfo1);
+  assert.equal(readyClass.kind, DATAPACK_CLASSIFICATION_KIND);
+  assert.equal(readyClass.label, 'Works');
+
+  // Standalone 26.2 data pack with worldgen, world_preset, plural dirs, mcfunction, and no license
+  const legacyDir = path.join(dir, 'legacy-pack');
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'noise'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'configured_feature'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'world_preset'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'recipes'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'functions'), { recursive: true });
+  fs.mkdirSync(path.join(legacyDir, 'data', 'demo', 'tags', 'blocks'), { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61, description: 'Legacy' } }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'noise', 'n.json'), JSON.stringify({ firstOctave: -6, amplitudes: [1, 1] }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'configured_feature', 'f.json'), JSON.stringify({ type: 'minecraft:simple_block', config: {} }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'worldgen', 'world_preset', 'p.json'), JSON.stringify({ dimensions: {} }));
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'recipes', 'r.json'), '{}');
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'functions', 'tick.mcfunction'), 'say hi\n');
+  fs.writeFileSync(path.join(legacyDir, 'data', 'demo', 'tags', 'blocks', 'b.json'), '{"values":[]}');
+
+  const legacyInfo = inspectDataPack(legacyDir);
+  assert.equal(legacyInfo.schemaEra, '26.2-or-earlier');
+  assert.equal(legacyInfo.needsWorldgenUpgrade, true);
+  assert.equal(legacyInfo.license.tier, 'unknown');
+  assert.deepEqual(legacyInfo.worldPresets, ['data/demo/worldgen/world_preset/p.json']);
+  assert.ok(legacyInfo.worldgenRenamesNeeded.includes('configured_feature -> feature'));
+  assert.ok(legacyInfo.pluralRenamesNeeded.includes('recipes -> recipe'));
+  assert.ok(legacyInfo.pluralRenamesNeeded.includes('functions -> function'));
+  assert.ok(legacyInfo.pluralRenamesNeeded.includes('tags/blocks -> tags/block'));
+  assert.deepEqual(legacyInfo.mcfunctions, ['data/demo/functions/tick.mcfunction']);
+  const legacyClass = classifyDataPack(legacyInfo);
+  assert.equal(legacyClass.label, 'Partly');
+
+  // Zip archive inspection
+  const zipPath = path.join(dir, 'sample-dp.zip');
+  makeZip(zipPath, [
+    { name: 'pack.mcmeta', data: Buffer.from(JSON.stringify({ pack: { pack_format: 121, description: 'Zip DP' } })) },
+    { name: 'LICENSE', data: Buffer.from('All Rights Reserved') },
+    { name: 'data/zpack/recipe/item.json', data: Buffer.from('{}') },
+  ]);
+  const zipInfo = inspectDataPack(zipPath);
+  assert.equal(zipInfo.source.type, 'zip');
+  assert.equal(zipInfo.license.tier, 'all-rights-reserved');
+  assert.deepEqual(zipInfo.namespaces, ['zpack']);
+
+  // Missing pack.mcmeta -> Doesn't-run
+  const emptyDir = path.join(dir, 'empty-pack');
+  fs.mkdirSync(emptyDir);
+  const emptyInfo = inspectDataPack(emptyDir);
+  assert.equal(classifyDataPack(emptyInfo).label, "Doesn't-run");
+});
+
+test('probeHorizonEnv and runHorizonDatapackUpgrade handle horizon-port-pack-cli blocked, passed, and failed (#216)', (t) => {
+  const dir = tempDir(t);
+  const inputDir = path.join(dir, 'in-dp');
+  const outDir = path.join(dir, 'out-dp');
+  fs.mkdirSync(inputDir);
+
+  // Blocked when missing
+  const blocked = runHorizonDatapackUpgrade(inputDir, outDir, { env: { PATH: '' } });
+  assert.equal(blocked.kind, DATAPACK_CLI_KIND);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.binary, null);
+
+  if (process.platform !== 'win32') {
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const okBin = path.join(binDir, 'horizon-port-pack-cli');
+    fs.writeFileSync(okBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "horizon-port-pack-cli 0.1.0"; exit 0; fi\necho "upgraded $2 to $4"\nexit 0\n');
+    fs.chmodSync(okBin, 0o755);
+
+    const probe = probeHorizonEnv({ env: { PATH: binDir, HOME: dir } });
+    assert.equal(probe.datapackTools.horizonPortPackCli.available, true);
+    assert.equal(probe.datapackTools.horizonPortPackCli.version, 'horizon-port-pack-cli 0.1.0');
+
+    const passed = runHorizonDatapackUpgrade(inputDir, outDir, { binary: okBin });
+    assert.equal(passed.status, 'passed');
+    assert.equal(passed.exitCode, 0);
+    assert.ok(!passed.stdout.includes(inputDir));
+    assert.ok(passed.stdout.includes('<input>'));
+    assert.ok(passed.stdout.includes('<out>'));
+
+    const failBin = path.join(binDir, 'horizon-port-pack-cli-fail');
+    fs.writeFileSync(failBin, '#!/bin/sh\necho "bad input" >&2\nexit 2\n');
+    fs.chmodSync(failBin, 0o755);
+    const failed = runHorizonDatapackUpgrade(inputDir, outDir, { binary: failBin });
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.exitCode, 2);
+  }
+});
+
+test('upgradeNoiseJson converts NormalNoise parity math and flags >32 octaves and negative amplitudes (#217)', () => {
+  const res = upgradeNoiseJson({ firstOctave: -6, amplitudes: [1.0, 0.5, 0.25] });
+  assert.equal(res.status, 'rewritten');
+  assert.equal(res.value.base_octave, -6);
+  assert.equal(res.value.octave_count, 3);
+  const expectedDev = 0.1 * (1 + 1 / 3);
+  const valueFactor = (1 / 6) / expectedDev;
+  assert.ok(Math.abs(res.value.base_amplitude - valueFactor * 1.0) < 1e-12);
+  assert.deepEqual(res.value.amplitude_modifiers, [1.0, 0.5, 0.25]);
+  // Invariant: base_amplitude * modifier[i] == valueFactor * amplitudes[i]
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(Math.abs(res.value.base_amplitude * res.value.amplitude_modifiers[i] - valueFactor * [1.0, 0.5, 0.25][i]) < 1e-12);
+  }
+
+  const tooMany = upgradeNoiseJson({ firstOctave: -4, amplitudes: new Array(33).fill(1) });
+  assert.equal(tooMany.status, 'notFaithful');
+  assert.ok(tooMany.notFaithful.some((m) => m.includes('32-octave')));
+
+  const neg = upgradeNoiseJson({ firstOctave: -4, amplitudes: [1, -0.5] });
+  assert.equal(neg.status, 'notFaithful');
+  assert.ok(neg.notFaithful.some((m) => m.includes('negative amplitude')));
+
+  const already = upgradeNoiseJson(res.value);
+  assert.equal(already.status, 'leftAsIs');
+});
+
+test('upgradeDensityFunctionJson handles all 26.2 -> 26.3 density rewrites and notFaithful cases (#217)', () => {
+  assert.equal(upgradeDensityFunctionJson({ type: 'minecraft:constant', argument: 0.5 }).value, 0.5);
+  assert.equal(upgradeDensityFunctionJson({ type: 'minecraft:end_islands' }).value.type, 'minecraft:end_outer_islands');
+
+  const inv = upgradeDensityFunctionJson({ type: 'minecraft:invert', argument: { type: 'minecraft:constant', argument: 2 } });
+  assert.deepEqual(inv.value, { type: 'minecraft:reciprocal', input: 2 });
+
+  const add = upgradeDensityFunctionJson({
+    type: 'minecraft:add',
+    argument1: { type: 'minecraft:constant', argument: 1 },
+    argument2: { type: 'minecraft:constant', argument: 2 },
+  });
+  assert.deepEqual(add.value, { type: 'minecraft:add', left: 1, right: 2 });
+
+  const badGrad = upgradeDensityFunctionJson({
+    type: 'minecraft:y_clamped_gradient',
+    from_y: 64,
+    to_y: 64,
+    from_value: 0,
+    to_value: 1,
+  });
+  assert.equal(badGrad.status, 'notFaithful');
+  assert.equal(badGrad.value.type, 'minecraft:gradient');
+  assert.equal(badGrad.value.axis, 'y');
+
+  const shifted = upgradeDensityFunctionJson({
+    type: 'minecraft:shifted_noise',
+    noise: 'minecraft:temperature',
+    xz_scale: 0.25,
+    y_scale: 0,
+    shift_x: { type: 'minecraft:shift_a', argument: 'minecraft:offset' },
+    shift_y: 0,
+    shift_z: { type: 'minecraft:shift_b', argument: 'minecraft:offset' },
+  });
+  assert.equal(shifted.value.type, 'minecraft:noise');
+  assert.equal(shifted.value.shift_x.input, 'minecraft:offset');
+
+  const flatY = upgradeDensityFunctionJson({
+    type: 'minecraft:flat_cache',
+    argument: { type: 'minecraft:y_clamped_gradient', from_y: 0, to_y: 128, from_value: 0, to_value: 1 },
+  });
+  assert.equal(flatY.value.type, 'minecraft:cache');
+  assert.equal(flatY.value.input.type, 'minecraft:slice');
+  assert.equal(flatY.value.input.at, 0);
+
+  const c2dY = upgradeDensityFunctionJson({
+    type: 'minecraft:cache_2d',
+    argument: { type: 'minecraft:noise', noise: 'minecraft:n', xz_scale: 1, y_scale: 1 },
+  });
+  assert.equal(c2dY.status, 'notFaithful');
+  assert.equal(c2dY.value.type, 'minecraft:cache');
+
+  const interp = upgradeDensityFunctionJson({
+    type: 'minecraft:interpolated',
+    argument: { type: 'minecraft:constant', argument: 1 },
+  }, { cellSizeXz: 8, cellSizeY: 16 });
+  assert.deepEqual(interp.value, { type: 'minecraft:interpolated', cell_size_xz: 8, cell_size_y: 16, input: 1 });
+
+  const custom = upgradeDensityFunctionJson({ type: 'mymod:custom_df', foo: 1 });
+  assert.equal(custom.status, 'leftAsIs');
+  assert.ok(custom.leftAsIs.some((m) => m.includes('mymod:custom_df')));
+});
+
+test('upgradeNoiseSettingsJson and upgradeDataPack upgrade router, aquifers, ore veins, and enforce licence gate (#217)', (t) => {
+  const dir = tempDir(t);
+  const res = upgradeNoiseSettingsJson({
+    noise: { min_y: -64, height: 384, size_horizontal: 2, size_vertical: 4 },
+    aquifers_enabled: true,
+    ore_veins_enabled: true,
+    noise_router: {
+      final_density: { type: 'minecraft:interpolated', argument: { type: 'minecraft:constant', argument: 1 } },
+      barrier: { type: 'minecraft:constant', argument: 0.1 },
+      fluid_level_floodedness: { type: 'minecraft:constant', argument: 0.2 },
+      fluid_level_spread: { type: 'minecraft:constant', argument: 0.3 },
+      lava: { type: 'minecraft:constant', argument: 0.4 },
+      preliminary_surface_level: { type: 'minecraft:constant', argument: 64 },
+      vein_toggle: { type: 'minecraft:constant', argument: 0.5 },
+      vein_ridged: { type: 'minecraft:constant', argument: 0.6 },
+      vein_gap: { type: 'minecraft:constant', argument: 0.7 },
+    },
+    surface_rule: { type: 'minecraft:block', result_state: { Name: 'minecraft:stone' } },
+    spawn_target: [{ temperature: [0, 1], depth: 0, offset: 0 }],
+  });
+  assert.equal(res.status, 'rewritten');
+  assert.equal('size_horizontal' in res.value.noise, false);
+  assert.equal('size_vertical' in res.value.noise, false);
+  assert.equal(res.value.noise_router.final_density.type, 'minecraft:add');
+  assert.equal(res.value.noise_router.final_density.right.type, 'minecraft:beardifier');
+  assert.equal(res.value.noise_router.final_density.left.cell_size_xz, 8);
+  assert.equal(res.value.noise_router.final_density.left.cell_size_y, 16);
+  assert.equal(res.value.aquifers.enabled, true);
+  assert.equal(res.value.aquifers.exclusion.conditions[0].value, -0.225);
+  assert.equal(res.value.aquifers.exclusion.conditions[1].value, 0.9);
+  assert.equal(res.value.noise_router.chunk_surface_level.cell_size_xz, 16);
+  assert.equal(res.value.noise_router.chunk_surface_level.cell_size_y, 1);
+  assert.equal(res.value.material_rule.type, 'minecraft:sequence');
+  assert.equal(res.value.material_rule.sequence[0].vein, 'minecraft:copper');
+  assert.equal(res.value.material_rule.sequence[1].vein, 'minecraft:iron');
+  assert.equal('depth' in res.value.spawn_target[0], false);
+  assert.equal('offset' in res.value.spawn_target[0], false);
+
+  // Full upgradeDataPack determinism + ARR licence gate
+  const dpIn = path.join(dir, 'dp-in');
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'noise'), { recursive: true });
+  fs.writeFileSync(path.join(dpIn, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61, description: 'Test' } }));
+  fs.writeFileSync(path.join(dpIn, 'LICENSE'), 'MIT License');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'noise', 'n.json'), JSON.stringify({ firstOctave: -5, amplitudes: [1, 0.5] }));
+
+  const out1 = path.join(dir, 'out1');
+  const out2 = path.join(dir, 'out2');
+  const r1 = upgradeDataPack(dpIn, out1);
+  const r2 = upgradeDataPack(dpIn, out2);
+  assert.equal(r1.kind, DATAPACK_UPGRADE_KIND);
+  assert.equal(r1.status, 'upgraded');
+  assert.deepEqual(r1, r2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out1, 'pack.mcmeta'), 'utf8')).pack.pack_format, 121);
+  assert.equal(upgradePackMcmetaJson({ pack: { pack_format: 121 } }).status, 'leftAsIs');
+
+  const arrIn = path.join(dir, 'arr-in');
+  fs.mkdirSync(path.join(arrIn, 'data', 'ex', 'recipe'), { recursive: true });
+  fs.writeFileSync(path.join(arrIn, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61 } }));
+  fs.writeFileSync(path.join(arrIn, 'LICENSE'), 'All Rights Reserved');
+  fs.writeFileSync(path.join(arrIn, 'data', 'ex', 'recipe', 'r.json'), '{}');
+  const blocked = upgradeDataPack(arrIn, path.join(dir, 'arr-out'));
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.gate.allowed, false);
+});
+
+test('worldgen feature, carver, placed_feature, biome, structure, dimension_type, and block-state upgraders (#218)', (t) => {
+  // Block states
+  assert.deepEqual(
+    upgradeBlockStateJson({ Name: 'minecraft:stone', Properties: { snowy: 'false' } }).value,
+    { id: 'minecraft:stone', properties: { snowy: 'false' } },
+  );
+  assert.equal(upgradeBlockStateJson({ Name: 'minecraft:dirt' }).value, 'minecraft:dirt');
+
+  // Carver: nether_cave -> cave + defaults + custom field warning
+  const cave = upgradeCarverJson({
+    type: 'minecraft:nether_cave',
+    config: { lava_level: { above_bottom: 10 }, replaceable: '#minecraft:stone' },
+  });
+  assert.equal(cave.status, 'notFaithful');
+  assert.equal(cave.value.type, 'minecraft:cave');
+  assert.equal(cave.value.room_scale, 1.0);
+  assert.equal(cave.value.thickness, 1.0);
+  assert.ok(!('lava_level' in cave.value));
+  assert.ok(!('replaceable' in cave.value));
+
+  const canyon = upgradeCarverJson({ type: 'minecraft:canyon', config: { yScale: 0.5 } });
+  assert.equal(canyon.status, 'rewritten');
+  assert.equal(canyon.value.shape.y_scale, 0.5);
+  assert.ok(!('yScale' in canyon.value));
+
+  // Feature: simple_state_provider + composed feature notFaithful
+  const feat = upgradeFeatureJson({
+    type: 'minecraft:simple_block',
+    config: { to_set: { type: 'minecraft:simple_state_provider', state: { Name: 'minecraft:oak_log', Properties: { axis: 'y' } } } },
+  });
+  assert.equal(feat.status, 'rewritten');
+  assert.deepEqual(feat.value.to_set, { id: 'minecraft:oak_log', properties: { axis: 'y' } });
+
+  const composed = upgradeFeatureJson({ type: 'minecraft:seagrass', config: { probability: 0.3 } });
+  assert.equal(composed.status, 'notFaithful');
+  assert.ok(composed.notFaithful.some((m) => m.includes('seagrass')));
+
+  // Placed feature: random_offset -> offset
+  const placed = upgradePlacedFeatureJson({
+    feature: 'minecraft:oak',
+    placement: [{ type: 'minecraft:random_offset', xz_spread: 2, y_spread: 1 }],
+  });
+  assert.equal(placed.status, 'rewritten');
+  assert.deepEqual(placed.value.placement[0], { type: 'minecraft:offset', x: 2, y: 1, z: 2 });
+
+  // Biome: empty spawner category preserved, default probability omitted
+  const biomeDefault = upgradeBiomeJson({
+    spawners: { monster: [], creature: [{ type: 'minecraft:sheep', weight: 12 }] },
+    spawn_costs: {},
+    creature_spawn_probability: 0.1,
+  });
+  assert.equal(biomeDefault.status, 'rewritten');
+  assert.deepEqual(biomeDefault.value.attributes['minecraft:gameplay/natural_mob_spawns'].spawners.monster, []);
+  assert.equal('creature_world_gen_spawn_probability' in biomeDefault.value.attributes, false);
+  assert.ok(!('spawners' in biomeDefault.value));
+
+  const biomeCustom = upgradeBiomeJson({ creature_spawn_probability: 0.25 });
+  assert.equal(biomeCustom.value.attributes['minecraft:gameplay/creature_world_gen_spawn_probability'], 0.25);
+
+  // Structure: minCount/maxCount -> count
+  const structure = upgradeStructureJson({
+    spawn_overrides: { monster: { bounding_box: 'piece', spawns: [{ type: 'minecraft:zombie', minCount: 1, maxCount: 3 }] } },
+  });
+  assert.equal(structure.status, 'rewritten');
+  assert.deepEqual(structure.value.spawn_overrides.monster.spawns[0].count, [1, 3]);
+
+  // Dimension type: bed_rule.explodes -> bed_rule.destroy_on_use
+  const dimType = upgradeDimensionTypeJson({ bed_rule: { explodes: true } });
+  assert.equal(dimType.status, 'rewritten');
+  assert.equal(dimType.value.bed_rule.destroy_on_use, true);
+  assert.ok(!('explodes' in dimType.value.bed_rule));
+
+  // Full upgradeDataPack integration + DATAPACK_UPGRADE.md + plural renames
+  const dir = tempDir(t);
+  const dpIn = path.join(dir, 'full-dp');
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_feature'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_carver'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'world_preset'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'recipes'), { recursive: true });
+  fs.mkdirSync(path.join(dpIn, 'data', 'ex', 'tags', 'blocks'), { recursive: true });
+  fs.writeFileSync(path.join(dpIn, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61 } }));
+  fs.writeFileSync(path.join(dpIn, 'LICENSE'), 'MIT License');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_feature', 'kelp.json'), JSON.stringify({ type: 'minecraft:kelp', config: {} }));
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'configured_carver', 'c.json'), JSON.stringify({ type: 'minecraft:canyon', config: { yScale: 0.4 } }));
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'worldgen', 'world_preset', 'wp.json'), '{}');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'recipes', 'r.json'), '{}');
+  fs.writeFileSync(path.join(dpIn, 'data', 'ex', 'tags', 'blocks', 'b.json'), '{"values":[]}');
+
+  const outDir = path.join(dir, 'full-out');
+  const res = upgradeDataPack(dpIn, outDir);
+  assert.equal(res.status, 'upgraded');
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'worldgen', 'feature', 'kelp.json')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'worldgen', 'carver', 'c.json')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'recipe', 'r.json')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'ex', 'tags', 'block', 'b.json')));
+  assert.ok(!fs.existsSync(path.join(outDir, 'data', 'ex', 'worldgen', 'world_preset', 'wp.json')));
+  assert.equal(res.summary.unsupported, 1);
+  assert.equal(res.summary.notFaithful, 1);
+  const md = fs.readFileSync(path.join(outDir, 'DATAPACK_UPGRADE.md'), 'utf8');
+  assert.equal(md, renderDatapackUpgradeMarkdown(res));
+  assert.ok(md.includes('world_preset'));
+  assert.ok(md.includes('kelp'));
+});
+
+test('parseMcfunction, migrateMcfunction, and auditDataPackFunctions handle continuations, macros, execute chains, and dangling calls (#220)', (t) => {
+  const sample = [
+    '# Sample function',
+    'execute as @a[tag=ready] at @s \\',
+    '  run function demo:sub',
+    '$tellraw @a {"text":"$(msg)"}',
+    '/give @s minecraft:stick{CustomModelData:7,Unbreakable:1b}',
+    'give @p minecraft:stone{CustomKey:"keep"}',
+    'function #demo:missing_tag',
+    'function demo:missing_fn',
+    '',
+  ].join('\n');
+
+  const parsed1 = parseMcfunction(sample, 'data/demo/functions/tick.mcfunction');
+  const parsed2 = parseMcfunction(sample, 'data/demo/functions/tick.mcfunction');
+  assert.deepEqual(parsed1, parsed2);
+  assert.equal(parsed1.commentCount, 1);
+  assert.equal(parsed1.commandCount, 6);
+  assert.equal(parsed1.macroCount, 1);
+  assert.deepEqual(parsed1.macros[0].variables, ['msg']);
+  assert.deepEqual(parsed1.commands[0].executeChain.subcommands, ['as', 'at']);
+  assert.equal(parsed1.commands[0].executeChain.runCommand, 'function demo:sub');
+  assert.ok(parsed1.selectors.includes('@a[tag=ready]'));
+  assert.ok(parsed1.functionRefs.some((r) => r.id === 'demo:sub'));
+  assert.ok(parsed1.tagRefs.some((r) => r.id === 'demo:missing_tag'));
+
+  const migrated = migrateMcfunction(sample, 'data/demo/functions/tick.mcfunction');
+  assert.equal(migrated.to, 'data/demo/function/tick.mcfunction');
+  assert.equal(migrated.status, 'notFaithful');
+  assert.ok(migrated.output.includes('give @s minecraft:stick[minecraft:custom_model_data={floats:[7]},minecraft:unbreakable={}]'));
+  assert.ok(migrated.output.includes('give @p minecraft:stone{CustomKey:"keep"}'));
+  assert.ok(migrated.manualReview.some((m) => m.code === 'dynamic-macro'));
+  assert.ok(migrated.manualReview.some((m) => m.code === 'ambiguous-item-nbt'));
+
+  const dir = tempDir(t);
+  const inDir = path.join(dir, 'input');
+  fs.mkdirSync(path.join(inDir, 'data', 'demo', 'functions'), { recursive: true });
+  fs.mkdirSync(path.join(inDir, 'data', 'demo', 'tags', 'functions'), { recursive: true });
+  fs.writeFileSync(path.join(inDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 61 } }));
+  fs.writeFileSync(path.join(inDir, 'LICENSE'), 'MIT License');
+  fs.writeFileSync(path.join(inDir, 'data', 'demo', 'functions', 'tick.mcfunction'), sample);
+  fs.writeFileSync(path.join(inDir, 'data', 'demo', 'functions', 'sub.mcfunction'), 'say ok\n');
+  fs.writeFileSync(path.join(inDir, 'data', 'demo', 'tags', 'functions', 'load.json'), '{"values":["demo:tick"]}');
+
+  const audit1 = auditDataPackFunctions(inDir);
+  const audit2 = auditDataPackFunctions(inDir);
+  assert.deepEqual(audit1, audit2);
+  assert.equal(audit1.kind, MCFUNCTION_AUDIT_KIND);
+  assert.equal(audit1.summary.functionCount, 2);
+  assert.equal(audit1.summary.legacyPathCount, 3);
+  assert.equal(audit1.summary.danglingCallCount, 2);
+  assert.ok(audit1.danglingCalls.some((d) => d.target === 'demo:missing_fn'));
+  assert.ok(audit1.danglingCalls.some((d) => d.target === '#demo:missing_tag'));
+
+  const outDir = path.join(dir, 'upgraded');
+  const up = upgradeDataPack(inDir, outDir);
+  assert.equal(up.status, 'upgraded');
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'function', 'tick.mcfunction')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'function', 'sub.mcfunction')));
+  assert.ok(fs.existsSync(path.join(outDir, 'data', 'demo', 'tags', 'function', 'load.json')));
+});
+
+test('triageModpack detects and summarizes bundled datapacks/ deterministically (#221)', (t) => {
+  const dir = tempDir(t);
+  const dpDir = path.join(dir, 'overrides', 'datapacks', 'sample-dp');
+  fs.mkdirSync(path.join(dpDir, 'data', 'demo', 'recipe'), { recursive: true });
+  fs.writeFileSync(path.join(dpDir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 121, description: 'Bundled DP' } }));
+  fs.writeFileSync(path.join(dpDir, 'data', 'demo', 'recipe', 'r.json'), '{}');
+
+  const first = triageModpack(dir);
+  const second = triageModpack(dir);
+  assert.deepEqual(first, second);
+  assert.equal(first.datapacks.length, 1);
+  assert.equal(first.datapacks[0].path, 'overrides/datapacks/sample-dp');
+  assert.equal(first.datapacks[0].status, 'inspected');
+  assert.equal(first.datapacks[0].packFormat, 121);
+  assert.equal(first.datapacks[0].verdict, 'Works');
 test('detectMinecraftEra classifies synthetic eras across 1.7.10 through 26.3 (#225)', () => {
   assert.equal(MC_ERA_SCHEMA_VERSION, 1);
   assert.deepEqual([...MC_ERAS], ['pre-1.6', '1.6-1.12.2', '1.13-1.16.5', '1.17-1.20.4', '1.20.5-1.20.6', '1.21-26.2', '26.3']);
@@ -7274,6 +7747,19 @@ test('remapModJar supports SpecialSource backend and probeHorizonEnv detects spe
   makeZip(jarPath, [{ name: 'META-INF/mods.toml', data: Buffer.from('[[mods]]\nmodId="legacy"\nversion="1.0.0"\n') }]);
   fs.writeFileSync(mapPath, 'CL: a b\n');
   fs.writeFileSync(ssJar, 'stub');
+
+  const probe = probeHorizonEnv({
+    env: { ...process.env, HORIZON_SPECIALSOURCE_JAR: ssJar, HORIZON_MAPPINGS_PATH: mapPath },
+  });
+  assert.equal(probe.decompile.jars.specialSource.exists, true);
+  assert.equal(probe.decompile.jars.specialSource.backend, 'specialsource');
+  assert.equal(probe.decompile.mappingsPath.exists, true);
+
+  if (process.platform === 'win32') {
+    t.skip('mock java script uses a POSIX shebang');
+    return;
+  }
+
   fs.writeFileSync(mockJava, `#!/bin/sh
 OUT=""
 while [ "$#" -gt 0 ]; do
@@ -7283,13 +7769,6 @@ if [ -n "$OUT" ]; then cp "${jarPath}" "$OUT"; fi
 exit 0
 `);
   fs.chmodSync(mockJava, 0o755);
-
-  const probe = probeHorizonEnv({
-    env: { ...process.env, HORIZON_SPECIALSOURCE_JAR: ssJar, HORIZON_MAPPINGS_PATH: mapPath },
-  });
-  assert.equal(probe.decompile.jars.specialSource.exists, true);
-  assert.equal(probe.decompile.jars.specialSource.backend, 'specialsource');
-  assert.equal(probe.decompile.mappingsPath.exists, true);
 
   const res = remapModJar(jarPath, outPath, {
     backend: 'specialsource',

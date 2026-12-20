@@ -133,3 +133,30 @@ test('resourcepack parity plan validates and fails closed when runtime evidence 
   assert.equal(blockRes.achieved, false);
   assert.equal(blockRes.result, 'NOT ACHIEVED');
 });
+
+test('datapack parity plan validates and fails closed when server fidelity is blocked (#221)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'horizon-port-dp-parity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dpFixture = path.join(ROOT, 'test', 'fixtures', 'datapacks', 'legacy-26-2');
+  const planCli = runCli(['datapack', 'parity', dpFixture, '--json']);
+  assert.equal(planCli.status, 0, planCli.stderr);
+  const plan = JSON.parse(planCli.stdout);
+  const planPath = path.join(dir, 'dp-plan.json');
+  fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+
+  const ids = plan.rows.map((r) => r.id);
+  const allPass = ids.map((id) => `PASS ${id} | verified`).join('\n');
+  const fidelityBlocked = ids.map((id) => (id === 'dp-server-fidelity' ? `BLOCKED ${id} | vanilla servers not available in CI` : `PASS ${id} | verified`)).join('\n');
+
+  const passPath = path.join(dir, 'pass.txt');
+  fs.writeFileSync(passPath, `${allPass}\n`, 'utf8');
+  const passRes = JSON.parse(runCli(['parity', 'compare', planPath, passPath, '--json']).stdout);
+  assert.equal(passRes.achieved, true);
+  assert.equal(passRes.result, 'PARITY ACHIEVED');
+
+  const blockPath = path.join(dir, 'blocked.txt');
+  fs.writeFileSync(blockPath, `${fidelityBlocked}\n`, 'utf8');
+  const blockRes = JSON.parse(runCli(['parity', 'compare', planPath, blockPath, '--json']).stdout);
+  assert.equal(blockRes.achieved, false);
+  assert.equal(blockRes.result, 'NOT ACHIEVED');
+});

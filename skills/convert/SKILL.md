@@ -172,3 +172,13 @@ closed until `--usage personal --accept-responsibility` or written permission
 is supplied. Review `RESOURCEPACK_PORTING.md` and run
 `horizon-port resourcepack validate <workspace-dir>` afterwards.
 
+## Data packs
+
+To upgrade a 26.2 data pack to 26.3 in a workspace outside this repository, run
+`horizon-port datapack upgrade <path> --out <workspace-dir> --json` (or MCP
+`datapack` with `action: "upgrade"`). Pass `--backend horizon-cli` or `auto`
+only when `horizon-port-pack-cli` is available. Review `DATAPACK_UPGRADE.md`
+for `notFaithful`, `leftAsIs`, and unsupported `world_preset` findings. To emit
+a Horizon content `.hmod` directory instead of a standalone data pack, run
+`horizon-port datapack package <workspace-dir> --out <hmod-dir> --json`.
+
