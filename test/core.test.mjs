@@ -156,6 +156,10 @@ import {
   readPngDimensions,
   readOggVorbisInfo,
   validateResourcePackBudgets,
+  RESOURCEPACK_MIGRATION_SCHEMA_VERSION,
+  RESOURCEPACK_MIGRATION_KIND,
+  migrateResourcePack,
+  resourcepackMigrationToText,
   HSHADER_LAYOUT_SCHEMA_VERSION,
   HSHADER_LAYOUT_KIND,
   HSHADER_LIMITS,
@@ -6870,6 +6874,86 @@ test('validateResourcePackBudgets enforces paths, PNG/Ogg limits, 96 emissives, 
     assert.equal(probed.checkedSounds[0].durationSeconds, 95.5);
     assert.ok(probed.warnings.some((w) => w.code === 'sound-effect-budget-exceeded'));
   }
+});
+
+test('migrateResourcePack deterministically migrates overrides, armor, auto-stream and gates ARR packs (#210)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rp-210-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const writeFile = (root, rel, content) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+
+  const srcDir = path.join(dir, 'pack-1-21');
+  writeFile(srcDir, 'LICENSE', 'MIT License\n');
+  writeFile(srcDir, 'pack.mcmeta', JSON.stringify({ pack: { pack_format: 34, description: 'Legacy 1.21' } }));
+  writeFile(srcDir, 'assets/minecraft/models/item/bow.json', JSON.stringify({
+    parent: 'minecraft:item/generated',
+    overrides: [
+      { predicate: { pulling: 1 }, model: 'minecraft:item/bow_pulling_0' },
+      { predicate: { custom_model_data: 5 }, model: 'minecraft:item/bow_alt' },
+      { predicate: { pulling: 1, pull: 0.9 }, model: 'minecraft:item/bow_pulling_2' },
+    ],
+  }));
+  writeFile(srcDir, 'assets/minecraft/textures/models/armor/ruby_layer_1.png', makeSyntheticPng(64, 32));
+  writeFile(srcDir, 'assets/minecraft/textures/models/armor/ruby_layer_2.png', makeSyntheticPng(64, 32));
+  writeFile(srcDir, 'assets/minecraft/optifine/cit/ruby_layer_1.png', makeSyntheticPng(64, 32));
+  writeFile(srcDir, 'assets/minecraft/optifine/ctm/stone/stone.properties', 'method=ctm\nname=custom\n');
+  writeFile(srcDir, 'assets/minecraft/optifine/cem/chest.jem', '{}');
+  writeFile(srcDir, 'assets/minecraft/polytone/fluid_modifiers/water.json', '{}');
+  writeFile(srcDir, 'assets/minecraft/sounds.json', JSON.stringify({
+    'music.theme': { sounds: ['minecraft:music/theme'] },
+  }));
+  writeFile(srcDir, 'assets/minecraft/sounds/music/theme.ogg', makeSyntheticOgg(1, 44100, 44100 * 120));
+
+  const outA = path.join(dir, 'out-a');
+  const outB = path.join(dir, 'out-b');
+  const resA = migrateResourcePack(srcDir, outA, { autoStreamSounds: true, targetFormat: 75 });
+  const resB = migrateResourcePack(srcDir, outB, { autoStreamSounds: true, targetFormat: 75 });
+  assert.equal(resA.schemaVersion, RESOURCEPACK_MIGRATION_SCHEMA_VERSION);
+  assert.equal(resA.kind, RESOURCEPACK_MIGRATION_KIND);
+  assert.equal(resA.status, 'partial');
+  assert.deepEqual(resA, resB);
+
+  const mcmeta = JSON.parse(fs.readFileSync(path.join(outA, 'pack.mcmeta'), 'utf8'));
+  assert.equal(mcmeta.pack.pack_format, 75);
+  assert.equal(mcmeta.pack.min_format, 75);
+  assert.equal(mcmeta.pack.max_format, 75);
+
+  const bowDef = JSON.parse(fs.readFileSync(path.join(outA, 'assets/minecraft/items/bow.json'), 'utf8'));
+  assert.equal(bowDef.model.type, 'minecraft:condition');
+  assert.equal(bowDef.model.on_false.type, 'minecraft:range_dispatch');
+  const bowModel = JSON.parse(fs.readFileSync(path.join(outA, 'assets/minecraft/models/item/bow.json'), 'utf8'));
+  assert.equal('overrides' in bowModel, false);
+
+  assert.ok(fs.existsSync(path.join(outA, 'assets/minecraft/textures/entity/equipment/humanoid/ruby.png')));
+  assert.ok(fs.existsSync(path.join(outA, 'assets/minecraft/textures/entity/equipment/humanoid_leggings/ruby.png')));
+  assert.ok(fs.existsSync(path.join(outA, 'assets/minecraft/equipment/ruby.json')));
+  // CIT armor layer kept intact
+  assert.ok(fs.existsSync(path.join(outA, 'assets/minecraft/optifine/cit/ruby_layer_1.png')));
+
+  const soundsJson = JSON.parse(fs.readFileSync(path.join(outA, 'assets/minecraft/sounds.json'), 'utf8'));
+  assert.equal(soundsJson['music.theme'].sounds[0].stream, true);
+  assert.equal(resA.summary.streamedSoundsUpdated, 1);
+
+  assert.ok(resA.diagnostics.some((d) => d.message.includes('name=')));
+  assert.ok(resA.diagnostics.some((d) => d.message.includes('chest/sign/bed')));
+  assert.ok(resA.diagnostics.some((d) => d.message.includes('fluid_modifiers')));
+  assert.match(resourcepackMigrationToText(resA), /Resource Pack Migration Report/);
+
+  // Restrictive licence pack fails closed without personal acceptance
+  const arrDir = path.join(dir, 'arr');
+  writeFile(arrDir, 'LICENSE', 'All Rights Reserved\n');
+  writeFile(arrDir, 'pack.mcmeta', JSON.stringify({ pack: { pack_format: 34 } }));
+  const blocked = migrateResourcePack(arrDir, path.join(dir, 'arr-pub'), { usage: 'public' });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.gate.allowed, false);
+  const personal = migrateResourcePack(arrDir, path.join(dir, 'arr-priv'), { usage: 'personal', acceptResponsibility: true });
+  assert.equal(personal.status, 'migrated');
+  assert.equal(personal.privateOnly, true);
+  assert.match(fs.readFileSync(path.join(dir, 'arr-priv', 'RESOURCEPACK_PORTING.md'), 'utf8'), /PRIVATE-USE-ONLY/);
 });
 
 
