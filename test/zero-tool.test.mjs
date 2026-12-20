@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { probeHorizonEnv, probeHorizonEnvToText } from '../src/core.mjs';
+import { decompileMod, decompileToText, probeHorizonEnv, probeHorizonEnvToText, transpileMod } from '../src/core.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'src', 'cli.mjs');
@@ -175,4 +175,135 @@ test('MCP zero-tool calls match CLI readiness with empty PATH', (t) => {
 
   const launcherData = JSON.parse(byId.get(6).result.content[0].text);
   assert.equal(launcherData.status, 'blocked');
+});
+
+function makeMinimalClassBytes(internalName, superName = 'java/lang/Object') {
+  const utf8 = (str) => {
+    const b = Buffer.from(str, 'utf8');
+    const out = Buffer.alloc(3 + b.length);
+    out.writeUInt8(1, 0);
+    out.writeUInt16BE(b.length, 1);
+    b.copy(out, 3);
+    return out;
+  };
+  const classRef = (index) => {
+    const out = Buffer.alloc(3);
+    out.writeUInt8(7, 0);
+    out.writeUInt16BE(index, 1);
+    return out;
+  };
+  const header = Buffer.alloc(10);
+  header.writeUInt32BE(0xcafebabe, 0);
+  header.writeUInt16BE(0, 4);
+  header.writeUInt16BE(65, 6);
+  header.writeUInt16BE(5, 8); // 4 entries: 1=thisUtf8, 2=thisClass, 3=superUtf8, 4=superClass
+  const trailer = Buffer.alloc(12);
+  trailer.writeUInt16BE(0x0021, 0); // public super
+  trailer.writeUInt16BE(2, 2); // this_class
+  trailer.writeUInt16BE(4, 4); // super_class
+  trailer.writeUInt16BE(0, 6); // interfaces_count
+  trailer.writeUInt16BE(0, 8); // fields_count
+  trailer.writeUInt16BE(0, 10); // methods_count
+  const attrCount = Buffer.alloc(2);
+  return Buffer.concat([header, utf8(internalName), classRef(1), utf8(superName), classRef(3), trailer, attrCount]);
+}
+
+function makeStoredJar(filePath, entries) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let crc = 0xffffffff;
+    for (const byte of buf) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, 'utf8');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += local.length + name.length + data.length;
+  }
+  const cdSize = centrals.reduce((s, b) => s + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  fs.writeFileSync(filePath, Buffer.concat([...locals, ...centrals, eocd]));
+}
+
+test('decompileMod and transpileMod fall back cleanly to pure-JS classfile metadata without a JVM (#301)', (t) => {
+  const home = tempDir(t);
+  const outRoot = tempDir(t);
+  const env = zeroToolEnv(home);
+  const jarPath = path.join(outRoot, 'synth-bytecode.jar');
+  makeStoredJar(jarPath, [
+    {
+      name: 'fabric.mod.json',
+      data: JSON.stringify({ schemaVersion: 1, id: 'synthbyte', version: '1.0.0', name: 'SynthByte', license: 'MIT' }),
+    },
+    {
+      name: 'com/example/synth/Main.class',
+      data: makeMinimalClassBytes('com/example/synth/Main'),
+    },
+  ]);
+
+  // Default call preserves blocked status while attaching pure-JS metadata summary.
+  const blockedRes = decompileMod(jarPath, path.join(outRoot, 'decomp-default'), { env, force: true });
+  assert.equal(blockedRes.status, 'blocked');
+  assert.equal(blockedRes.classfileFallback.mode, 'classfile-metadata');
+  assert.equal(blockedRes.classfileFallback.coverage, 'metadata-only');
+  assert.equal(blockedRes.classfileFallback.methodBodiesRecovered, false);
+  assert.equal(blockedRes.classfileFallback.classCount, 1);
+  assert.equal(blockedRes.classfileFallback.entries[0].thisClass, 'com/example/synth/Main');
+
+  // Opt-in classfileFallback writes deterministic .classmeta.txt and classfile-summary.json.
+  const out1 = path.join(outRoot, 'decomp-fb-1');
+  const out2 = path.join(outRoot, 'decomp-fb-2');
+  const fb1 = decompileMod(jarPath, out1, { env, classfileFallback: true, force: true });
+  const fb2 = decompileMod(jarPath, out2, { env, classfileFallback: true, force: true });
+  assert.equal(fb1.status, 'partial');
+  assert.equal(fb1.backend, 'classfile-metadata');
+  assert.equal(fb1.classfileFallback.methodBodiesRecovered, false);
+  assert.deepEqual(fb1.digests, fb2.digests);
+  assert.ok(fb1.files.includes('classfile-summary.json'));
+  assert.ok(fb1.files.includes('com/example/synth/Main.classmeta.txt'));
+  const text = decompileToText(fb1);
+  assert.match(text, /Fallback: mode=classfile-metadata, coverage=metadata-only/);
+  assert.match(text, /methodBodiesRecovered=no/);
+
+  // transpileMod consumes the partial fallback and marks unrecovered method bodies unresolved.
+  const tpRes = transpileMod(jarPath, path.join(outRoot, 'transpile-fb'), {
+    decompile: true,
+    env,
+    force: true,
+  });
+  assert.equal(tpRes.decompilation.status, 'partial');
+  assert.equal(tpRes.decompilation.classfileFallback.methodBodiesRecovered, false);
+  assert.ok(tpRes.unresolvedItems.some((u) => u.kind === 'bytecode' && /methodBodiesRecovered=false/.test(u.reason)));
 });

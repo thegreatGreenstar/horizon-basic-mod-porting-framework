@@ -1001,6 +1001,7 @@ export function transpileMod(input, outDir, options = {}) {
         writtenPermission: options.writtenPermission,
         optOut: options.optOut,
         env: options.env,
+        classfileFallback: options.classfileFallback !== false,
         force: true,
       });
       if (decompRes.status === 'decompiled') {
@@ -1032,6 +1033,7 @@ export function transpileMod(input, outDir, options = {}) {
           failedClasses: decompRes.classes?.failed ?? 0,
           privateUseOnly: Boolean(decompRes.privateUseOnly),
           remapping: decompRes.remapping ?? null,
+          classfileFallback: decompRes.classfileFallback ?? null,
           errors: decompRes.errors ?? [],
           hints: decompRes.hints ?? [],
         };
@@ -1169,10 +1171,13 @@ export function transpileMod(input, outDir, options = {}) {
       });
     }
     if (astSummary.sourceFileCount === 0 && (inspection.classes?.modOwned ?? 0) > 0) {
+      const fb = decompilation?.classfileFallback;
       unresolvedItems.push({
         kind: 'bytecode',
         source: `${inspection.classes.modOwned} mod-owned .class file(s)`,
-        reason: 'bytecode-only JAR has no source files; pass --decompile with HORIZON_VINEFLOWER_JAR (or supply source / reimplement from hooks)',
+        reason: fb
+          ? `bytecode-only JAR used pure-JS classfile metadata fallback (${fb.classCount} class(es), methodBodiesRecovered=false); method bodies require a decompiler or manual/AI handoff`
+          : 'bytecode-only JAR has no source files; pass --decompile with HORIZON_VINEFLOWER_JAR (or supply source / reimplement from hooks)',
       });
     }
     if (dataMigration && dataMigration.summary.unmapped > 0) {
