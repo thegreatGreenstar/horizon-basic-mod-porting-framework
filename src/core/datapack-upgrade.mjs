@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { materialize, resolveArchiveLimits } from './archive.mjs';
 import { DATAPACK_PLURAL_RENAMES, DATAPACK_TAG_PLURAL_RENAMES, DATAPACK_TARGET_PACK_FORMAT, inspectDataPack } from './datapack.mjs';
+import { migrateMcfunction } from './mcfunction.mjs';
 import { evaluateTranspileGate } from './transpile.mjs';
 import { comparePaths, exists, readText, relative, walkFiles } from './shared.mjs';
 
@@ -1053,6 +1054,13 @@ export function upgradeDataPack(input, outDir, options = {}) {
         } catch (err) {
           laiReasons = [`invalid JSON: ${err.message}`];
         }
+      } else if (entry.rel.toLowerCase().endsWith('.mcfunction')) {
+        const verdict = migrateMcfunction(rawBytes.toString('utf8'), entry.rel);
+        targetRel = verdict.to;
+        outBytes = Buffer.from(verdict.output, 'utf8');
+        status = verdict.status;
+        nfReasons = verdict.manualReview.map((m) => `line ${m.line}: ${m.reason}`);
+        notes = verdict.changes.map((c) => c.detail || `${c.from} -> ${c.to}`);
       } else if (entry.rel.toLowerCase().endsWith('.json')) {
         const wgMatch = entry.rel.match(/^data\/([^/]+)\/worldgen\/([^/]+)\/(.+)$/);
         if (wgMatch) {
