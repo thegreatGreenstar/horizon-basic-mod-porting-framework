@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  HMOD_MANIFEST_UPGRADE_KIND,
   HMOD_UPGRADE_AUDIT_KIND,
   HMOD_UPGRADE_AUDIT_SCHEMA_VERSION,
+  LOCAL_SDK_API_PATH,
   MODERNIZE_RULES_KIND,
   MODERNIZE_RULE_CATALOG,
   SURFACE_DIFF_KIND,
@@ -14,6 +16,7 @@ import {
   diffHorizonSurfaces,
   parseModProfile,
   runHorizonSurfaceCommand,
+  upgradeHmodManifestLayout,
 } from '../src/core.mjs';
 
 function makeTempDir(prefix = 'hmod-upgrade-') {
@@ -356,5 +359,104 @@ test('analyzeHmodModernization flags Wasm Wire batching candidates', () => {
     assert.ok(report.findings.some((f) => f.ruleId === 'wasm-wire-batching'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('upgradeHmodManifestLayout scraps retired files, updates pins, normalizes Cargo.toml, and validates', () => {
+  const dir = makeTempDir('hmod-manifest-in-');
+  const out = makeTempDir('hmod-manifest-out-');
+  const targetCommit = 'c'.repeat(40);
+  try {
+    writeFile(dir, 'horizon-mod.toml', [
+      'id = "demo_native"',
+      'name = "Demo Native"',
+      'version = "1.0.0"',
+      'api = "0.1"',
+      'side = "both"',
+      '',
+      '[ported_from]',
+      'id = "demo_java"',
+      'version = "1.0.0"',
+      'license = "MIT"',
+      'url = "https://example.invalid/demo"',
+      '',
+      '[native]',
+      'game = "26.2"',
+      `horizon = "${'a'.repeat(40)}"`,
+      `mixins = "${'a'.repeat(40)}"`,
+      '',
+      '[[inject]]',
+      'target = "old"',
+      '',
+      '[[native.state]]',
+      'name = "old_state"',
+    ].join('\n'));
+    writeFile(dir, 'horizon-mixin.toml', 'version = 1\n');
+    writeFile(dir, 'horizon-native.json', '{}\n');
+    writeFile(dir, 'Cargo.toml', '[package]\nname = "demo_native"\nversion = "1.0.0"\n[dependencies]\nhorizon-mod-api = { git = "https://example.invalid/sdk" }\n');
+    writeFile(dir, 'src/lib.rs', 'pub fn ok() {}\n');
+
+    // Overwrite guard refuses non-empty dir without force
+    writeFile(out, 'keep.txt', 'x');
+    assert.throws(() => upgradeHmodManifestLayout(dir, out), /not empty/);
+    // Containment guard refuses outDir inside input
+    assert.throws(() => upgradeHmodManifestLayout(dir, path.join(dir, 'nested')), /must not be inside/);
+
+    const result = upgradeHmodManifestLayout(dir, out, {
+      force: true,
+      targetHorizon: '26.3',
+      targetHorizonCommit: targetCommit,
+      targetMixinsCommit: targetCommit,
+      targetSdkPin: '0.2.5',
+    });
+
+    assert.equal(result.kind, HMOD_MANIFEST_UPGRADE_KIND);
+    assert.equal(result.validation.valid, true);
+    assert.deepEqual(result.scrappedFiles, ['horizon-mixin.toml', 'horizon-native.json']);
+    assert.equal(fs.existsSync(path.join(out, 'horizon-mixin.toml')), false);
+    assert.equal(fs.existsSync(path.join(out, 'horizon-native.json')), false);
+    assert.equal(fs.existsSync(path.join(out, 'UPGRADE_CHANGES.md')), true);
+
+    const nextManifest = fs.readFileSync(path.join(out, 'horizon-mod.toml'), 'utf8');
+    assert.ok(nextManifest.includes('api = "0.2"'));
+    assert.ok(nextManifest.includes(`horizon = "${targetCommit}"`));
+    assert.ok(nextManifest.includes('[ported_from]'));
+    assert.equal(nextManifest.includes('[[inject]]'), false);
+    assert.equal(nextManifest.includes('[[native.state]]'), false);
+
+    const nextCargo = fs.readFileSync(path.join(out, 'Cargo.toml'), 'utf8');
+    assert.ok(nextCargo.includes(LOCAL_SDK_API_PATH));
+    assert.ok(nextCargo.includes('sdk = "0.2.5"'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('upgradeHmodManifestLayout clears stale wasm stamps only for source-backed crates', () => {
+  const srcDir = makeTempDir('hmod-wasm-src-');
+  const srcOut = makeTempDir('hmod-wasm-src-out-');
+  const binDir = makeTempDir('hmod-wasm-bin-');
+  const binOut = makeTempDir('hmod-wasm-bin-out-');
+  const digest = '0'.repeat(128);
+  try {
+    writeFile(srcDir, 'horizon-mod.toml', `id = "wsrc"\nversion = "1.0.0"\napi = "0.1"\n[wasm]\nsha512 = "${digest}"\ntoolchain = "old"\nbuilt_with = "0.1"\n`);
+    writeFile(srcDir, 'src/lib.rs', 'pub fn x() {}\n');
+    const srcRes = upgradeHmodManifestLayout(srcDir, srcOut, { force: true });
+    const srcManifest = fs.readFileSync(path.join(srcOut, 'horizon-mod.toml'), 'utf8');
+    assert.equal(srcManifest.includes(digest), false);
+    assert.ok(srcRes.changes.some((c) => c.includes('Cleared stale [wasm].sha512')));
+
+    writeFile(binDir, 'horizon-mod.toml', `id = "wbin"\nversion = "1.0.0"\napi = "0.2"\n[wasm]\nsha512 = "${digest}"\ntoolchain = "old"\nbuilt_with = "0.1"\n`);
+    writeFile(binDir, 'mod.wasm', Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+    const binRes = upgradeHmodManifestLayout(binDir, binOut, { force: true });
+    const binManifest = fs.readFileSync(path.join(binOut, 'horizon-mod.toml'), 'utf8');
+    assert.ok(binManifest.includes(digest));
+    assert.ok(binRes.changes.some((c) => c.includes('Preserved [wasm] hashes')));
+  } finally {
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(srcOut, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+    fs.rmSync(binOut, { recursive: true, force: true });
   }
 });
