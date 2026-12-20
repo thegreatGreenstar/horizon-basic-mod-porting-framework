@@ -432,3 +432,15 @@ at commit `73a9de5bd128389b1761df302a4a9789861eab06` [HORIZON-SHADERS-REF]:
   `deferred0..15`, `colortex1..15`, `depthtex1..2`) and geometry/tessellation
   stages (`.gsh`, `.tcs`, `.tes`) do not map 1:1 to Horizon's stage model and
   are reported as structured unresolved items in `SHADER_PORTING.md`.
+
+## Shader Pack Subsector 2C (#203)
+
+Completed in #291 (#204):
+
+- `shader <inspect|validate|convert|check|parity>` is wired identically in
+  `src/cli.mjs` and `src/mcp.mjs` onto `src/core.mjs`.
+- Synthetic shader fixtures live under `test/fixtures/shaders/`
+  (`iris-sample/` and `hshader-sample/`).
+- Open gap: automated GPU image-diff execution comparing Java Iris screenshots
+  against Horizon `HORIZON_STILL=1` + `horizon-ctl screenshot-sequence` PNGs
+  requires a GPU and signed-in Horizon client outside CI [HORIZON-SHADERS].
