@@ -930,7 +930,8 @@ test('datapack CLI subcommands inspect, upgrade, package and build parity plans 
   assert.ok(plan.rows.some((r) => r.id === 'dp-server-fidelity'));
 
   const cliBlocked = runCli(['datapack', 'upgrade', dpFixture, '--out', path.join(dir, 'cli-out'), '--backend', 'horizon-cli', '--json'], {
-    env: { ...process.env, PATH: '' },
+    ...process.env,
+    PATH: '',
   });
   assert.equal(cliBlocked.status, 1);
   assert.equal(JSON.parse(cliBlocked.stdout).status, 'blocked');

@@ -405,7 +405,7 @@ test('pack, build, launcher, and search degrade cleanly without Horizon toolchai
   assert.equal(dpRes.fallback.mode, 'builtin-upgrader');
   assert.equal(dpRes.fallback.missingTool, 'horizon-port-pack-cli');
 
-  const buildRes = runHorizonModCommand('check', { env, modPath: SAMPLE_MOD });
+  const buildRes = runHorizonModCommand({ action: 'check', env, modPath: SAMPLE_MOD });
   assert.equal(buildRes.status, 'blocked');
   assert.match(buildRes.blockedReason, /cargo/);
 

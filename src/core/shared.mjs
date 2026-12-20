@@ -226,7 +226,14 @@ function pathAllowsSystemDiscovery(env) {
   const pathValue = String(env.PATH ?? env.Path ?? '');
   if (!pathValue) return false;
   const dirs = pathValue.split(path.delimiter).filter(Boolean);
-  return dirs.some((dir) => SYSTEM_PATH_MARKERS.has(dir));
+  return dirs.some((dir) => {
+    if (SYSTEM_PATH_MARKERS.has(dir)) return true;
+    if (process.platform === 'win32') {
+      const normalized = dir.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      return normalized.endsWith('\\windows\\system32');
+    }
+    return false;
+  });
 }
 
 // Discover working JDK executables across PATH, JAVA_HOME, Homebrew keg-only
@@ -336,12 +343,15 @@ export function resolveHorizonLauncher(env = process.env) {
   if (!pathAllowsSystemDiscovery(env)) return null;
 
   const home = env.HOME || env.USERPROFILE || '';
+  const localAppData = textField(env.LOCALAPPDATA);
   const candidates = [
     '/Applications/Horizon.app/Contents/MacOS/horizon-launcher',
     home ? path.join(home, 'Applications', 'Horizon.app', 'Contents', 'MacOS', 'horizon-launcher') : null,
     '/opt/homebrew/bin/horizon-launcher',
     '/usr/local/bin/horizon-launcher',
     home ? path.join(home, '.local', 'bin', 'horizon-launcher') : null,
+    localAppData ? path.join(localAppData, 'Programs', 'horizon-launcher', 'horizon-launcher.exe') : null,
+    localAppData ? path.join(localAppData, 'horizon-launcher', 'horizon-launcher.exe') : null,
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -366,6 +376,8 @@ export function resolveHorizonCtl(env = process.env) {
     path.join(home, 'Library', 'Application Support', 'horizon-launcher', 'versions'),
     path.join(home, '.local', 'share', 'horizon-launcher', 'versions'),
   ];
+  const localAppData = textField(env.LOCALAPPDATA);
+  if (localAppData) launcherHomes.unshift(path.join(localAppData, 'horizon-launcher', 'versions'));
   const xdgData = textField(env.XDG_DATA_HOME);
   if (xdgData) launcherHomes.unshift(path.join(xdgData, 'horizon-launcher', 'versions'));
 
@@ -387,20 +399,46 @@ export function resolveHorizonCtl(env = process.env) {
   return null;
 }
 
-// Discover Horizon/Rust CLI tools (horizon-launcher, horizon-ctl, cargo, rustc)
-// including standard install bundles when PATH contains system directories.
+// Discover Horizon/Rust CLI tools (horizon-launcher, horizon-ctl, cargo, rustc,
+// cargo-horizon-mod, horizon-port-pack, horizon-stage) including standard user
+// install dirs when PATH contains system directories.
 export function resolveToolExecutable(name, env = process.env) {
   if (name === 'horizon-launcher') return resolveHorizonLauncher(env);
   if (name === 'horizon-ctl') return resolveHorizonCtl(env);
-  const onPath = executableOnPath(name, env);
-  if (onPath) return onPath;
+
+  const names = name === 'horizon-port-pack-cli'
+    ? ['horizon-port-pack-cli', 'horizon-port-pack']
+    : [name];
+
+  for (const candidateName of names) {
+    const onPath = executableOnPath(candidateName, env);
+    if (onPath) return onPath;
+  }
+
   if (!pathAllowsSystemDiscovery(env)) return null;
-  if (name === 'cargo' || name === 'rustc') {
+
+  const userToolNames = new Set([
+    'cargo',
+    'rustc',
+    'cargo-horizon-mod',
+    'horizon-port-pack-cli',
+    'horizon-port-pack',
+    'horizon-stage',
+  ]);
+  if (userToolNames.has(name)) {
     const home = env.HOME || env.USERPROFILE || '';
-    if (home) {
-      const ext = process.platform === 'win32' ? '.exe' : '';
-      const candidate = path.join(home, '.cargo', 'bin', `${name}${ext}`);
-      if (isExecutableFile(candidate)) return candidate;
+    const ext = process.platform === 'win32' ? '.exe' : '';
+    const searchDirs = [
+      home ? path.join(home, '.local', 'bin') : null,
+      home ? path.join(home, '.cargo', 'bin') : null,
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+    ].filter(Boolean);
+    for (const candidateName of names) {
+      for (const dir of searchDirs) {
+        const candidate = path.join(dir, `${candidateName}${ext}`);
+        if (isExecutableFile(candidate)) return candidate;
+      }
     }
   }
   return null;

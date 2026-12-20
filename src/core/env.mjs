@@ -303,13 +303,27 @@ export function probeHorizonEnv(options = {}) {
     firstLine: null,
   };
   if (byName.cargo?.found) {
-    const probe = probeVersion(byName.cargo.path, ['horizon-mod', '--help'], env, timeout);
-    const detail = probe.version
+    const subcommandBin = resolveToolExecutable('cargo-horizon-mod', env);
+    const probeEnv = subcommandBin
+      ? { ...env, PATH: `${path.dirname(subcommandBin)}${path.delimiter}${env.PATH ?? env.Path ?? ''}` }
+      : env;
+    const probe = probeVersion(byName.cargo.path, ['horizon-mod', '--help'], probeEnv, timeout);
+    const realUsageMatch = Boolean(probe.version && /unknown cargo horizon-mod command/i.test(probe.version));
+    const available = probe.status === 0 || (Boolean(subcommandBin) && realUsageMatch);
+    let detail = probe.version
       ?? (probe.status === null ? 'probe timed out or failed' : `exit status ${probe.status}`);
+    let firstLine = probe.version;
+    if (realUsageMatch && subcommandBin) {
+      const usageProbe = probeVersion(subcommandBin, ['horizon-mod'], probeEnv, timeout);
+      if (usageProbe.version) {
+        detail = usageProbe.version;
+        firstLine = usageProbe.version;
+      }
+    }
     cargoHorizonMod = {
-      available: probe.status === 0,
+      available,
       detail,
-      firstLine: probe.version,
+      firstLine,
     };
   }
 

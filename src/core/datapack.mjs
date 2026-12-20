@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { materialize, resolveArchiveLimits } from './archive.mjs';
 import { classifyLicense } from './inspect.mjs';
 import { DATA_MIGRATION_RULES } from './data-migration.mjs';
-import { comparePaths, executableOnPath, exists, readText, relative, walkFiles } from './shared.mjs';
+import { comparePaths, exists, readText, relative, resolveToolExecutable, walkFiles } from './shared.mjs';
 
 export const DATAPACK_SCHEMA_VERSION = 1;
 export const DATAPACK_INSPECTION_KIND = 'horizon-port-datapack-inspection';
@@ -545,7 +545,7 @@ export function runHorizonDatapackUpgrade(input, outDir, options = {}) {
   const configuredBinary = options.binary ?? env.HORIZON_PORT_PACK_CLI_BIN ?? null;
   const binary = configuredBinary
     ? (exists(configuredBinary) ? configuredBinary : null)
-    : executableOnPath('horizon-port-pack-cli', env);
+    : resolveToolExecutable('horizon-port-pack-cli', env);
 
   const inputAbs = path.resolve(String(input));
   const outAbs = path.resolve(String(outDir));
