@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { comparePaths, executableOnPath, probeVersion, toPosix } from './shared.mjs';
+import { comparePaths, executableOnPath, probeVersion, resolveHorizonLauncher, toPosix } from './shared.mjs';
 
 export const BUILD_EVIDENCE_SCHEMA_VERSION = 1;
 export const BUILD_EVIDENCE_KIND = 'horizon-port-build-evidence';
@@ -254,7 +254,7 @@ export function runHorizonModCommand(options = {}) {
   }
 
   if (evidence.status === 'blocked') {
-    const launcherPath = executableOnPath('horizon-launcher', env);
+    const launcherPath = resolveHorizonLauncher(env);
     if (launcherPath) {
       evidence.alternative = 'horizon-launcher is on PATH; its native-build route is described in docs/horizon.md';
     }
@@ -273,7 +273,7 @@ export function runHorizonLauncherCommand(options = {}) {
   const timeout = options.timeout ?? 30000;
   const launcherPath = options.launcherPath
     ? path.resolve(String(options.launcherPath))
-    : executableOnPath('horizon-launcher', env);
+    : resolveHorizonLauncher(env);
 
   const args = action === 'versions'
     ? ['versions', ...(options.installed ? ['--installed'] : [])]

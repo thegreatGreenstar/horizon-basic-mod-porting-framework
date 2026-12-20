@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { ARCHIVE_EXT, materialize } from './archive.mjs';
 import { MANIFEST_FILES, readModMetadata, resourceRoot } from './inspect.mjs';
 import { hookMappingSource, listApiMappings, listHookCatalog } from './mapping.mjs';
-import { RESULT_SCHEMA_VERSION, SEARCH_KIND, comparePaths, executableOnPath, launcherEntries, readJson, readText, relative, textField, walkFiles } from './shared.mjs';
+import { RESULT_SCHEMA_VERSION, SEARCH_KIND, comparePaths, launcherEntries, readJson, readText, relative, resolveHorizonLauncher, textField, walkFiles } from './shared.mjs';
 import { parseTomlLite } from './toml.mjs';
 
 function hashManifestFile(file) {
@@ -493,7 +493,7 @@ function launcherSearch(query, { launcherPath = null, env = process.env, timeout
   if (query) args.push(query);
   args.push('--json');
   info.command = `horizon-launcher ${args.join(' ')}`;
-  const binary = launcherPath ? path.resolve(String(launcherPath)) : executableOnPath('horizon-launcher', env);
+  const binary = launcherPath ? path.resolve(String(launcherPath)) : resolveHorizonLauncher(env);
   if (!binary) {
     info.error = 'horizon-launcher not found on PATH';
     return info;

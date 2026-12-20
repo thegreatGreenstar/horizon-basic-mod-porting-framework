@@ -327,3 +327,44 @@ export function discoverDecompilerJar(kind, env = process.env) {
   return null;
 }
 
+// Discover horizon-launcher on PATH or standard macOS/Linux install locations
+// (such as /Applications/Horizon.app/Contents/MacOS/horizon-launcher).
+// Respects hermetic/custom PATH values so empty or mock-PATH tests stay isolated.
+export function resolveHorizonLauncher(env = process.env) {
+  const onPath = executableOnPath('horizon-launcher', env);
+  if (onPath) return onPath;
+  if (!pathAllowsSystemDiscovery(env)) return null;
+
+  const home = env.HOME || env.USERPROFILE || '';
+  const candidates = [
+    '/Applications/Horizon.app/Contents/MacOS/horizon-launcher',
+    home ? path.join(home, 'Applications', 'Horizon.app', 'Contents', 'MacOS', 'horizon-launcher') : null,
+    '/opt/homebrew/bin/horizon-launcher',
+    '/usr/local/bin/horizon-launcher',
+    home ? path.join(home, '.local', 'bin', 'horizon-launcher') : null,
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (isExecutableFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+// Discover Horizon/Rust CLI tools (horizon-launcher, cargo, rustc) including
+// standard install bundles when PATH contains system directories.
+export function resolveToolExecutable(name, env = process.env) {
+  if (name === 'horizon-launcher') return resolveHorizonLauncher(env);
+  const onPath = executableOnPath(name, env);
+  if (onPath) return onPath;
+  if (!pathAllowsSystemDiscovery(env)) return null;
+  if (name === 'cargo' || name === 'rustc') {
+    const home = env.HOME || env.USERPROFILE || '';
+    if (home) {
+      const ext = process.platform === 'win32' ? '.exe' : '';
+      const candidate = path.join(home, '.cargo', 'bin', `${name}${ext}`);
+      if (isExecutableFile(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
