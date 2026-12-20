@@ -46,3 +46,4 @@ export { MC_DATA_UPGRADE_SCHEMA_VERSION, convertItemNbtToComponents, upgradeLega
 export { MC_API_UPGRADE_SCHEMA_VERSION, rewriteLegacyJavaSource, renderUpgradeReportMarkdown, upgradeLegacyModSources } from './core/mc-upgrade-api.mjs';
 export { MC_UPGRADE_SCHEMA_VERSION, MC_UPGRADE_KIND, upgradeHistoricalMod, upgradeHistoricalModToText } from './core/mc-upgrade.mjs';
 export { MC_UPGRADE_HANDOFF_SCHEMA_VERSION, MC_UPGRADE_HANDOFF_KIND, DEFAULT_HANDOFF_BYTE_BUDGET, buildHistoricalUpgradeHandoff, evaluateHistoricalHandoffProgress } from './core/mc-upgrade-handoff.mjs';
+export { HMOD_UPGRADE_AUDIT_SCHEMA_VERSION, HMOD_UPGRADE_AUDIT_KIND, SURFACE_DIFF_KIND, SURFACE_COMMAND_KIND, SUPPORTED_SURFACE_SCHEMA_VERSIONS, RETIRED_HORIZON_FILES, diffHorizonSurfaces, runHorizonSurfaceCommand, auditHmodUpgrade } from './core/hmod-upgrade-audit.mjs';

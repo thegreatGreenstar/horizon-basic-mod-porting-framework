@@ -224,6 +224,26 @@ the count fields.
 - Native building and launching require explicit trust for native code. Do not
   enable that flag silently for unknown mods.
 
+## SDK surfaces, compatibility checks, and retired layouts
+
+- Horizon SDK builds emit `surface.json` describing public items (hooks, host
+  methods, parts, types, trait impls, counterparts, and Wasm `Wire` layouts)
+  with hashes and `fields_hash` metadata [HORIZON-SDK-SURFACE].
+- `horizon-stage surface-diff` classifies surface changes into `Breaking`,
+  `Conditional`, or `Additive` [HORIZON-SDK-SURFACE].
+- Compatibility checks via `cargo horizon-mod check --uses` and
+  `horizon-stage fits` use exit codes `0` (fits), `1` (does not fit), and `2`
+  (cannot judge) [HORIZON-NATIVE-CHECK][HORIZON-COMMANDS].
+- Retired native layouts include `horizon-mixin.toml`, `horizon-native.json`,
+  top-level `[[inject]]`, refused `[[native.state]]`, and `--ignore-pins`
+  [HORIZON-NATIVE-REBUILDS][HORIZON-MANIFEST].
+- `/modprofile` writes Firefox Profiler Marker Table JSON files for native mod
+  calls only. Wasm performance comparisons require external wall-clock or
+  tick-time measurements [HORIZON-MODPROFILE][HORIZON-WASM-MODS].
+- Exact internal JSON field names of `surface.json`, `uses.json`, and
+  `/modprofile` output beyond the documented fields remain *(unverified)* and
+  must fail closed on unknown schema versions.
+
 ## Registry and publishing
 
 - The Horizon mod registry repository is `horizon-rust/horizon-mods`. Projects
