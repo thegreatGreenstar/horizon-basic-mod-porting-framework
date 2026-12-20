@@ -1028,3 +1028,23 @@ test('startServer fails fast when MCP server exits early with a syntax error', a
     /MCP server exited early/,
   );
 });
+
+test('CLI and MCP return deep-equal results across legacy-loader fixtures (#251)', async (t) => {
+  const server = startServer(t);
+  await server.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  server.notify('notifications/initialized', {});
+  const mcpJson = async (name, args) => JSON.parse(parseToolText(await server.request('tools/call', { name, arguments: args })));
+
+  const fixturePath = path.join(ROOT, 'test', 'fixtures', 'legacy-loaders', 'forge-legacy-1.12');
+  assert.deepEqual(await mcpJson('inspect', { input: fixturePath }), runCliJson(['inspect', fixturePath, '--json']));
+  assert.deepEqual(await mcpJson('classify', { input: fixturePath }), runCliJson(['classify', fixturePath, '--json']));
+
+  const paperPath = path.join(ROOT, 'test', 'fixtures', 'legacy-loaders', 'paper-1.21');
+  assert.deepEqual(await mcpJson('inspect', { input: paperPath }), runCliJson(['inspect', paperPath, '--json']));
+  assert.deepEqual(await mcpJson('classify', { input: paperPath }), runCliJson(['classify', paperPath, '--json']));
+
+  const exitCode = await server.close();
+  assert.equal(exitCode, 0);
+  assert.equal(server.stderr, '');
+  assertJsonRpcOnly(server);
+});

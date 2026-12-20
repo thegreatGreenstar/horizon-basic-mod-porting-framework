@@ -172,3 +172,13 @@ coalesced in one chunk, frames split across chunks, a multi-byte body,
 per-message framing detection and malformed or truncated Content-Length
 errors. Stdout must contain JSON-RPC messages only. Diagnostics belong on
 stderr, and the server exits 0 after stdin ends.
+
+## Synthetic legacy-loader fixtures
+
+`test/fixtures/legacy-loaders/` holds minimal, clearly labelled synthetic
+manifest directories for `forge-legacy-1.12`, `liteloader-1.12`, `rift-1.13`,
+`babric-b1.7`, `ornithe-1.8`, `sponge-8`, `paper-1.21` and `bukkit-1.20`.
+No real third-party mod JARs or assets are stored in the repository. Tests in
+`test/core.test.mjs` and `test/mcp.test.mjs` assert inspection, classification,
+modpack triage (including `.litemod` and `coremods/`) and CLI/MCP deep-equal
+JSON output across these fixtures.

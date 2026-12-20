@@ -1,0 +1,4 @@
+name: SyntheticPaper
+version: "1.0.0"
+main: example.synthetic.PaperMain
+api-version: "1.21"

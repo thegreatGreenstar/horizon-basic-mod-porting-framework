@@ -1,0 +1,15 @@
+{
+  "loader": {
+    "name": "java_plain",
+    "version": "1.0"
+  },
+  "license": "MIT",
+  "plugins": [
+    {
+      "id": "synthetic_sponge",
+      "name": "Synthetic Sponge Fixture",
+      "version": "1.0.0",
+      "entrypoint": "example.synthetic.SpongeMain"
+    }
+  ]
+}

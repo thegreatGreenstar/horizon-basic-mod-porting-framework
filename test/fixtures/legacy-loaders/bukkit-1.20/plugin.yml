@@ -1,0 +1,7 @@
+name: SyntheticBukkit
+version: "1.0.0"
+main: example.synthetic.BukkitMain
+api-version: "1.20"
+commands:
+  ping:
+    description: Synthetic ping command

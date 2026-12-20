@@ -887,6 +887,44 @@ test('Bukkit, Paper and Sponge plugins map verified paper counterparts, flag NMS
   assert.ok(spLower.files['horizon-mod.toml'].includes('side = "server"'));
 });
 
+test('synthetic legacy-loader fixtures and legacy .litemod/coremods modpack triage (#251)', (t) => {
+  const legacyRoot = path.join(path.dirname(LOADERS), 'legacy-loaders');
+  const expected = [
+    ['forge-legacy-1.12', 'forge-legacy', null, 'Partly'],
+    ['liteloader-1.12', 'liteloader', null, 'Partly'],
+    ['rift-1.13', 'rift', null, 'Partly'],
+    ['babric-b1.7', 'fabric', 'babric', 'Works'],
+    ['ornithe-1.8', 'fabric', 'ornithe', 'Works'],
+    ['sponge-8', 'sponge', null, 'Partly'],
+    ['paper-1.21', 'paper', null, 'Partly'],
+    ['bukkit-1.20', 'bukkit', null, 'Partly'],
+  ];
+  for (const [dirName, loader, subFlavor, cls] of expected) {
+    const ins = inspectMod(path.join(legacyRoot, dirName));
+    assert.equal(ins.metadata.loader, loader, dirName);
+    assert.equal(ins.metadata.subFlavor ?? null, subFlavor, dirName);
+    assert.equal(classifyInspection(ins).classification, cls, dirName);
+  }
+
+  // Legacy modpack with minecraft/mods/*.litemod and coremods/*.jar
+  const packDir = tempDir(t);
+  fs.mkdirSync(path.join(packDir, 'minecraft/mods'), { recursive: true });
+  fs.mkdirSync(path.join(packDir, 'coremods'), { recursive: true });
+  makeZip(path.join(packDir, 'minecraft/mods/demo.litemod'), [
+    { name: 'litemod.json', data: Buffer.from(JSON.stringify({ name: 'litepackmod', mcversion: '1.12.2', revision: '1' })) },
+  ]);
+  makeZip(path.join(packDir, 'coremods/legacycore.jar'), [
+    { name: 'mcmod.info', data: Buffer.from(JSON.stringify([{ modid: 'legacycore', name: 'Legacy Core', version: '1.0', mcversion: '1.7.10' }])) },
+  ]);
+  const triage = triageModpack(packDir);
+  assert.equal(triage.summary.total, 2);
+  assert.equal(triage.summary.inspected, 2);
+  assert.equal(triage.byLoader.liteloader, 1);
+  assert.equal(triage.byLoader['forge-legacy'], 1);
+  assert.ok(typeof triage.targetVersion === 'string' && triage.targetVersion.length > 0);
+  assert.ok(Object.keys(triage.byEra).length >= 1);
+});
+
 test('readModMetadata merges every manifest in a hybrid jar', () => {
   const hybrid = inspectMod(path.join(LOADERS, 'hybrid-fabric-forge-mod')).metadata;
   assert.equal(hybrid.loader, 'fabric');

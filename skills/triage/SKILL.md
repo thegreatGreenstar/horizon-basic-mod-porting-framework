@@ -221,3 +221,14 @@ plural directory renames, 26.2-era worldgen files, and `.mcfunction` paths
 [HORIZON-DATAPACK-UPGRADE]. Modpack triage (`triageModpack()`) also summarizes
 bundled `datapacks/` and `overrides/datapacks/` entries.
 
+## Legacy loaders and server plugins
+
+Inspection and modpack triage also recognize Legacy Forge (`mcmod.info` and
+`@Mod` bytecode fallback), Rift (`riftmod.json`), LiteLoader (`.litemod` /
+`litemod.json`), Risugami ModLoader (`mod_*.class` extending `BaseMod`),
+base-edit jar mods (`base-edit-jar`), Legacy Fabric / Ornithe / Babric
+(`metadata.subFlavor`), Sponge (`META-INF/sponge_plugins.json`), Paper
+(`paper-plugin.yml`) and Bukkit (`plugin.yml`). `triageModpack()` scans
+`.litemod`, `mods/`, `minecraft/mods/` and `coremods/`, reporting
+`byLoader`, `byEra` and resolved `targetVersion`.
+

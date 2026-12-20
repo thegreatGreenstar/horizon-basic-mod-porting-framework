@@ -1,0 +1,6 @@
+{
+  "name": "synthetic_liteloader",
+  "mcversion": "1.12.2",
+  "revision": "1",
+  "description": "Synthetic fixture for LiteLoader litemod.json testing."
+}
