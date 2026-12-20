@@ -590,3 +590,21 @@ and `.mcfunction` migration pinned to `horizon-rust/horizon@73a9de5`):
   syntax migrator, and in-pack call-graph auditor; #221 (#326) CLI, MCP,
   `.hmod` packaging, schema-1 parity plan, `triageModpack()` `datapacks/`
   support, synthetic 26.2 fixture, docs, and skills.
+## Multi-Version Subsector 1A (#224)
+
+Completed in #330 (#225) and #331 (#226):
+
+- Added `[HORIZON-VERSION-PORTS]`, `[MCP-CONFIG]`, `[MCP-ARCHIVE]`, and
+  `[SPECIAL-SOURCE]` to `docs/refs.md` and documented pre-1.21 upgrade hops
+  alongside Horizon's 1.21 launcher floor in `docs/upstream.md`.
+- Extended `scanBytecode()` in `src/core/inspect.mjs` to record
+  `classfileVersion: { min, max }` and legacy `packagePrefixes`.
+- Added `src/core/mc-version.mjs` implementing `detectMinecraftEra()`,
+  `resolveTargetVersion()` (`explicit`, `latest-shared`, and
+  `latest-stable-horizon` excluding nightly/snapshot builds by default), and
+  `planVersionUpgradeHops()` with deterministic hop ordering.
+- Added `src/core/mappings-parser.mjs` implementing pure-JS `.srg`, `.tsrg`,
+  `Tiny v1/v2`, `ProGuard`, and MCP CSV parsers plus `remapSourceSymbols()`
+  with explicit collision diagnostics and provenance tags.
+- Extended `probeHorizonEnv()` and `remapModJar()` for optional
+  `HORIZON_SPECIALSOURCE_JAR` and `HORIZON_MAPPINGS_PATH`.
