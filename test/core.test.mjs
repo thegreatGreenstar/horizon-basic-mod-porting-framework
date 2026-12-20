@@ -7734,6 +7734,19 @@ test('remapModJar supports SpecialSource backend and probeHorizonEnv detects spe
   makeZip(jarPath, [{ name: 'META-INF/mods.toml', data: Buffer.from('[[mods]]\nmodId="legacy"\nversion="1.0.0"\n') }]);
   fs.writeFileSync(mapPath, 'CL: a b\n');
   fs.writeFileSync(ssJar, 'stub');
+
+  const probe = probeHorizonEnv({
+    env: { ...process.env, HORIZON_SPECIALSOURCE_JAR: ssJar, HORIZON_MAPPINGS_PATH: mapPath },
+  });
+  assert.equal(probe.decompile.jars.specialSource.exists, true);
+  assert.equal(probe.decompile.jars.specialSource.backend, 'specialsource');
+  assert.equal(probe.decompile.mappingsPath.exists, true);
+
+  if (process.platform === 'win32') {
+    t.skip('mock java script uses a POSIX shebang');
+    return;
+  }
+
   fs.writeFileSync(mockJava, `#!/bin/sh
 OUT=""
 while [ "$#" -gt 0 ]; do
@@ -7743,13 +7756,6 @@ if [ -n "$OUT" ]; then cp "${jarPath}" "$OUT"; fi
 exit 0
 `);
   fs.chmodSync(mockJava, 0o755);
-
-  const probe = probeHorizonEnv({
-    env: { ...process.env, HORIZON_SPECIALSOURCE_JAR: ssJar, HORIZON_MAPPINGS_PATH: mapPath },
-  });
-  assert.equal(probe.decompile.jars.specialSource.exists, true);
-  assert.equal(probe.decompile.jars.specialSource.backend, 'specialsource');
-  assert.equal(probe.decompile.mappingsPath.exists, true);
 
   const res = remapModJar(jarPath, outPath, {
     backend: 'specialsource',
