@@ -207,6 +207,13 @@ import {
   translateGlslToHorizonWgsl,
   runOptionalNagaBackend,
   convertShaderPack,
+  MC_ERA_SCHEMA_VERSION,
+  MC_ERAS,
+  detectMinecraftEra,
+  resolveTargetVersion,
+  planVersionUpgradeHops,
+  isStableVersion,
+  compareMcVersions,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -7528,6 +7535,116 @@ test('triageModpack detects and summarizes bundled datapacks/ deterministically 
   assert.equal(first.datapacks[0].status, 'inspected');
   assert.equal(first.datapacks[0].packFormat, 121);
   assert.equal(first.datapacks[0].verdict, 'Works');
+test('detectMinecraftEra classifies synthetic eras across 1.7.10 through 26.3 (#225)', () => {
+  assert.equal(MC_ERA_SCHEMA_VERSION, 1);
+  assert.deepEqual([...MC_ERAS], ['pre-1.6', '1.6-1.12.2', '1.13-1.16.5', '1.17-1.20.4', '1.20.5-1.20.6', '1.21-26.2', '26.3']);
+
+  const cases = [
+    { version: '1.7.10', expectedEra: '1.6-1.12.2', requiresUpgrade: true },
+    { version: '1.12.2', expectedEra: '1.6-1.12.2', requiresUpgrade: true },
+    { version: '1.16.5', expectedEra: '1.13-1.16.5', requiresUpgrade: true },
+    { version: '1.20.4', expectedEra: '1.17-1.20.4', requiresUpgrade: true },
+    { version: '1.20.6', expectedEra: '1.20.5-1.20.6', requiresUpgrade: true },
+    { version: '1.21.1', expectedEra: '1.21-26.2', requiresUpgrade: false },
+    { version: '26.3', expectedEra: '26.3', requiresUpgrade: false },
+  ];
+
+  for (const row of cases) {
+    const detected = detectMinecraftEra({
+      metadata: { dependencies: [{ id: 'minecraft', version: row.version }] },
+    });
+    assert.equal(detected.era, row.expectedEra, `version ${row.version}`);
+    assert.equal(detected.confidence, 'declared');
+    assert.equal(detected.requiresUpgrade, row.requiresUpgrade);
+  }
+
+  // Bytecode major version fallback when manifest omits minecraft version
+  const fromBytecode = detectMinecraftEra({
+    metadata: { dependencies: [] },
+    classes: { bytecode: { classfileVersion: { min: 51, max: 52 }, packagePrefixes: ['cpw/mods/fml/'] } },
+  });
+  assert.equal(fromBytecode.era, '1.13-1.16.5');
+  assert.equal(fromBytecode.confidence, 'inferred');
+
+  // Snapshot labelled inferred, explicit fromMc overrides
+  const snapshot = detectMinecraftEra({
+    metadata: { dependencies: [{ id: 'minecraft', version: '24w14a' }] },
+  });
+  assert.equal(snapshot.confidence, 'inferred');
+  const overridden = detectMinecraftEra(
+    { metadata: { dependencies: [{ id: 'minecraft', version: '24w14a' }] } },
+    { fromMc: '1.20.4' },
+  );
+  assert.equal(overridden.era, '1.17-1.20.4');
+  assert.equal(overridden.confidence, 'explicit');
+});
+
+test('resolveTargetVersion honors explicit, latest-shared, and latest-stable-horizon (#225)', () => {
+  assert.equal(isStableVersion('26.3'), true);
+  assert.equal(isStableVersion('nightly-2026-12-13-7ec3f5b'), false);
+  assert.equal(isStableVersion('1.21.4-pre1'), false);
+  assert.ok(compareMcVersions('1.12.2', '1.20.4') < 0);
+  assert.ok(compareMcVersions('1.21.1', '26.3') < 0);
+
+  const explicit = resolveTargetVersion(['1.12.2'], ['1.21.1', '26.3'], { targetHorizon: '26.3' });
+  assert.equal(explicit.reason, 'explicit');
+  assert.equal(explicit.target, '26.3');
+
+  const shared = resolveTargetVersion(['1.20.4', '1.21.1', '1.21.4'], ['1.21.1', '26.3', '26.4-nightly']);
+  assert.equal(shared.reason, 'latest-shared');
+  assert.equal(shared.target, '1.21.1');
+
+  const fallback = resolveTargetVersion(['1.7.10', '1.12.2'], ['1.21.1', '26.3', 'nightly-2026-12-13-7ec3f5b', '26.4-snapshot']);
+  assert.equal(fallback.reason, 'latest-stable-horizon');
+  assert.equal(fallback.target, '26.3');
+  assert.equal(fallback.isStable, true);
+});
+
+test('planVersionUpgradeHops emits deterministic ordered hops and advisories (#225)', () => {
+  const era112 = detectMinecraftEra({ metadata: { dependencies: [{ id: 'minecraft', version: '1.12.2' }] } });
+  const target = resolveTargetVersion(['1.12.2'], ['26.3']);
+  const planA = planVersionUpgradeHops(era112, target);
+  const planB = planVersionUpgradeHops(era112, target);
+  assert.deepEqual(planA, planB);
+  assert.deepEqual(planA.hops.map((h) => h.id), [
+    'flattening-1.13',
+    'worldgen-api-1.17-1.20',
+    'data-components-1.20.5',
+    'plural-folders-1.21',
+    'horizon-target',
+  ]);
+  assert.ok(planA.advisories.length >= 4);
+
+  const era1204 = detectMinecraftEra({ metadata: { dependencies: [{ id: 'minecraft', version: '1.20.4' }] } });
+  const plan1204 = planVersionUpgradeHops(era1204, target);
+  assert.deepEqual(plan1204.hops.map((h) => h.id), [
+    'data-components-1.20.5',
+    'plural-folders-1.21',
+    'horizon-target',
+  ]);
+});
+
+test('inspectMod records bytecode classfileVersion min/max on synthetic jar (#225)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-225-jar-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const jarPath = path.join(dir, 'legacy-1.12.2.jar');
+  const buildClass = (majorVersion) => {
+    const buf = Buffer.alloc(10);
+    buf.writeUInt32BE(0xcafebabe, 0);
+    buf.writeUInt16BE(0, 4);
+    buf.writeUInt16BE(majorVersion, 6);
+    buf.writeUInt16BE(1, 8);
+    return buf;
+  };
+  const entries = [
+    { name: 'META-INF/mods.toml', data: Buffer.from('[[mods]]\nmodId="legacy"\nversion="1.0.0"\n') },
+    { name: 'com/example/Old.class', data: buildClass(52) },
+    { name: 'com/example/Older.class', data: buildClass(51) },
+  ];
+  makeZip(jarPath, entries);
+
+  const inspection = inspectMod(jarPath);
+  assert.deepEqual(inspection.classes.bytecode.classfileVersion, { min: 51, max: 52 });
 });
 
 

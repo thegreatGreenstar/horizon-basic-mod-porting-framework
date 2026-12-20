@@ -542,6 +542,9 @@ function scanBytecode(root, nestedRoots = []) {
   const seenEvents = new Set();
   const seenSignals = new Set();
   const obfuscation = { intermediary: 0, srg: 0, unobfuscated: 0 };
+  let minMajorVersion = null;
+  let maxMajorVersion = null;
+  const packagePrefixes = new Set();
 
   const scanDir = (base, originPrefix) => {
     walkFiles(base, (file) => {
@@ -555,9 +558,20 @@ function scanBytecode(root, nestedRoots = []) {
         return;
       }
       scanned += 1;
+      if (Number.isInteger(parsed.majorVersion) && parsed.majorVersion > 0) {
+        minMajorVersion = minMajorVersion === null ? parsed.majorVersion : Math.min(minMajorVersion, parsed.majorVersion);
+        maxMajorVersion = maxMajorVersion === null ? parsed.majorVersion : Math.max(maxMajorVersion, parsed.majorVersion);
+      }
 
       const symbols = [...parsed.classes, ...parsed.refs];
       for (const sym of symbols) {
+        if (sym.startsWith('cpw/mods/fml/')) packagePrefixes.add('cpw/mods/fml/');
+        else if (sym.startsWith('net/minecraftforge/fml/')) packagePrefixes.add('net/minecraftforge/fml/');
+        else if (sym.startsWith('net/minecraft/world/level/')) packagePrefixes.add('net/minecraft/world/level/');
+        else if (sym.startsWith('net/minecraft/core/')) packagePrefixes.add('net/minecraft/core/');
+        else if (sym.startsWith('net/minecraft/util/math/')) packagePrefixes.add('net/minecraft/util/math/');
+        else if (sym.startsWith('net/minecraft/block/state/')) packagePrefixes.add('net/minecraft/block/state/');
+        else if (sym.startsWith('net/minecraft/tileentity/')) packagePrefixes.add('net/minecraft/tileentity/');
         if (BYTECODE_INTERMEDIARY_RE.test(sym)) obfuscation.intermediary += 1;
         else if (BYTECODE_SRG_RE.test(sym)) obfuscation.srg += 1;
         else if (BYTECODE_UNOBFUSCATED_MC_RE.test(sym)) obfuscation.unobfuscated += 1;
@@ -606,6 +620,10 @@ function scanBytecode(root, nestedRoots = []) {
   if (mixinTargets.length) annotations.mixin = mixinTargets.slice(0, 1000);
   if (injectors.length) annotations.injectors = injectors.slice(0, 1000);
 
+  const classfileVersion = minMajorVersion === null
+    ? null
+    : { min: minMajorVersion, max: maxMajorVersion };
+
   return {
     scanned,
     errors: errors.slice(0, 200),
@@ -613,6 +631,8 @@ function scanBytecode(root, nestedRoots = []) {
     signals: signals.slice(0, 1000),
     annotations,
     obfuscation,
+    classfileVersion,
+    packagePrefixes: [...packagePrefixes].sort(),
   };
 }
 
