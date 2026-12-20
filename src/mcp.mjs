@@ -439,6 +439,7 @@ const TOOLS = [
         writtenPermission: { type: 'string', description: 'Reference to written permission for public use of restrictive mods.' },
         force: { type: 'boolean', description: 'Replace existing output directory.' },
         allowUnstable: { type: 'boolean', description: 'Allow unstable/nightly target versions.' },
+        emitHandoff: { type: 'boolean', description: 'Emit token-budgeted UPGRADE_HANDOFF.json containing only unresolved gaps.' },
       },
       required: ['input'],
       additionalProperties: false,
@@ -790,6 +791,7 @@ async function callTool(name, args = {}) {
         writtenPermission: typeof args.writtenPermission === 'string' ? args.writtenPermission : null,
         force: Boolean(args.force),
         allowUnstable: Boolean(args.allowUnstable),
+        emitHandoff: Boolean(args.emitHandoff),
       }));
     }
     default:

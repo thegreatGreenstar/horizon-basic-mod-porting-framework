@@ -12,6 +12,7 @@ import { evaluateTranspileGate } from './transpile.mjs';
 import { detectMinecraftEra, resolveTargetVersion, planVersionUpgradeHops } from './mc-version.mjs';
 import { upgradeModDataTree } from './mc-upgrade-data.mjs';
 import { upgradeLegacyModSources } from './mc-upgrade-api.mjs';
+import { buildHistoricalUpgradeHandoff } from './mc-upgrade-handoff.mjs';
 import { createParityPlan } from './parity.mjs';
 
 export const MC_UPGRADE_SCHEMA_VERSION = 1;
@@ -114,7 +115,7 @@ export function upgradeHistoricalMod(input, outDir, options = {}) {
 
   const parityPlan = createParityPlan(inspection, mapping, { eraInfo, upgradePlan });
 
-  return {
+  const result = {
     ...baseResult,
     status: apiUpgrade.blockerCount > 0 ? 'partial' : 'upgraded',
     reason: null,
@@ -122,6 +123,16 @@ export function upgradeHistoricalMod(input, outDir, options = {}) {
     apiUpgrade: apiSummary,
     parityPlan,
   };
+
+  if (options.emitHandoff) {
+    const handoff = buildHistoricalUpgradeHandoff(result, { maxBytes: options.handoffMaxBytes });
+    result.handoff = handoff;
+    if (outDir) {
+      fs.writeFileSync(path.join(path.resolve(outDir), 'UPGRADE_HANDOFF.json'), `${JSON.stringify(handoff, null, 2)}\n`);
+    }
+  }
+
+  return result;
 }
 
 export function upgradeHistoricalModToText(result) {

@@ -239,6 +239,10 @@ import {
   MC_API_UPGRADE_SCHEMA_VERSION,
   rewriteLegacyJavaSource,
   upgradeLegacyModSources,
+  MC_UPGRADE_HANDOFF_SCHEMA_VERSION,
+  MC_UPGRADE_HANDOFF_KIND,
+  buildHistoricalUpgradeHandoff,
+  evaluateHistoricalHandoffProgress,
 } from '../src/core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -7944,6 +7948,51 @@ test('mc-upgrade-api rewrites legacy 1.7.10-1.20.4 Java APIs and flags OpenGL/in
   assert.ok(treeA.reportMarkdown.includes('# Historical Upgrade Report'));
   assert.ok(treeA.reportMarkdown.includes('`OldMod.java:12` (opengl-immediate-mode)'));
   assert.ok(!treeA.reportMarkdown.includes(dir));
+});
+
+test('mc-upgrade-handoff builds bounded UPGRADE_HANDOFF.json and tracks gap closure (#262)', (t) => {
+  assert.equal(MC_UPGRADE_HANDOFF_SCHEMA_VERSION, 1);
+  assert.equal(MC_UPGRADE_HANDOFF_KIND, 'horizon-port-mc-upgrade-handoff');
+
+  const upgradeResult = {
+    mod: { id: 'oldmod', licenseTier: 'all-rights-reserved' },
+    era: { era: '1.6-1.12.2' },
+    target: { target: '26.3' },
+    dataUpgrade: { convertedFiles: [{ from: 'a.lang', to: 'a.json' }] },
+    apiUpgrade: {
+      files: [
+        { file: 'Clean.java', deltaCount: 0 },
+        { file: 'Render.java', deltaCount: 1 },
+      ],
+      deltas: [
+        { file: 'Render.java', line: 10, id: 'opengl-immediate-mode', severity: 'blocker', message: 'GL11' },
+      ],
+    },
+  };
+
+  const handoff = buildHistoricalUpgradeHandoff(upgradeResult);
+  assert.equal(handoff.cleanRoomRequired, true);
+  assert.equal(handoff.completedFileCount, 2);
+  assert.equal(handoff.items.length, 1);
+  assert.equal(handoff.items[0].file, 'Render.java');
+  assert.ok(handoff.items[0].horizonCandidates.includes('client_render_hooks'));
+  assert.equal(handoff.truncatedCount, 0);
+
+  // Byte budget truncation works deterministically
+  const tiny = buildHistoricalUpgradeHandoff(upgradeResult, { maxBytes: 10 });
+  assert.equal(tiny.items.length, 0);
+  assert.equal(tiny.truncatedCount, 1);
+
+  const ws = tempDir(t, 'mv-262-ws-');
+  fs.writeFileSync(path.join(ws, 'Render.java'), '// TODO(mc-upgrade:1.6-1.12.2) [opengl-immediate-mode]\nGL11.glBegin(7);\n');
+  const openProgress = evaluateHistoricalHandoffProgress(handoff, ws);
+  assert.equal(openProgress.complete, false);
+  assert.equal(openProgress.openCount, 1);
+
+  fs.writeFileSync(path.join(ws, 'Render.java'), '// Reimplemented via Horizon client render hooks\n');
+  const doneProgress = evaluateHistoricalHandoffProgress(handoff, ws);
+  assert.equal(doneProgress.complete, true);
+  assert.equal(doneProgress.resolvedCount, 1);
 });
 
 
