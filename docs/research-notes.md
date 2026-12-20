@@ -853,3 +853,31 @@ mod loaders and server plugins under the default `replace-eol` policy):
   CLI/MCP parity; #264 (#363) `buildLegacyLoaderHandoff()`,
   `evaluateLegacyLoaderHandoffProgress()`, `legacy-loader-handoff-status`
   CLI/MCP parity and four-bucket gap-closing playbook.
+
+## Legacy Texture Pack & Historical Resource Pack Upgrader (Subsector #253)
+
+Completed deterministic pre-1.6 texture pack and 1.6-1.20.6 resource pack
+upgraders under the default `replace-eol` policy and fail-closed
+`evaluateTranspileGate()` licence checks:
+
+- Leaf #254 (#367): `src/core/png-slice.mjs` pure-JS 8-bit non-interlaced PNG
+  decoder/cropper/slicer/encoder using `node:zlib` only (all five scanline
+  filters, indexed `PLTE`+`tRNS`, CRC-32 validation, fail-closed rejection of
+  interlaced and non-8-bit PNGs) and `src/core/legacy-texturepack.mjs`
+  (`detectLegacyTexturePack()`, `convertLegacyTexturePack()`). Converts
+  `pack.txt` to `pack.mcmeta`, slices `terrain.png` and `gui/items.png` at
+  dynamic `width / 16` tile sizes, relocates legacy directories, and omits
+  scrapped EOL monoliths by default.
+- Leaf #255 (#368): `src/core/legacy-resourcepack.mjs`
+  (`upgradeLegacyResourcePack()`) for 1.6-1.20.6 resource packs. Performs
+  Flattening texture/model/blockstate renames, converts `.lang` to `.json` via
+  `upgradeLegacyLangFile()`, relocates `mcpatcher/` to `optifine/` with numeric
+  ID upgrades in `.properties`, slices 1.14 painting and 1.20.2 widget atlases,
+  chains into `migrateResourcePack()`, and adds `[OPTIFINE-REPO]` to
+  `docs/refs.md`.
+
+### Open gaps
+
+- Interlaced (Adam7) and non-8-bit PNGs fail closed with explicit diagnostics.
+- 1.15 double-chest and shulker UV inversion and custom nine-slice
+  `.png.mcmeta` GUI metadata require in-game visual verification.
