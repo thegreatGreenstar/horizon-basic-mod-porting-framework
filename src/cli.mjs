@@ -887,6 +887,8 @@ async function run(argv) {
       return;
     }
     throw new UsageError(`datapack: unknown subcommand "${sub}"`);
+  }
+
   if (command === 'upgrade-mc') {
     const { positional, values, flags } = parseOptions(rest, {
       value: ['out', 'from-mc', 'target-horizon', 'usage', 'written-permission'],

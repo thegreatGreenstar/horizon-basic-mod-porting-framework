@@ -939,6 +939,8 @@ test('datapack CLI subcommands inspect, upgrade, package and build parity plans 
   assert.equal(runCli(['datapack', 'bogus', dpFixture]).status, 2);
   assert.equal(runCli(['datapack', 'upgrade', dpFixture]).status, 2);
   assert.equal(runCli(['datapack', 'package', upDir]).status, 2);
+});
+
 test('upgrade-mc CLI upgrades synthetic legacy mod, emits era-delta parity rows, and blocks restrictive licences (#232)', (t) => {
   const dir = tempDir(t);
   const legacyMod = path.join(dir, 'legacy-1-12-2');
